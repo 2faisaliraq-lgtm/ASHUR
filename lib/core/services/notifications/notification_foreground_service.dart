@@ -5,21 +5,25 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get_it/get_it.dart';
 
-import '../email/email_normalization_service.dart';
-import '../services/section_notification_service.dart';
-import '../services/subscription_notification_service.dart';
-import '../../features/customers/domain/repositories/customer_repository.dart';
-import '../../features/customers/injection_container.dart' as customers;
-import '../../features/inventory/domain/entities/product_entity.dart';
-import '../../features/inventory/domain/repositories/product_repository.dart';
-import '../../features/inventory/injection_container.dart' as inventory;
-import '../../features/maintenance/domain/repositories/maintenance_repository.dart';
-import '../../features/maintenance/injection_container.dart' as maintenance;
-import '../../features/rentals/domain/repositories/rental_repository.dart';
-import '../../features/rentals/injection_container.dart' as rentals;
-import '../../features/expenses/domain/repositories/expense_repository.dart';
-import '../../features/expenses/injection_container.dart' as expenses;
-import '../../features/subscriptions/domain/repositories/subscription_repository.dart';
+import '../../email/email_normalization_service.dart';
+import 'sections/customer_notification_service.dart';
+import 'sections/expense_notification_service.dart';
+import 'sections/inventory_notification_service.dart';
+import 'sections/maintenance_notification_service.dart';
+import 'sections/rental_notification_service.dart' as rental_notifications;
+import 'sections/subscription_notification_service.dart';
+import '../../../features/customers/domain/repositories/customer_repository.dart';
+import '../../../features/customers/injection_container.dart' as customers;
+import '../../../features/inventory/domain/entities/product_entity.dart';
+import '../../../features/inventory/domain/repositories/product_repository.dart';
+import '../../../features/inventory/injection_container.dart' as inventory;
+import '../../../features/maintenance/domain/repositories/maintenance_repository.dart';
+import '../../../features/maintenance/injection_container.dart' as maintenance;
+import '../../../features/rentals/domain/repositories/rental_repository.dart';
+import '../../../features/rentals/injection_container.dart' as rentals;
+import '../../../features/expenses/domain/repositories/expense_repository.dart';
+import '../../../features/expenses/injection_container.dart' as expenses;
+import '../../../features/subscriptions/domain/repositories/subscription_repository.dart';
 
 class NotificationForegroundService with WidgetsBindingObserver {
   static final EmailNormalizationService _emailService =
@@ -137,8 +141,7 @@ class NotificationForegroundService with WidgetsBindingObserver {
     final result = await repo.getCustomers(orgEmail);
     await result.fold(
       (failure) async => throw StateError(failure.message),
-      (customers) =>
-          SectionNotificationService.checkAndNotifyCustomers(customers),
+      (customers) => CustomerNotificationService.checkAndNotify(customers),
     );
   }
 
@@ -148,7 +151,7 @@ class NotificationForegroundService with WidgetsBindingObserver {
     final result = await repo.getProducts(organizationEmail: orgEmail);
     await result.fold(
       (failure) async => throw StateError(failure.message),
-      (products) => SectionNotificationService.checkAndNotifyInventory(
+      (products) => InventoryNotificationService.checkAndNotify(
         products.cast<ProductEntity>(),
       ),
     );
@@ -160,8 +163,7 @@ class NotificationForegroundService with WidgetsBindingObserver {
     final result = await repo.getMaintenanceRequests(orgEmail);
     await result.fold(
       (failure) async => throw StateError(failure.message),
-      (requests) =>
-          SectionNotificationService.checkAndNotifyMaintenance(requests),
+      (requests) => MaintenanceNotificationService.checkAndNotify(requests),
     );
   }
 
@@ -171,7 +173,10 @@ class NotificationForegroundService with WidgetsBindingObserver {
     final result = await repo.getRentals(orgEmail);
     await result.fold(
       (failure) async => throw StateError(failure.message),
-      (rentals) => SectionNotificationService.checkAndNotifyRentals(rentals),
+      (rentalList) =>
+          rental_notifications.RentalNotificationService.checkAndNotify(
+            rentalList,
+          ),
     );
   }
 
@@ -181,7 +186,7 @@ class NotificationForegroundService with WidgetsBindingObserver {
     final result = await repo.getExpenses(orgEmail);
     await result.fold(
       (failure) async => throw StateError(failure.message),
-      (expenses) => SectionNotificationService.checkAndNotifyExpenses(expenses),
+      (expenses) => ExpenseNotificationService.checkAndNotify(expenses),
     );
   }
 
@@ -193,7 +198,9 @@ class NotificationForegroundService with WidgetsBindingObserver {
     await result.fold(
       (failure) async => throw StateError(failure.message),
       (subscriptions) =>
-          SectionNotificationService.checkAndNotifySubscriptions(subscriptions),
+          SubscriptionNotificationService.checkAndNotifyExpiringSoon(
+            subscriptions,
+          ),
     );
   }
 }

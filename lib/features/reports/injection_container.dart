@@ -23,30 +23,32 @@ Future<void> initReports() async {
   );
 
   // Use Cases
-  getIt.registerLazySingleton(() => GetReports(getIt()));
-  getIt.registerLazySingleton(() => GetReportsStream(getIt()));
-  getIt.registerLazySingleton(() => GetReportsStatsStream(getIt()));
-  getIt.registerLazySingleton(() => AddReport(getIt()));
-  getIt.registerLazySingleton(() => UpdateReport(getIt()));
-  getIt.registerLazySingleton(() => DeleteReport(getIt()));
-  getIt.registerLazySingleton(() => GetReportStats(getIt()));
-  getIt.registerLazySingleton(() => GetReportLogs(getIt()));
+  getIt.registerLazySingleton(() => GetReports(getIt<ReportRepository>()));
+  getIt.registerLazySingleton(() => GetReportsStream(getIt<ReportRepository>()));
+  getIt.registerLazySingleton(
+    () => GetReportsStatsStream(getIt<ReportRepository>()),
+  );
+  getIt.registerLazySingleton(() => AddReport(getIt<ReportRepository>()));
+  getIt.registerLazySingleton(() => UpdateReport(getIt<ReportRepository>()));
+  getIt.registerLazySingleton(() => DeleteReport(getIt<ReportRepository>()));
+  getIt.registerLazySingleton(() => GetReportStats(getIt<ReportRepository>()));
+  getIt.registerLazySingleton(() => GetReportLogs(getIt<ReportRepository>()));
 
   // BLoC
   getIt.registerFactory(
     () => ReportBloc(
-      getReports: getIt(),
-      getReportsStream: getIt(),
-      getReportsStatsStream: getIt(),
-      addReport: getIt(),
-      updateReport: getIt(),
-      deleteReport: getIt(),
-      getReportStats: getIt(),
-      getReportLogs: getIt(),
-      repository: getIt(),
+      getReports: getIt<GetReports>(),
+      getReportsStream: getIt<GetReportsStream>(),
+      getReportsStatsStream: getIt<GetReportsStatsStream>(),
+      addReport: getIt<AddReport>(),
+      updateReport: getIt<UpdateReport>(),
+      deleteReport: getIt<DeleteReport>(),
+      getReportStats: getIt<GetReportStats>(),
+      getReportLogs: getIt<GetReportLogs>(),
+      repository: getIt<ReportRepository>(),
     ),
   );
 
   // Cashbox BLoC
-  getIt.registerFactory(() => CashboxBloc(repository: getIt()));
+  getIt.registerFactory(() => CashboxBloc(repository: getIt<ReportRepository>()));
 }

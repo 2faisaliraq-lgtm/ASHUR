@@ -1,16 +1,17 @@
 import 'package:dartz/dartz.dart';
+
 import '../../../../core/error/failures.dart';
+import '../../../../core/usecases/base_delete_usecase.dart';
 import '../repositories/customer_repository.dart';
 
-class DeleteCustomer {
+/// حالة استخدام حذف عميل - تمتد من BaseDeleteUseCase
+class DeleteCustomer extends BaseDeleteUseCase {
+  DeleteCustomer(super.repository);
 
-  DeleteCustomer(this.repository);
-  final CustomerRepository repository;
-
+  @override
   Future<Either<Failure, void>> call(
     String id,
     String organizationEmail,
-  ) async {
-    return repository.deleteCustomer(id, organizationEmail);
-  }
+  ) async =>
+      repository.deleteCustomer(id, organizationEmail);
 }

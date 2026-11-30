@@ -7,7 +7,6 @@ import 'package:intl/intl.dart';
 
 import '../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
-import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/services/session_service.dart';
@@ -38,8 +37,6 @@ class _CategoryDetailsPageState extends State<CategoryDetailsPage> {
     _loadUserNames();
   }
 
-  final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canEdit = false;
   CategoryEntity? _parentCategory;
   List<CategoryEntity> _subCategories = [];
   int _productsCount = 0;
@@ -163,12 +160,8 @@ class _CategoryDetailsPageState extends State<CategoryDetailsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canEdit = await _permissionChecker.hasPermission('inventory_edit');
-
     if (mounted) {
-      setState(() {
-        _canEdit = canEdit;
-      });
+      setState(() {});
     }
   }
 
@@ -279,28 +272,31 @@ class _CategoryDetailsPageState extends State<CategoryDetailsPage> {
           ),
         ],
       ),
-      actions: [
-        if (_canEdit)
-          IconButton(
-            onPressed: () async {
-              final bloc = context.read<InventoryBloc>();
-              final organizationEmail = _category.organizationEmail;
-              final result = await Navigator.pushNamed(
-                context,
-                AppRoutes.editCategory,
-                arguments: _category,
-              );
-              if (!mounted || result != true) return;
-              bloc.add(LoadCategories(organizationEmail: organizationEmail));
-            },
-            icon: Icon(
-              Icons.edit,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تعديل الفئة',
-          ),
-      ],
+              actions: [
+                IconButton(
+                  icon: Icon(Icons.info_outline),
+                  onPressed: () async {
+                    final bloc = context.read<InventoryBloc>();
+                    final organizationEmail = _category.organizationEmail;
+                    final result = await Navigator.pushNamed(
+                      context,
+                      AppRoutes.editCategory,
+                      arguments: _category,
+                    );
+                    if (!mounted || result != true) return;
+                    bloc.add(LoadCategories(organizationEmail: organizationEmail));
+                  },
+                ),
+                IconButton(
+                  icon: Icon(
+                    Icons.edit,
+                    color: AssyrianTheme.primaryGold,
+                    size: 24.sp,
+                  ),
+                  onPressed: () {},
+                  tooltip: 'تعديل',
+                ),
+              ],
     );
   }
 

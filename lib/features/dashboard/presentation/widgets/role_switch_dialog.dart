@@ -3,7 +3,7 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -11,8 +11,8 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/navigation/main_navigation_page.dart';
 import '../../../../core/permissions/permission_checker.dart';
-import '../../../../core/services/one_signal_notification_service.dart';
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/notifications/one_signal_notification_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../users/domain/entities/role_entity.dart';
@@ -439,4 +439,6 @@ class _RoleSwitchDialogState extends State<RoleSwitchDialog> {
     );
   }
 }
+
+
 

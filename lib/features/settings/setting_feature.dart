@@ -7,7 +7,6 @@ import 'presentation/bloc/setting_bloc.dart';
 import 'presentation/pages/setting_dashboard_page.dart';
 
 /// نقطة دخول ميزة الإعدادات - مع التهيئة الكسولة
-// ignore: avoid_classes_with_only_static_members
 class SettingFeature {
   static bool _isInitialized = false;
   static bool _isInitializing = false;

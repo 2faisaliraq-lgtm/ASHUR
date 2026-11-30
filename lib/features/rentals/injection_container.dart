@@ -27,14 +27,14 @@ Future<void> initRentalDependencies() async {
   if (!sl.isRegistered<RentalBloc>()) {
     sl.registerFactory(
       () => RentalBloc(
-        getRentals: sl(),
-        getRentalsStream: sl(),
-        getRentalsStatsStream: sl(),
-        createRental: sl(),
-        updateRental: sl(),
-        getRentalStats: sl(),
-        getRentalLogsStream: sl(),
-        repository: sl(),
+        getRentals: sl<GetRentals>(),
+        getRentalsStream: sl<GetRentalsStream>(),
+        getRentalsStatsStream: sl<GetRentalsStatsStream>(),
+        createRental: sl<CreateRental>(),
+        updateRental: sl<UpdateRental>(),
+        getRentalStats: sl<GetRentalStats>(),
+        getRentalLogsStream: sl<GetRentalLogsStream>(),
+        repository: sl<RentalRepository>(),
       ),
     );
   }
@@ -42,56 +42,58 @@ Future<void> initRentalDependencies() async {
   if (!sl.isRegistered<RentalUnitBloc>()) {
     sl.registerFactory(
       () => RentalUnitBloc(
-        getRentalUnits: sl(),
-        getRentalUnitsStream: sl(),
-        getAvailableRentalUnits: sl(),
-        createRentalUnit: sl(),
-        updateRentalUnit: sl(),
-        deleteRentalUnit: sl(),
-        repository: sl(),
+        getRentalUnits: sl<GetRentalUnits>(),
+        getRentalUnitsStream: sl<GetRentalUnitsStream>(),
+        getAvailableRentalUnits: sl<GetAvailableRentalUnits>(),
+        createRentalUnit: sl<CreateRentalUnit>(),
+        updateRentalUnit: sl<UpdateRentalUnit>(),
+        deleteRentalUnit: sl<DeleteRentalUnit>(),
+        repository: sl<RentalUnitRepository>(),
       ),
     );
   }
 
   if (!sl.isRegistered<GetRentals>()) {
-    sl.registerLazySingleton(() => GetRentals(sl()));
+    sl.registerLazySingleton(() => GetRentals(sl<RentalRepository>()));
   }
   if (!sl.isRegistered<GetRentalsStream>()) {
-    sl.registerLazySingleton(() => GetRentalsStream(sl()));
+    sl.registerLazySingleton(() => GetRentalsStream(sl<RentalRepository>()));
   }
   if (!sl.isRegistered<GetRentalsStatsStream>()) {
-    sl.registerLazySingleton(() => GetRentalsStatsStream(sl()));
+    sl.registerLazySingleton(() => GetRentalsStatsStream(sl<RentalRepository>()));
   }
   if (!sl.isRegistered<CreateRental>()) {
-    sl.registerLazySingleton(() => CreateRental(sl()));
+    sl.registerLazySingleton(() => CreateRental(sl<RentalRepository>()));
   }
   if (!sl.isRegistered<UpdateRental>()) {
-    sl.registerLazySingleton(() => UpdateRental(sl()));
+    sl.registerLazySingleton(() => UpdateRental(sl<RentalRepository>()));
   }
   if (!sl.isRegistered<GetRentalStats>()) {
-    sl.registerLazySingleton(() => GetRentalStats(sl()));
+    sl.registerLazySingleton(() => GetRentalStats(sl<RentalRepository>()));
   }
   if (!sl.isRegistered<GetRentalLogsStream>()) {
-    sl.registerLazySingleton(() => GetRentalLogsStream(sl()));
+    sl.registerLazySingleton(() => GetRentalLogsStream(sl<RentalRepository>()));
   }
 
   if (!sl.isRegistered<GetRentalUnits>()) {
-    sl.registerLazySingleton(() => GetRentalUnits(sl()));
+    sl.registerLazySingleton(() => GetRentalUnits(sl<RentalUnitRepository>()));
   }
   if (!sl.isRegistered<GetRentalUnitsStream>()) {
-    sl.registerLazySingleton(() => GetRentalUnitsStream(sl()));
+    sl.registerLazySingleton(() => GetRentalUnitsStream(sl<RentalUnitRepository>()));
   }
   if (!sl.isRegistered<GetAvailableRentalUnits>()) {
-    sl.registerLazySingleton(() => GetAvailableRentalUnits(sl()));
+    sl.registerLazySingleton(
+      () => GetAvailableRentalUnits(sl<RentalUnitRepository>()),
+    );
   }
   if (!sl.isRegistered<CreateRentalUnit>()) {
-    sl.registerLazySingleton(() => CreateRentalUnit(sl()));
+    sl.registerLazySingleton(() => CreateRentalUnit(sl<RentalUnitRepository>()));
   }
   if (!sl.isRegistered<UpdateRentalUnit>()) {
-    sl.registerLazySingleton(() => UpdateRentalUnit(sl()));
+    sl.registerLazySingleton(() => UpdateRentalUnit(sl<RentalUnitRepository>()));
   }
   if (!sl.isRegistered<DeleteRentalUnit>()) {
-    sl.registerLazySingleton(() => DeleteRentalUnit(sl()));
+    sl.registerLazySingleton(() => DeleteRentalUnit(sl<RentalUnitRepository>()));
   }
 
   if (!sl.isRegistered<RentalRepository>()) {

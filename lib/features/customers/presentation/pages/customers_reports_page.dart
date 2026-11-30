@@ -3,14 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/formatting_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/customer_entity.dart';
 import '../../domain/entities/customer_group_entity.dart';
 import '../bloc/customer_bloc.dart';
@@ -29,16 +30,8 @@ class _CustomersReportsPageState extends State<CustomersReportsPage> {
   bool _canViewReports = false;
   bool _isLoadingPermissions = true;
   final FormattingService _formattingService = FormattingService();
-  String _selectedReportType = 'overview';
+  final String _selectedReportType = 'overview';
   Map<String, dynamic>? _selectedReport;
-
-  final List<Map<String, String>> _reportTypes = const [
-    {'id': 'overview', 'title': 'نظرة عامة'},
-    {'id': 'subscription_debts', 'title': 'ديون الاشتراكات'},
-    {'id': 'stagnant_debts', 'title': 'ديون متعثرة'},
-    {'id': 'credit_limit_exceeded', 'title': 'تجاوز حد الدين'},
-    {'id': 'sales_analysis', 'title': 'تحليل المبيعات'},
-  ];
 
   // Helper methods for number formatting
   String _formatCurrency(double amount) {
@@ -96,14 +89,14 @@ class _CustomersReportsPageState extends State<CustomersReportsPage> {
   Widget build(BuildContext context) {
     if (_isLoadingPermissions) {
       return scaffold.ResponsiveScaffold(
-        appBar: AppBar(),
+        appBar: AppHeader(),
         body: LoadingWidget(message: 'جاري التحميل...'),
       );
     }
 
     if (!_canViewReports) {
       return scaffold.ResponsiveScaffold(
-        appBar: AppBar(title: const Text('التقارير')),
+        appBar: AppHeader(title: ''),
         body: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -136,7 +129,10 @@ class _CustomersReportsPageState extends State<CustomersReportsPage> {
     }
 
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'تقارير العملاء',
+        subtitle: 'نظام إدارة المتاجر الآشوري',
+      ),
       drawer: const CustomerDrawer(currentRoute: '/customers/reports'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       body: BlocConsumer<CustomerBloc, CustomerState>(
@@ -191,161 +187,6 @@ class _CustomersReportsPageState extends State<CustomersReportsPage> {
           return LoadingWidget(message: 'جاري التحميل...');
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'تقارير العملاء',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canViewReports)
-          DropdownButton<String>(
-            value: _selectedReportType,
-            items: _reportTypes.map((type) {
-              return DropdownMenuItem<String>(
-                value: type['id'],
-                child: Text(
-                  type['title']!,
-                  style: TextStyle(
-                    color: AssyrianTheme.primaryGold,
-                    fontSize: 13.sp,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              );
-            }).toList(),
-            onChanged: (value) {
-              if (value != null) {
-                setState(() {
-                  _selectedReportType = value;
-                  _selectedReport = null;
-                });
-              }
-            },
-            dropdownColor: AssyrianTheme.deepBlue,
-            icon: Icon(
-              Icons.analytics,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            underline: Container(),
-          ),
-        if (_canViewReports)
-          PopupMenuButton<String>(
-            icon: Icon(
-              Icons.more_vert,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            onSelected: (value) {
-              switch (value) {
-                case 'export_pdf':
-                  _exportToPDF();
-                  break;
-                case 'export_excel':
-                  _exportToExcel();
-                  break;
-                case 'print':
-                  _printReport();
-                  break;
-              }
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: 'export_pdf',
-                child: Row(
-                  children: [
-                    Icon(Icons.picture_as_pdf, color: Colors.red),
-                    SizedBox(width: 8),
-                    Text('تصدير PDF'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'export_excel',
-                child: Row(
-                  children: [
-                    Icon(Icons.table_chart, color: Colors.green),
-                    SizedBox(width: 8),
-                    Text('تصدير جدول بيانات'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'print',
-                child: Row(
-                  children: [
-                    Icon(Icons.print, color: Colors.blue),
-                    SizedBox(width: 8),
-                    Text('طباعة'),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        IconButton(
-          onPressed: _loadData,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-      ],
     );
   }
 
@@ -1098,33 +939,6 @@ class _CustomersReportsPageState extends State<CustomersReportsPage> {
     return widgets;
   }
 
-  void _exportToPDF() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('سيتم تطبيق تصدير ملف PDF قريباً'),
-        backgroundColor: Colors.blue,
-      ),
-    );
-  }
-
-  void _exportToExcel() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('سيتم تطبيق تصدير جدول بيانات قريباً'),
-        backgroundColor: Colors.green,
-      ),
-    );
-  }
-
-  void _printReport() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('سيتم تطبيق الطباعة قريباً'),
-        backgroundColor: Colors.orange,
-      ),
-    );
-  }
-
   void _exportReportToPDF(Map<String, dynamic> report) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1142,3 +956,5 @@ class _CustomersReportsPageState extends State<CustomersReportsPage> {
     }
   }
 }
+
+

@@ -4,7 +4,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../../core/utils/validators.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../bloc/auth_bloc.dart';
 import '../widgets/auth_otp_widgets.dart';
 
@@ -757,4 +757,5 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     );
   }
 }
+
 

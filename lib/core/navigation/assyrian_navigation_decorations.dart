@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/assyrian_theme.dart';
 
 /// زخارف وعناصر التنقل الآشورية
-// ignore: avoid_classes_with_only_static_members
 class AssyrianNavigationDecorations {
   /// نقش آشوري مصغر للفواصل
   static Widget get assyrianDivider => Container(

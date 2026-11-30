@@ -23,48 +23,58 @@ Future<void> initMaintenanceDependencies() async {
   if (!sl.isRegistered<MaintenanceBloc>()) {
     sl.registerFactory(
       () => MaintenanceBloc(
-        getMaintenanceRequests: sl(),
-        getMaintenanceStream: sl(),
-        getMaintenanceStatsStream: sl(),
-        createMaintenanceRequest: sl(),
-        updateMaintenanceRequest: sl(),
-        getEquipment: sl(),
-        getEquipmentStream: sl(),
-        getMaintenanceLogsStream: sl(),
-        getMaintenanceStats: sl(),
-        checkPermission: sl(),
-        repository: sl(),
+        getMaintenanceRequests: sl<GetMaintenanceRequests>(),
+        getMaintenanceStream: sl<GetMaintenanceStream>(),
+        getMaintenanceStatsStream: sl<GetMaintenanceStatsStream>(),
+        createMaintenanceRequest: sl<CreateMaintenanceRequest>(),
+        updateMaintenanceRequest: sl<UpdateMaintenanceRequest>(),
+        getEquipment: sl<GetEquipment>(),
+        getEquipmentStream: sl<GetEquipmentStream>(),
+        getMaintenanceLogsStream: sl<GetMaintenanceLogsStream>(),
+        getMaintenanceStats: sl<GetMaintenanceStats>(),
+        checkPermission: sl<CheckMaintenancePermission>(),
+        repository: sl<MaintenanceRepository>(),
       ),
     );
   }
 
   // Use cases
   if (!sl.isRegistered<GetMaintenanceRequests>()) {
-    sl.registerLazySingleton(() => GetMaintenanceRequests(sl()));
+    sl.registerLazySingleton(
+      () => GetMaintenanceRequests(sl<MaintenanceRepository>()),
+    );
   }
   if (!sl.isRegistered<GetMaintenanceStream>()) {
-    sl.registerLazySingleton(() => GetMaintenanceStream(sl()));
+    sl.registerLazySingleton(() => GetMaintenanceStream(sl<MaintenanceRepository>()));
   }
   if (!sl.isRegistered<GetMaintenanceStatsStream>()) {
-    sl.registerLazySingleton(() => GetMaintenanceStatsStream(sl()));
+    sl.registerLazySingleton(
+      () => GetMaintenanceStatsStream(sl<MaintenanceRepository>()),
+    );
   }
   if (!sl.isRegistered<CreateMaintenanceRequest>()) {
-    sl.registerLazySingleton(() => CreateMaintenanceRequest(sl()));
+    sl.registerLazySingleton(
+      () => CreateMaintenanceRequest(sl<MaintenanceRepository>()),
+    );
   }
   if (!sl.isRegistered<UpdateMaintenanceRequest>()) {
-    sl.registerLazySingleton(() => UpdateMaintenanceRequest(sl()));
+    sl.registerLazySingleton(
+      () => UpdateMaintenanceRequest(sl<MaintenanceRepository>()),
+    );
   }
   if (!sl.isRegistered<GetEquipment>()) {
-    sl.registerLazySingleton(() => GetEquipment(sl()));
+    sl.registerLazySingleton(() => GetEquipment(sl<MaintenanceRepository>()));
   }
   if (!sl.isRegistered<GetEquipmentStream>()) {
-    sl.registerLazySingleton(() => GetEquipmentStream(sl()));
+    sl.registerLazySingleton(() => GetEquipmentStream(sl<MaintenanceRepository>()));
   }
   if (!sl.isRegistered<GetMaintenanceLogsStream>()) {
-    sl.registerLazySingleton(() => GetMaintenanceLogsStream(sl()));
+    sl.registerLazySingleton(
+      () => GetMaintenanceLogsStream(sl<MaintenanceRepository>()),
+    );
   }
   if (!sl.isRegistered<GetMaintenanceStats>()) {
-    sl.registerLazySingleton(() => GetMaintenanceStats(sl()));
+    sl.registerLazySingleton(() => GetMaintenanceStats(sl<MaintenanceRepository>()));
   }
   if (!sl.isRegistered<CheckMaintenancePermission>()) {
     sl.registerLazySingleton(CheckMaintenancePermission.new);

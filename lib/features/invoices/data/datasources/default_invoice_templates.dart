@@ -5,7 +5,6 @@ import '../templates/elegant_invoice_template.dart';
 import '../templates/minimal_invoice_template.dart';
 
 /// القوالب الافتراضية للفواتير
-// ignore: avoid_classes_with_only_static_members
 class DefaultInvoiceTemplates {
   /// الحصول على جميع القوالب الافتراضية
   static List<InvoiceTemplateEntity> getAllDefaultTemplates() {

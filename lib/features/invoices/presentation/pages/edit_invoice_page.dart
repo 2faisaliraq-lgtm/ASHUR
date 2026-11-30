@@ -10,9 +10,10 @@ import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/section_notification_service.dart';
+import '../../../../core/services/notifications/section_notification_service.dart';
 import '../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/widgets/app_header.dart';
 import '../../../../core/utils/smart_number_formatter.dart';
 import '../../../../core/widgets/detail_screen_widgets.dart';
 import '../../../../core/widgets/loading_button.dart';
@@ -1270,7 +1271,11 @@ class _EditInvoicePageState extends State<EditInvoicePage>
         ),
       ],
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildAppBar(context),
+        appBar: AppHeader(
+          title: 'تعديل الفاتورة',
+          showCloseButton: true,
+          onClose: () => Navigator.of(context).pop(),
+        ),
         drawer: const InvoiceDrawer(),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         body: BlocBuilder<InvoiceBloc, InvoiceState>(
@@ -1291,70 +1296,6 @@ class _EditInvoicePageState extends State<EditInvoicePage>
           },
         ),
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'تعديل الفاتورة',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  'نظام إدارة الفواتير الآشوري',
-                  style: TextStyle(
-                    fontSize: 12.sp,
-                    color: AssyrianTheme.primaryGold.withValues(alpha: 0.8),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: () => Navigator.of(context).pop(),
-          icon: Icon(
-            Icons.close,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-        ),
-      ],
     );
   }
 
@@ -4552,97 +4493,83 @@ class _EditInvoicePageState extends State<EditInvoicePage>
               borderRadius: BorderRadius.circular(8.r),
               border: Border.all(color: Colors.blue.withValues(alpha: 0.2)),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ListTile(
-                  // ignore: deprecated_member_use
-                  leading: Radio<String>(
-                    value: 'credit',
-                    // ignore: deprecated_member_use
-                    groupValue: _refundMethod,
-                    // ignore: deprecated_member_use
-                    onChanged: (value) {
+            child: RadioGroup<String>(
+              groupValue: _refundMethod,
+              onChanged: (value) {
+                setState(() {
+                  _refundMethod = value;
+                });
+              },
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ListTile(
+                    leading: const Radio<String>(value: 'credit'),
+                    title: Text(
+                      'خصم من حساب العميل',
+                      style: TextStyle(
+                        fontSize: 14.sp,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.orange[900],
+                      ),
+                    ),
+                    subtitle: Padding(
+                      padding: EdgeInsets.only(top: 4.h),
+                      child: Text(
+                        _selectedCustomer != null
+                            ? _selectedCustomer!.totalDebt > 0
+                                  ? 'الحساب الحالي (عليك): ${_formattingService.formatCurrency(_selectedCustomer!.totalDebt)}'
+                                  : _selectedCustomer!.totalDebt < 0
+                                  ? 'الحساب الحالي (لك): ${_formattingService.formatCurrency(_selectedCustomer!.totalDebt.abs())}'
+                                  : 'الحساب الحالي: ${_formattingService.formatCurrency(_selectedCustomer!.totalDebt)}'
+                            : 'لا يوجد عميل محدد',
+                        style: TextStyle(
+                          fontSize: 12.sp,
+                          color: Colors.grey[700],
+                        ),
+                      ),
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                    dense: false,
+                    visualDensity: VisualDensity.compact,
+                    onTap: () {
                       setState(() {
-                        _refundMethod = value;
+                        _refundMethod = 'credit';
                       });
                     },
                   ),
-                  title: Text(
-                    'خصم من حساب العميل',
-                    style: TextStyle(
-                      fontSize: 14.sp,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.orange[900],
-                    ),
-                  ),
-                  subtitle: Padding(
-                    padding: EdgeInsets.only(top: 4.h),
-                    child: Text(
-                      _selectedCustomer != null
-                          ? _selectedCustomer!.totalDebt > 0
-                                ? 'الحساب الحالي (عليك): ${_formattingService.formatCurrency(_selectedCustomer!.totalDebt)}'
-                                : _selectedCustomer!.totalDebt < 0
-                                ? 'الحساب الحالي (لك): ${_formattingService.formatCurrency(_selectedCustomer!.totalDebt.abs())}'
-                                : 'الحساب الحالي: ${_formattingService.formatCurrency(_selectedCustomer!.totalDebt)}'
-                          : 'لا يوجد عميل محدد',
+                  SizedBox(height: 8.h),
+                  ListTile(
+                    leading: const Radio<String>(value: 'cash'),
+                    title: Text(
+                      'رد نقداً',
                       style: TextStyle(
-                        fontSize: 12.sp,
-                        color: Colors.grey[700],
+                        fontSize: 14.sp,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.orange[900],
                       ),
                     ),
-                  ),
-                  contentPadding: EdgeInsets.zero,
-                  dense: false,
-                  visualDensity: VisualDensity.compact,
-                  onTap: () {
-                    setState(() {
-                      _refundMethod = 'credit';
-                    });
-                  },
-                ),
-                SizedBox(height: 8.h),
-                ListTile(
-                  // ignore: deprecated_member_use
-                  leading: Radio<String>(
-                    value: 'cash',
-                    // ignore: deprecated_member_use
-                    groupValue: _refundMethod,
-                    // ignore: deprecated_member_use
-                    onChanged: (value) {
+                    subtitle: Padding(
+                      padding: EdgeInsets.only(top: 4.h),
+                      child: Text(
+                        'سيتم رد المبلغ نقداً للعميل',
+                        style: TextStyle(
+                          fontSize: 12.sp,
+                          color: Colors.grey[700],
+                        ),
+                      ),
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                    dense: false,
+                    visualDensity: VisualDensity.compact,
+                    onTap: () {
                       setState(() {
-                        _refundMethod = value;
+                        _refundMethod = 'cash';
                       });
                     },
                   ),
-                  title: Text(
-                    'رد نقداً',
-                    style: TextStyle(
-                      fontSize: 14.sp,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.orange[900],
-                    ),
-                  ),
-                  subtitle: Padding(
-                    padding: EdgeInsets.only(top: 4.h),
-                    child: Text(
-                      'سيتم رد المبلغ نقداً للعميل',
-                      style: TextStyle(
-                        fontSize: 12.sp,
-                        color: Colors.grey[700],
-                      ),
-                    ),
-                  ),
-                  contentPadding: EdgeInsets.zero,
-                  dense: false,
-                  visualDensity: VisualDensity.compact,
-                  onTap: () {
-                    setState(() {
-                      _refundMethod = 'cash';
-                    });
-                  },
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

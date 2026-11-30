@@ -6,7 +6,6 @@ import 'presentation/bloc/customer_bloc.dart';
 import 'presentation/pages/customer_dashboard_page.dart';
 
 /// نقطة دخول ميزة العملاء - مع التهيئة الكسولة
-// ignore: avoid_classes_with_only_static_members
 class CustomerFeature {
   static bool _isInitialized = false;
   static bool _isInitializing = false;

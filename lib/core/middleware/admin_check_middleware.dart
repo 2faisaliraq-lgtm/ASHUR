@@ -5,7 +5,6 @@ import '../../core/widgets/loading_widget.dart';
 import '../services/admin_check_service.dart';
 
 /// Middleware للتحقق من وجود مدير قبل الدخول للتطبيق
-// ignore: avoid_classes_with_only_static_members
 class AdminCheckMiddleware {
   static final AdminCheckService _adminCheckService = AdminCheckService();
 

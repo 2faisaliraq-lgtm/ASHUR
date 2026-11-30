@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/widgets/generic_filter_chips.dart';
 import '../../domain/entities/category_entity.dart';
 import '../bloc/inventory_bloc.dart';
 
@@ -22,101 +22,38 @@ class InventoryFilterChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final items = <GenericFilterChipItem>[
+      GenericFilterChipItem(label: 'الكل', value: null),
+      ...categories.map(
+        (category) => GenericFilterChipItem(
+          label: category.name,
+          value: category.id,
+        ),
+      ),
+    ];
+
+    final stockItems = <GenericFilterChipItem>[
+      GenericFilterChipItem(label: 'متوفر', value: StockFilter.inStock.toString()),
+      GenericFilterChipItem(label: 'مخزون منخفض', value: StockFilter.lowStock.toString()),
+      GenericFilterChipItem(label: 'نافد', value: StockFilter.outOfStock.toString()),
+    ];
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          // فلاتر الفئات
-          _buildFilterChip('الكل', null, selectedCategoryId, onCategoryChanged),
-          ...categories.map(
-            (category) => _buildFilterChip(
-              category.name,
-              category.id,
-              selectedCategoryId,
-              onCategoryChanged,
-            ),
+          GenericFilterChips(
+            items: items,
+            selectedFilter: selectedCategoryId,
+            onFilterChanged: onCategoryChanged,
           ),
           const SizedBox(width: 16),
-          // فلاتر حالة المخزون
-          _buildStockFilterChip(
-            'متوفر',
-            StockFilter.inStock,
-            stockFilter,
-            onStockFilterChanged,
-          ),
-          _buildStockFilterChip(
-            'مخزون منخفض',
-            StockFilter.lowStock,
-            stockFilter,
-            onStockFilterChanged,
-          ),
-          _buildStockFilterChip(
-            'نافد',
-            StockFilter.outOfStock,
-            stockFilter,
-            onStockFilterChanged,
+          GenericFilterChips(
+            items: stockItems,
+            selectedFilter: stockFilter?.toString(),
+            onFilterChanged: (val) => onStockFilterChanged(StockFilter.values.firstWhere((e) => e.toString() == val, orElse: () => StockFilter.inStock)),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildFilterChip(
-    String label,
-    String? value,
-    String? selectedValue,
-    Function(String?) onChanged,
-  ) {
-    final isSelected = selectedValue == value;
-    return Padding(
-      padding: const EdgeInsets.only(left: 8),
-      child: FilterChip(
-        key: ValueKey('filter_$label'),
-        label: Text(label, style: const TextStyle(fontSize: 14)),
-        selected: isSelected,
-        onSelected: (selected) => onChanged(selected ? value : null),
-        backgroundColor: Colors.white,
-        selectedColor: const Color(0x33FFD700),
-        checkmarkColor: AssyrianTheme.primaryGold,
-        labelStyle: TextStyle(
-          color: isSelected ? AssyrianTheme.primaryGold : Colors.grey[600],
-          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-        ),
-        side: BorderSide(
-          color: isSelected
-              ? AssyrianTheme.primaryGold
-              : const Color(0x4DCCCCCC),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStockFilterChip(
-    String label,
-    StockFilter value,
-    StockFilter? selectedValue,
-    Function(StockFilter?) onChanged,
-  ) {
-    final isSelected = selectedValue == value;
-    return Padding(
-      padding: const EdgeInsets.only(left: 8),
-      child: FilterChip(
-        key: ValueKey('filter_$label'),
-        label: Text(label, style: const TextStyle(fontSize: 14)),
-        selected: isSelected,
-        onSelected: (selected) => onChanged(selected ? value : null),
-        backgroundColor: Colors.white,
-        selectedColor: const Color(0x33FFD700),
-        checkmarkColor: AssyrianTheme.primaryGold,
-        labelStyle: TextStyle(
-          color: isSelected ? AssyrianTheme.primaryGold : Colors.grey[600],
-          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-        ),
-        side: BorderSide(
-          color: isSelected
-              ? AssyrianTheme.primaryGold
-              : const Color(0x4DCCCCCC),
-        ),
       ),
     );
   }

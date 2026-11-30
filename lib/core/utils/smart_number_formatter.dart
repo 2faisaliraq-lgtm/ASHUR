@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 
 /// فئة تنسيق الأرقام الذكية
-// ignore: avoid_classes_with_only_static_members
 class SmartNumberFormatter {
   /// تنسيق رقم بناءً على الإعدادات المحددة
   static String format(

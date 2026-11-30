@@ -7,7 +7,6 @@ import '../../features/invoices/domain/entities/returned_item_entity.dart';
 import '../utils/smart_number_formatter.dart';
 
 /// خدمة إرسال رسائل الواتساب
-// ignore: avoid_classes_with_only_static_members
 class WhatsAppService {
   static const String _whatsappApiUrl = 'https://api.whatsapp.com/send';
 
@@ -70,11 +69,12 @@ class WhatsAppService {
 
       // استخدام share_plus لإرسال الملف مع النص
       // share_plus سيدمج النص مع الملف في رسالة واحدة
-      // ignore: deprecated_member_use, deprecated_member_use_from_same_package
-      final result = await Share.shareXFiles(
-        [xFile],
-        text: message,
-        subject: 'فاتورة',
+      final result = await SharePlus.instance.share(
+        ShareParams(
+          files: [xFile],
+          text: message,
+          subject: 'البند',
+        ),
       );
 
       // إذا كان الإرسال ناجحاً

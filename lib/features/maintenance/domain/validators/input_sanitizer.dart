@@ -1,5 +1,4 @@
 /// منظف المدخلات لحماية من الهجمات
-// ignore: avoid_classes_with_only_static_members
 class InputSanitizer {
   /// تنظيف النص من المحارف الخطيرة
   static String sanitizeText(String? input) {

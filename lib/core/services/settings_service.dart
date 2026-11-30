@@ -10,7 +10,6 @@ import '../../features/settings/data/repositories/setting_repository_impl.dart';
 import '../../features/settings/domain/entities/setting_entity.dart';
 
 /// وصف إعدادات النظام وإدارة الصلاحيات تفعيل وتعطيل الإشعارات اليومية
-// ignore: avoid_classes_with_only_static_members
 class SettingsService {
   static SharedPreferences? _preferences;
 

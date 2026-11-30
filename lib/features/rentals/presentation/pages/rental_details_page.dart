@@ -5,14 +5,15 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../domain/entities/rental_entity.dart';
 import '../bloc/rental_bloc.dart';
@@ -37,7 +38,6 @@ class _RentalDetailsPageState extends State<RentalDetailsPage> {
   }
 
   final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canEdit = false;
   bool? _hasCustomerPermission;
   String? _createdByName;
   String? _updatedByName;
@@ -172,12 +172,8 @@ class _RentalDetailsPageState extends State<RentalDetailsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canEdit = await _permissionChecker.hasPermission('rentals_edit');
-
     if (mounted) {
-      setState(() {
-        _canEdit = canEdit;
-      });
+      setState(() {});
     }
   }
 
@@ -219,7 +215,12 @@ class _RentalDetailsPageState extends State<RentalDetailsPage> {
         }
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildAppBar(context),
+        appBar: AppHeader(
+          title: 'تفاصيل عقد الإيجار',
+          subtitle: _rental.itemDescription ?? _rental.itemName,
+          showCloseButton: true,
+          onClose: () => Navigator.of(context).pop(),
+        ),
         drawer: const RentalDrawer(),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         body: SingleChildScrollView(
@@ -245,67 +246,6 @@ class _RentalDetailsPageState extends State<RentalDetailsPage> {
           ),
         ),
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Text(
-              'تفاصيل عقد الإيجار',
-              style: AssyrianTheme.titleStyle.copyWith(
-                fontSize: ResponsiveHelper.getResponsiveFontSize(
-                  context,
-                  mobile: 18,
-                ),
-                color: AssyrianTheme.primaryGold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canEdit)
-          IconButton(
-            onPressed: () async {
-              final result = await Navigator.pushNamed(
-                context,
-                AppRoutes.editRental,
-                arguments: _rental,
-              );
-              if (!mounted) return;
-              if (result is RentalEntity) _applyUpdatedRental(result);
-            },
-            icon: Icon(
-              Icons.edit,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تعديل عقد الإيجار',
-          ),
-      ],
     );
   }
 
@@ -783,3 +723,5 @@ class _RentalDetailsPageState extends State<RentalDetailsPage> {
     super.dispose();
   }
 }
+
+

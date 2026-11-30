@@ -1,13 +1,12 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/widgets/delete_confirmation_dialog.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/delete_confirmation_dialog.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/shelf_entity.dart';
 import '../bloc/inventory_bloc.dart';
 
 /// نافذة حوار حذف الرف
-// ignore: avoid_classes_with_only_static_members
 class DeleteShelfDialog {
   /// عرض نافذة حوار الحذف
   static Future<void> show(
@@ -129,3 +128,4 @@ class DeleteShelfDialog {
     subscription.cancel();
   }
 }
+

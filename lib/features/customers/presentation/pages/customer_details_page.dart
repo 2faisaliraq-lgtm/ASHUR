@@ -1,5 +1,3 @@
-// ignore_for_file: use_build_context_synchronously
-
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -9,27 +7,29 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/mixins/save_operation_mixin.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/invoice_numbering_service.dart';
-import '../../../../core/services/logger_service.dart';
-import '../../../../core/services/notification_service.dart';
-import '../../../../core/services/pdf/pdf_settings_service.dart';
-import '../../../../core/services/push_notification_service.dart';
-import '../../../../core/services/section_notification_service.dart';
-import '../../../../core/services/session_service.dart';
-import '../../../../core/services/settings_service.dart';
-import '../../../../core/services/whatsapp_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/invoice_numbering_service.dart';
+import '../../../../../core/services/logger_service.dart';
+import '../../../../../core/services/notifications/notification_service.dart';
+import '../../../../../core/services/pdf/pdf_settings_service.dart';
+import '../../../../../core/services/notifications/push_notification_service.dart';
+import '../../../../../core/services/notifications/section_notification_service.dart';
+import '../../../../../core/services/session_service.dart';
+import '../../../../../core/services/settings_service.dart';
+import '../../../../../core/services/whatsapp_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../../core/utils/smart_number_formatter.dart';
-import '../../../../core/widgets/credit_limit_warning_dialog.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/credit_limit_warning_dialog.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/status_badge.dart';
 import '../../../invoices/domain/entities/invoice_entity.dart';
 import '../../../invoices/domain/repositories/invoice_repository.dart';
 import '../../../invoices/presentation/bloc/invoice_bloc.dart';
@@ -122,7 +122,115 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage>
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildResponsiveAppBar(context),
+      appBar: AppHeader(
+        title: 'تفاصيل العميل',
+        subtitle: currentCustomer.name,
+        showCloseButton: true,
+        onClose: () => Navigator.of(context).pop(),
+        actions: [
+          PopupMenuButton<String>(
+            icon: Icon(
+              Icons.more_vert,
+              color: AssyrianTheme.primaryGold,
+              size: 24.sp,
+            ),
+            onSelected: (value) {
+              switch (value) {
+                case 'edit':
+                  Navigator.of(context)
+                      .pushNamed(
+                        AppRoutes.editCustomer,
+                        arguments: currentCustomer,
+                      )
+                      .then((_) {
+                        if (context.mounted) {
+                          context.read<CustomerBloc>().add(
+                            LoadCustomersEvent(
+                              currentCustomer.organizationEmail,
+                              forceRefresh: true,
+                            ),
+                          );
+                        }
+                      });
+                  break;
+                case 'toggle_status':
+                  _toggleCustomerStatus();
+                  break;
+                case 'archive_invoices':
+                  _archiveAllInvoices();
+                  break;
+                case 'delete':
+                  DeleteCustomerDialog.show(
+                    context,
+                    currentCustomer,
+                    context.read<CustomerBloc>(),
+                    onDeleted: () {
+                      Navigator.of(context).pop();
+                    },
+                  );
+                  break;
+              }
+            },
+            itemBuilder: (context) => [
+              if (_canEdit)
+                const PopupMenuItem(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit, color: AssyrianTheme.primaryGold),
+                      SizedBox(width: 8),
+                      Text('تعديل'),
+                    ],
+                  ),
+                ),
+              if (_canManageStatus)
+                PopupMenuItem(
+                  value: 'toggle_status',
+                  child: Row(
+                    children: [
+                      Icon(
+                        currentCustomer.status == 'active'
+                            ? Icons.block
+                            : Icons.check_circle,
+                        color: currentCustomer.status == 'active'
+                            ? Colors.red
+                            : Colors.green,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        currentCustomer.status == 'active'
+                            ? 'إلغاء التفعيل'
+                            : 'تفعيل',
+                      ),
+                    ],
+                  ),
+                ),
+              if (_canManageStatus)
+                const PopupMenuItem(
+                  value: 'archive_invoices',
+                  child: Row(
+                    children: [
+                      Icon(Icons.archive, color: Colors.indigo),
+                      SizedBox(width: 8),
+                      Text('أرشفة جميع الفواتير الحالية'),
+                    ],
+                  ),
+                ),
+              if (_canDelete)
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete, color: Colors.red),
+                      SizedBox(width: 8),
+                      Text('حذف'),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
       drawer: const CustomerDrawer(),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       floatingActionButton: _buildFloatingActionButtons(),
@@ -224,168 +332,6 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage>
     );
   }
 
-  PreferredSizeWidget _buildResponsiveAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'تفاصيل العميل',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  currentCustomer.name,
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        PopupMenuButton<String>(
-          icon: Icon(
-            Icons.more_vert,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          onSelected: (value) {
-            switch (value) {
-              case 'edit':
-                Navigator.of(context)
-                    .pushNamed(
-                      AppRoutes.editCustomer,
-                      arguments: currentCustomer,
-                    )
-                    .then((_) {
-                      if (mounted) {
-                        context.read<CustomerBloc>().add(
-                          LoadCustomersEvent(
-                            currentCustomer.organizationEmail,
-                            forceRefresh: true,
-                          ),
-                        );
-                      }
-                    });
-                break;
-              case 'toggle_status':
-                _toggleCustomerStatus();
-                break;
-              case 'archive_invoices':
-                _archiveAllInvoices();
-                break;
-              case 'delete':
-                DeleteCustomerDialog.show(
-                  context,
-                  currentCustomer,
-                  context.read<CustomerBloc>(),
-                  onDeleted: () {
-                    Navigator.of(context).pop();
-                  },
-                );
-                break;
-            }
-          },
-          itemBuilder: (context) => [
-            if (_canEdit)
-              const PopupMenuItem(
-                value: 'edit',
-                child: Row(
-                  children: [
-                    Icon(Icons.edit, color: AssyrianTheme.primaryGold),
-                    SizedBox(width: 8),
-                    Text('تعديل'),
-                  ],
-                ),
-              ),
-            if (_canManageStatus)
-              PopupMenuItem(
-                value: 'toggle_status',
-                child: Row(
-                  children: [
-                    Icon(
-                      currentCustomer.status == 'active'
-                          ? Icons.block
-                          : Icons.check_circle,
-                      color: currentCustomer.status == 'active'
-                          ? Colors.red
-                          : Colors.green,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      currentCustomer.status == 'active'
-                          ? 'إلغاء التفعيل'
-                          : 'تفعيل',
-                    ),
-                  ],
-                ),
-              ),
-            if (_canManageStatus) // إذن إدارة الحالة يشمل الأرشفة أيضاً
-              const PopupMenuItem(
-                value: 'archive_invoices',
-                child: Row(
-                  children: [
-                    Icon(Icons.archive, color: Colors.indigo),
-                    SizedBox(width: 8),
-                    Text('أرشفة جميع الفواتير الحالية'),
-                  ],
-                ),
-              ),
-            if (_canDelete)
-              const PopupMenuItem(
-                value: 'delete',
-                child: Row(
-                  children: [
-                    Icon(Icons.delete, color: Colors.red),
-                    SizedBox(width: 8),
-                    Text('حذف'),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-
   Widget _buildCustomerHeader() {
     return DetailScreenHeader(
       title: currentCustomer.name,
@@ -464,11 +410,7 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage>
       title: 'حالة الحساب',
       icon: Icons.account_circle,
       children: [
-        DetailRow(
-          label: 'الحالة',
-          value: _getStatusText(currentCustomer.status),
-          valueColor: _getStatusColor(currentCustomer.status),
-        ),
+        StatusBadge(status: currentCustomer.status, fontSize: 14, showIcon: true),
         if (currentCustomer.notes != null && currentCustomer.notes!.isNotEmpty)
           DetailRow(label: 'ملاحظات', value: currentCustomer.notes!)
         else
@@ -527,32 +469,6 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage>
         ),
       ),
     );
-  }
-
-  Color _getStatusColor(String status) {
-    switch (status.toLowerCase()) {
-      case 'active':
-        return Colors.green;
-      case 'inactive':
-        return Colors.orange;
-      case 'blocked':
-        return Colors.red;
-      default:
-        return Colors.grey;
-    }
-  }
-
-  String _getStatusText(String status) {
-    switch (status.toLowerCase()) {
-      case 'active':
-        return 'نشط';
-      case 'inactive':
-        return 'غير نشط';
-      case 'blocked':
-        return 'محظور';
-      default:
-        return 'غير محدد';
-    }
   }
 
   String _formatDate(DateTime date) {
@@ -2166,15 +2082,17 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage>
           final switchedUser = await SessionService.getSwitchedUser();
 
           // إظهار رسالة نجاح
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'تم ${isPayment ? 'إعطاء' : 'استلام'} المبلغ بنجاح',
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'تم ${isPayment ? 'إعطاء' : 'استلام'} المبلغ بنجاح',
+                ),
+                backgroundColor: Colors.green,
+                duration: const Duration(seconds: 2),
               ),
-              backgroundColor: Colors.green,
-              duration: const Duration(seconds: 2),
-            ),
-          );
+            );
+          }
         } else {
           // فشل الحفظ
           ScaffoldMessenger.of(context).showSnackBar(
@@ -2334,3 +2252,5 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage>
     super.dispose();
   }
 }
+
+

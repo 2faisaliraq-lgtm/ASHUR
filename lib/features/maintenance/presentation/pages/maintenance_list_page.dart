@@ -5,16 +5,17 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/section_notification_service.dart';
+import '../../../../../core/services/notifications/sections/maintenance_notification_service.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
-import '../../../../core/widgets/paginated_list_view.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/paginated_list_view.dart';
 import '../../domain/entities/maintenance_request_entity.dart';
 import '../../domain/repositories/maintenance_repository.dart';
 import '../bloc/maintenance_bloc.dart';
@@ -41,7 +42,6 @@ class _MaintenanceListPageState extends State<MaintenanceListPage> {
   bool _canCreate = false;
   bool _canEdit = false;
   bool _canDelete = false;
-  bool _canViewReports = false;
   bool _waitingForInitialStatusFilter = false;
   late MaintenanceBloc _bloc; // حفظ reference للـ bloc
   DateTime? _lastNotificationTime; // ← وقت آخر إشعار لمنع التكرار
@@ -66,16 +66,12 @@ class _MaintenanceListPageState extends State<MaintenanceListPage> {
     final canDelete = await _permissionChecker.hasPermission(
       'maintenance_delete',
     );
-    final canViewReports = await _permissionChecker.hasPermission(
-      'maintenance_reports_view',
-    );
 
     if (mounted) {
       setState(() {
         _canCreate = canCreate;
         _canEdit = canEdit;
         _canDelete = canDelete;
-        _canViewReports = canViewReports;
       });
     }
   }
@@ -185,7 +181,12 @@ class _MaintenanceListPageState extends State<MaintenanceListPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'إدارة الصيانة',
+        subtitle: 'نظام إدارة المتاجر الآشوري',
+        showRefreshButton: true,
+        onRefresh: _loadMaintenanceRequests,
+      ),
       drawer: const MaintenanceDrawer(currentRoute: 'maintenance'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       floatingActionButton: _canCreate
@@ -334,88 +335,6 @@ class _MaintenanceListPageState extends State<MaintenanceListPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة الصيانة',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canViewReports)
-          IconButton(
-            onPressed: () {
-              Navigator.of(context).pushNamed(AppRoutes.maintenanceReports);
-            },
-            icon: Icon(
-              Icons.analytics,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'التقارير',
-          ),
-        IconButton(
-          onPressed: _loadMaintenanceRequests,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-      ],
     );
   }
 
@@ -737,156 +656,163 @@ class _MaintenanceListPageState extends State<MaintenanceListPage> {
         child: ListTile(
           contentPadding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
           minTileHeight: 72.h,
-        onTap: () {
-          Navigator.pushNamed(
-            context,
-            AppRoutes.maintenanceDetails,
-            arguments: request,
-          );
-        },
-        leading: PopupMenuButton<String>(
-          padding: EdgeInsets.zero,
-          constraints: BoxConstraints(minWidth: 100.w),
-          onSelected: (value) {
-            if (value == 'edit') {
-              Navigator.pushNamed(
-                context,
-                AppRoutes.editMaintenanceRequest,
-                arguments: request,
-              );
-            } else if (value == 'delete') {
-              _showDeleteDialog(request);
-            }
+          onTap: () {
+            Navigator.pushNamed(
+              context,
+              AppRoutes.maintenanceDetails,
+              arguments: request,
+            );
           },
-          itemBuilder: (context) => [
-            if (_canEdit)
-              PopupMenuItem(
-                value: 'edit',
-                child: Row(
-                  children: [
-                    Icon(Icons.edit, size: 16.sp, color: Colors.blue),
-                    SizedBox(width: 6.w),
-                    Text('تعديل', style: TextStyle(fontSize: 13.sp)),
-                  ],
+          leading: PopupMenuButton<String>(
+            padding: EdgeInsets.zero,
+            constraints: BoxConstraints(minWidth: 100.w),
+            onSelected: (value) {
+              if (value == 'edit') {
+                Navigator.pushNamed(
+                  context,
+                  AppRoutes.editMaintenanceRequest,
+                  arguments: request,
+                );
+              } else if (value == 'delete') {
+                _showDeleteDialog(request);
+              }
+            },
+            itemBuilder: (context) => [
+              if (_canEdit)
+                PopupMenuItem(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit, size: 16.sp, color: Colors.blue),
+                      SizedBox(width: 6.w),
+                      Text('تعديل', style: TextStyle(fontSize: 13.sp)),
+                    ],
+                  ),
                 ),
-              ),
-            if (_canDelete)
-              PopupMenuItem(
-                value: 'delete',
-                child: Row(
-                  children: [
-                    Icon(Icons.delete, size: 16.sp, color: Colors.red),
-                    SizedBox(width: 6.w),
-                    Text('حذف', style: TextStyle(fontSize: 13.sp)),
-                  ],
+              if (_canDelete)
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete, size: 16.sp, color: Colors.red),
+                      SizedBox(width: 6.w),
+                      Text('حذف', style: TextStyle(fontSize: 13.sp)),
+                    ],
+                  ),
                 ),
+            ],
+            child: CircleAvatar(
+              backgroundColor: priorityColor.withValues(alpha: 0.1),
+              radius: 22.r,
+              child: Icon(
+                Icons.build_circle,
+                color: priorityColor,
+                size: 20.sp,
               ),
-          ],
-          child: CircleAvatar(
-            backgroundColor: priorityColor.withValues(alpha: 0.1),
-            radius: 22.r,
-            child: Icon(Icons.build_circle, color: priorityColor, size: 20.sp),
-          ),
-        ),
-        title: Text(
-          request.title,
-          style: TextStyle(
-            fontSize: 14.sp,
-            fontWeight: FontWeight.bold,
-            color: AssyrianTheme.deepBlue,
-          ),
-        ),
-        subtitle: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: 3.h),
-            Text(
-              request.description,
-              style: TextStyle(fontSize: 12.sp, color: Colors.grey[600]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
             ),
-            SizedBox(height: 3.h),
-            Row(
-              children: [
-                if (request.equipmentName != null) ...[
-                  Icon(Icons.devices, size: 10.sp, color: Colors.grey[500]),
-                  SizedBox(width: 4.w),
-                  Expanded(
-                    child: Text(
-                      request.equipmentName!,
-                      style: TextStyle(
-                        fontSize: 11.sp,
-                        color: Colors.grey[500],
+          ),
+          title: Text(
+            request.title,
+            style: TextStyle(
+              fontSize: 14.sp,
+              fontWeight: FontWeight.bold,
+              color: AssyrianTheme.deepBlue,
+            ),
+          ),
+          subtitle: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: 3.h),
+              Text(
+                request.description,
+                style: TextStyle(fontSize: 12.sp, color: Colors.grey[600]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              SizedBox(height: 3.h),
+              Row(
+                children: [
+                  if (request.equipmentName != null) ...[
+                    Icon(Icons.devices, size: 10.sp, color: Colors.grey[500]),
+                    SizedBox(width: 4.w),
+                    Expanded(
+                      child: Text(
+                        request.equipmentName!,
+                        style: TextStyle(
+                          fontSize: 11.sp,
+                          color: Colors.grey[500],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
+                  ],
+                ],
+              ),
+              SizedBox(height: 3.h),
+              Row(
+                children: [
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 5.w,
+                      vertical: 2.h,
+                    ),
+                    decoration: BoxDecoration(
+                      color: priorityColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(6.r),
+                    ),
+                    child: Text(
+                      priorityText,
+                      style: TextStyle(
+                        fontSize: 9.sp,
+                        color: priorityColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: 8.w),
+                  Icon(
+                    Icons.calendar_today,
+                    size: 10.sp,
+                    color: Colors.grey[500],
+                  ),
+                  SizedBox(width: 3.w),
+                  Text(
+                    DateFormat('yyyy/MM/dd').format(request.requestDate),
+                    style: TextStyle(fontSize: 10.sp, color: Colors.grey[500]),
                   ),
                 ],
-              ],
-            ),
-            SizedBox(height: 3.h),
-            Row(
-              children: [
-                Container(
-                  padding: EdgeInsets.symmetric(horizontal: 5.w, vertical: 2.h),
-                  decoration: BoxDecoration(
-                    color: priorityColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(6.r),
-                  ),
-                  child: Text(
-                    priorityText,
-                    style: TextStyle(
-                      fontSize: 9.sp,
-                      color: priorityColor,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                SizedBox(width: 8.w),
-                Icon(
-                  Icons.calendar_today,
-                  size: 10.sp,
-                  color: Colors.grey[500],
-                ),
-                SizedBox(width: 3.w),
-                Text(
-                  DateFormat('yyyy/MM/dd').format(request.requestDate),
-                  style: TextStyle(fontSize: 10.sp, color: Colors.grey[500]),
-                ),
-              ],
-            ),
-          ],
-        ),
-        trailing: IntrinsicWidth(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 3.h),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(6.r),
-                ),
-                child: Text(
-                  statusText,
-                  style: TextStyle(
-                    fontSize: 9.sp,
-                    color: statusColor,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
               ),
             ],
           ),
+          trailing: IntrinsicWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 3.h),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(6.r),
+                  ),
+                  child: Text(
+                    statusText,
+                    style: TextStyle(
+                      fontSize: 9.sp,
+                      color: statusColor,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-       ),
-       ),
-     );
+      ),
+    );
   }
 
   Color _getStatusColor(String status) {
@@ -974,7 +900,7 @@ class _MaintenanceListPageState extends State<MaintenanceListPage> {
           limit: null, // جلب جميع طلبات الصيانة من السيرفر للتنبيهات
         );
         result.fold((failure) {}, (allRequests) {
-          SectionNotificationService.checkAndNotifyMaintenance(allRequests);
+          MaintenanceNotificationService.checkAndNotify(allRequests);
         });
       } on Exception catch (_) {
         // تجاهل الأخطاء في فحص التنبيهات
@@ -991,3 +917,5 @@ class _MaintenanceListPageState extends State<MaintenanceListPage> {
     );
   }
 }
+
+

@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 /// تأثيرات التنقل الآشورية
-// ignore: avoid_classes_with_only_static_members
 class AssyrianNavigationEffects {
   /// تأثير الاهتزاز عند النقر
   static void playHapticFeedback() {

@@ -7,7 +7,6 @@ enum DeviceType { mobile, tablet, desktop, tv }
 enum ScreenSize { small, medium, large, extraLarge }
 
 /// مساعد الاستجابة لأنواع الشاشات المختلفة
-// ignore: avoid_classes_with_only_static_members
 class ResponsiveHelper {
   static void init(BuildContext context) {
     final size = MediaQuery.of(context).size;

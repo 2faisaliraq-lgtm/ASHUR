@@ -19,26 +19,26 @@ Future<void> initSettingFeature() async {
   // BLoC
   sl.registerFactory(
     () => SettingBloc(
-      getSettings: sl(),
-      createSetting: sl(),
-      updateSetting: sl(),
-      deleteSetting: sl(),
-      getSettingByKey: sl(),
-      getSettingsByCategory: sl(),
-      getSettingsStream: sl(),
-      getSettingsStatsStream: sl(),
+      getSettings: sl<GetSettings>(),
+      createSetting: sl<CreateSetting>(),
+      updateSetting: sl<UpdateSetting>(),
+      deleteSetting: sl<DeleteSetting>(),
+      getSettingByKey: sl<GetSettingByKey>(),
+      getSettingsByCategory: sl<GetSettingsByCategory>(),
+      getSettingsStream: sl<GetSettingsStream>(),
+      getSettingsStatsStream: sl<GetSettingsStatsStream>(),
     ),
   );
 
   // Use Cases
-  sl.registerLazySingleton(() => GetSettings(sl()));
-  sl.registerLazySingleton(() => CreateSetting(sl()));
-  sl.registerLazySingleton(() => UpdateSetting(sl()));
-  sl.registerLazySingleton(() => DeleteSetting(sl()));
-  sl.registerLazySingleton(() => GetSettingByKey(sl()));
-  sl.registerLazySingleton(() => GetSettingsByCategory(sl()));
-  sl.registerLazySingleton(() => GetSettingsStream(sl()));
-  sl.registerLazySingleton(() => GetSettingsStatsStream(sl()));
+  sl.registerLazySingleton(() => GetSettings(sl<SettingRepository>()));
+  sl.registerLazySingleton(() => CreateSetting(sl<SettingRepository>()));
+  sl.registerLazySingleton(() => UpdateSetting(sl<SettingRepository>()));
+  sl.registerLazySingleton(() => DeleteSetting(sl<SettingRepository>()));
+  sl.registerLazySingleton(() => GetSettingByKey(sl<SettingRepository>()));
+  sl.registerLazySingleton(() => GetSettingsByCategory(sl<SettingRepository>()));
+  sl.registerLazySingleton(() => GetSettingsStream(sl<SettingRepository>()));
+  sl.registerLazySingleton(() => GetSettingsStatsStream(sl<SettingRepository>()));
 
   // Repository
   sl.registerLazySingleton<SettingRepository>(

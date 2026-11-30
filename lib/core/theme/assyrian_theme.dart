@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-// ignore: avoid_classes_with_only_static_members
 class AssyrianTheme {
   // الألوان الآشورية التقليدية
   static const Color primaryGold = Color(0xFFD4AF37); // الذهبي الآشوري

@@ -4,7 +4,6 @@ import '../../../../core/error/failures.dart';
 import '../entities/maintenance_request_entity.dart';
 
 /// مدقق بيانات طلبات الصيانة
-// ignore: avoid_classes_with_only_static_members
 class MaintenanceValidator {
   /// التحقق من صحة طلب الصيانة
   static Either<Failure, bool> validateMaintenanceRequest(

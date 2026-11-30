@@ -1,22 +1,19 @@
 import 'package:dartz/dartz.dart';
 import 'package:equatable/equatable.dart';
 import '../../../../core/error/failures.dart';
-import '../../../../core/usecases/usecase.dart';
+import '../../../../core/usecases/base_usecase_with_params.dart';
 import '../repositories/product_repository.dart';
 
-/// حالة استخدام حذف منتج
-class DeleteProduct implements UseCase<void, DeleteProductParams> {
-
-  DeleteProduct(this.repository);
-  final ProductRepository repository;
+/// حالة استخدام حذف منتج - تمتد من BaseUseCaseWithParams
+class DeleteProduct extends BaseUseCaseWithParams<void, DeleteProductParams> {
+  DeleteProduct(super.repository);
 
   @override
-  Future<Either<Failure, void>> call(DeleteProductParams params) async {
-    return repository.deleteProduct(
-      id: params.productId,
-      organizationEmail: params.organizationEmail,
-    );
-  }
+  Future<Either<Failure, void>> call(DeleteProductParams params) async =>
+      repository.deleteProduct(
+        id: params.productId,
+        organizationEmail: params.organizationEmail,
+      );
 }
 
 /// معاملات حالة استخدام حذف منتج

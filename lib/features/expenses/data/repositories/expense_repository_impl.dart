@@ -4,7 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/error/failures.dart';
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../domain/entities/expense_entity.dart';
 import '../../domain/entities/expense_log_entity.dart';
 import '../../domain/entities/expense_stats_entity.dart';
@@ -1391,3 +1391,4 @@ String _readableError(dynamic e) {
   }
   return 'حدث خطأ غير متوقع، يرجى المحاولة مرة أخرى';
 }
+

@@ -16,9 +16,9 @@ import '../../core/services/pdf/pdf_settings_service.dart';
 import '../../core/services/role_request_settings_service.dart';
 import '../../core/services/session_service.dart';
 import '../../core/services/settings_service.dart';
-import '../../core/services/subscription_notification_service.dart';
-import '../../core/services/notification_foreground_service.dart';
-import '../../core/services/one_signal_notification_service.dart';
+import '../../core/services/notifications/sections/subscription_notification_service.dart';
+import '../../core/services/notifications/notification_foreground_service.dart';
+import '../../core/services/notifications/one_signal_notification_service.dart';
 import '../../features/auth/auth_injection.dart';
 import '../../features/customers/injection_container.dart';
 import '../../features/invoices/injection_container.dart';
@@ -29,7 +29,6 @@ import '../../firebase_options.dart';
 final sl = GetIt.instance;
 
 /// تهيئة التطبيق
-// ignore: avoid_classes_with_only_static_members
 class AppInitializer {
   static Completer<void>? _initCompleter;
 

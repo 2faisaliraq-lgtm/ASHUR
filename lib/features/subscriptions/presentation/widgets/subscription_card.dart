@@ -2,9 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/pdf/pdf_settings_service.dart';
-import '../../../../core/services/whatsapp_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/pdf/pdf_settings_service.dart';
+import '../../../../../core/services/whatsapp_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../domain/entities/subscription_entity.dart';
@@ -526,3 +526,4 @@ class SubscriptionCard extends StatelessWidget {
     );
   }
 }
+

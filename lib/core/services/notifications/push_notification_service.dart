@@ -2,11 +2,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../email/email_normalization_service.dart';
+import '../../email/email_normalization_service.dart';
 import 'notification_delivery_service.dart';
 import 'notification_queue_service.dart';
 import 'one_signal_notification_service.dart';
-import 'settings_service.dart';
+import '../settings_service.dart';
 
 class PushNotificationService {
   static const String _scheduledOneSignalIdsKey =

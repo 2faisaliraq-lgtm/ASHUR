@@ -5,18 +5,19 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/mixins/save_operation_mixin.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/pdf/pdf_settings_service.dart';
-import '../../../../core/services/session_service.dart';
-import '../../../../core/services/whatsapp_service.dart';
+import '../../../../core/widgets/app_header.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/pdf/pdf_settings_service.dart';
+import '../../../../../core/services/session_service.dart';
+import '../../../../../core/services/whatsapp_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../data/models/subscription_model.dart';
 import '../../domain/entities/subscription_entity.dart';
@@ -51,8 +52,6 @@ class _SubscriptionDetailsPageState extends State<SubscriptionDetailsPage>
   final FormattingService _formattingService =
       GetIt.instance<FormattingService>();
   final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canEdit = false;
-  bool _canDelete = false;
   bool? _hasCustomerPermission;
   late SubscriptionEntity currentSubscription;
   bool _operationCompleted = false;
@@ -60,245 +59,7 @@ class _SubscriptionDetailsPageState extends State<SubscriptionDetailsPage>
   String? _updatedByName;
   SubscriptionBloc? _subscriptionBloc;
 
-  /// التحقق مما إذا كان الاشتراك قريباً من الانتهاء (أقل من 7 أيام)
-  bool get _isExpiringSoon {
-    final now = DateTime.now();
-    final daysRemaining = currentSubscription.endDate.difference(now).inDays;
-    return daysRemaining <= 7 &&
-        daysRemaining >= 0 &&
-        currentSubscription.status == 'active';
-  }
-
-  /// جلب اسم المؤسسة من الإعدادات
-  Future<String> _getOrganizationName(String organizationEmail) async {
-    try {
-      // محاولة جلب اسم المؤسسة من PdfSettingsService
-      final pdfSettingsService = PdfSettingsService();
-      final settings = await pdfSettingsService.getSettings(organizationEmail);
-      if (settings.organizationName.isNotEmpty) {
-        return settings.organizationName;
-      }
-    } on Exception catch (_) {
-      // فشل في جلب اسم المؤسسة من الإعدادات
-    }
-
-    // إذا فشل جلب اسم المؤسسة، نستخدم البريد الإلكتروني
-    if (organizationEmail.isNotEmpty) {
-      // استخراج اسم المؤسسة من البريد الإلكتروني
-      final parts = organizationEmail.split('@');
-      if (parts.isNotEmpty) {
-        return parts[0].capitalize();
-      }
-    }
-
-    return 'المؤسسة'; // قيمة افتراضية
-  }
-
-  /// إرسال رسالة تذكير بقرب انتهاء الاشتراك
-  Future<void> _sendExpirationReminder() async {
-    try {
-      // جلب رقم هاتف العميل من قاعدة البيانات (نفس طريقة الإنشاء/التجديد)
-      // ⚡ أداء: قراءة مستند العميل واحد O(1) بدلاً من
-      // جلب كل العملاء O(n) ثم firstWhere (نفس النتيجة)
-      String? customerPhone;
-      double? currentBalance;
-      if (currentSubscription.customerId != null &&
-          currentSubscription.customerId!.isNotEmpty) {
-        final customerRepository = GetIt.instance<CustomerRepository>();
-        final customerResult = await customerRepository.getCustomerById(
-          currentSubscription.customerId!,
-        );
-        customerResult.fold(
-          (failure) {
-            // فشل في جلب العميل
-          },
-          (customer) {
-            customerPhone = customer.phone;
-            currentBalance = customer.totalDebt;
-          },
-        );
-      }
-
-      // التحقق من وجود رقم هاتف
-      if (customerPhone == null || customerPhone!.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('لا يوجد رقم هاتف للعميل'),
-              backgroundColor: Colors.orange,
-            ),
-          );
-        }
-        return;
-      }
-
-      // حساب أيام المتبقية
-      final daysRemaining = currentSubscription.endDate
-          .difference(DateTime.now())
-          .inDays;
-
-      // جلب اسم المؤسسة من الإعدادات
-      final organizationName = await _getOrganizationName(
-        currentSubscription.organizationEmail,
-      );
-
-      // إنشاء رسالة التذكير
-      final message =
-          WhatsAppService.createSubscriptionExpirationReminderMessage(
-            customerName: currentSubscription.customerName ?? 'عميلنا',
-            subscriptionName: currentSubscription.name,
-            startDate: currentSubscription.startDate,
-            endDate: currentSubscription.endDate,
-            daysRemaining: daysRemaining,
-            renewalPrice: currentSubscription.price,
-            invoiceNumber: 'RMD-${DateTime.now().millisecondsSinceEpoch}',
-            organizationName: organizationName,
-            currentBalance: currentBalance,
-          );
-
-      final success = await WhatsAppService.sendMessage(
-        phoneNumber: customerPhone!,
-        message: message,
-      );
-
-      if (success && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'تم إرسال تذكير لـ ${currentSubscription.customerName}',
-            ),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-        );
-      } else if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('فشل في إرسال الرسالة'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    } on Exception catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('خطأ: $e'), backgroundColor: Colors.red),
-        );
-      }
-    }
-  }
-
   /// إرسال تفاصيل الاشتراك عبر الواتساب
-  Future<void> _sendSubscriptionDetails() async {
-    try {
-      // جلب رقم هاتف العميل من قاعدة البيانات
-      // ⚡ أداء: قراءة مستند العميل واحد O(1) بدلاً من
-      // جلب كل العملاء O(n) ثم firstWhere (نفس النتيجة)
-      String? customerPhone;
-      double? currentBalance;
-      if (currentSubscription.customerId != null &&
-          currentSubscription.customerId!.isNotEmpty) {
-        final customerRepository = GetIt.instance<CustomerRepository>();
-        final customerResult = await customerRepository.getCustomerById(
-          currentSubscription.customerId!,
-        );
-        customerResult.fold(
-          (failure) {
-            // فشل في جلب العميل
-          },
-          (customer) {
-            customerPhone = customer.phone;
-            currentBalance = customer.totalDebt;
-          },
-        );
-      }
-
-      // التحقق من وجود رقم هاتف
-      if (customerPhone == null || customerPhone!.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('لا يوجد رقم هاتف للعميل'),
-              backgroundColor: Colors.orange,
-            ),
-          );
-        }
-        return;
-      }
-
-      // جلب اسم المؤسسة من الإعدادات
-      final organizationName = await _getOrganizationName(
-        currentSubscription.organizationEmail,
-      );
-
-      // استخراج الميزات من الاشتراك
-      List<String>? featuresList;
-      if (currentSubscription.features != null &&
-          currentSubscription.features!.isNotEmpty) {
-        // الميزات مخزنة كـ {'items': ['ميزة 1', 'ميزة 2']}
-        final items = currentSubscription.features!['items'];
-        if (items is List) {
-          featuresList = items.cast<String>().toList();
-        }
-      }
-
-      // إنشاء رسالة تفاصيل الاشتراك
-      final message = WhatsAppService.createSubscriptionMessage(
-        customerName: currentSubscription.customerName ?? 'عميلنا',
-        subscriptionName: currentSubscription.name,
-        subscriptionType: currentSubscription.type,
-        price: currentSubscription.price,
-        startDate: currentSubscription.startDate,
-        endDate: currentSubscription.endDate,
-        duration: currentSubscription.duration,
-        organizationName: organizationName,
-        balanceBeforeInvoice: null, // لا نعرض الحساب السابق
-        balanceAfterInvoice: currentBalance, // الحساب الحالي فقط
-        discountAmount: currentSubscription.discountAmount,
-        taxAmount: currentSubscription.taxAmount,
-        taxes: currentSubscription.taxes,
-        features: featuresList, // إضافة الميزات
-        customDays: currentSubscription.customDays, // إضافة عدد الأيام المخصصة
-      );
-
-      final success = await WhatsAppService.sendMessage(
-        phoneNumber: customerPhone!,
-        message: message,
-      );
-
-      if (success && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'تم إرسال تفاصيل الاشتراك لـ ${currentSubscription.customerName}',
-            ),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-        );
-      } else if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('فشل في إرسال الرسالة'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    } on Exception catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('خطأ: $e'), backgroundColor: Colors.red),
-        );
-      }
-    }
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -324,18 +85,8 @@ class _SubscriptionDetailsPageState extends State<SubscriptionDetailsPage>
   }
 
   Future<void> _loadPermissions() async {
-    final canEdit = await _permissionChecker.hasPermission(
-      'subscriptions_edit',
-    );
-    final canDelete = await _permissionChecker.hasPermission(
-      'subscriptions_delete',
-    );
-
     if (mounted) {
-      setState(() {
-        _canEdit = canEdit;
-        _canDelete = canDelete;
-      });
+      setState(() {});
     }
   }
 
@@ -355,7 +106,12 @@ class _SubscriptionDetailsPageState extends State<SubscriptionDetailsPage>
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildResponsiveAppBar(context),
+      appBar: AppHeader(
+        title: 'تفاصيل الاشتراك',
+        subtitle: currentSubscription.name,
+        showCloseButton: true,
+        onClose: () => Navigator.of(context).pop(),
+      ),
       drawer: const SubscriptionDrawer(currentRoute: 'subscription_details'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       floatingActionButton: _buildFloatingActionButtons(),
@@ -448,170 +204,6 @@ class _SubscriptionDetailsPageState extends State<SubscriptionDetailsPage>
     );
   }
 
-  PreferredSizeWidget _buildResponsiveAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'تفاصيل الاشتراك',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  currentSubscription.name,
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        PopupMenuButton<String>(
-          icon: Icon(
-            Icons.more_vert,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          onSelected: (value) {
-            switch (value) {
-              case 'edit':
-                _editSubscription();
-                break;
-              case 'renew':
-                _renewSubscription();
-                break;
-              case 'reminder':
-                _sendExpirationReminder();
-                break;
-              case 'send_details':
-                _sendSubscriptionDetails();
-                break;
-              case 'toggle_status':
-                _toggleSubscriptionStatus();
-                break;
-              case 'delete':
-                _deleteSubscription();
-                break;
-            }
-          },
-          itemBuilder: (context) => [
-            if (_canEdit)
-              const PopupMenuItem(
-                value: 'edit',
-                child: Row(
-                  children: [
-                    Icon(Icons.edit, color: Colors.blue),
-                    SizedBox(width: 8),
-                    Text('تعديل'),
-                  ],
-                ),
-              ),
-            if (currentSubscription.canRenew)
-              const PopupMenuItem(
-                value: 'renew',
-                child: Row(
-                  children: [
-                    Icon(Icons.refresh, color: Colors.green),
-                    SizedBox(width: 8),
-                    Text('تجديد'),
-                  ],
-                ),
-              ),
-            if (_isExpiringSoon)
-              const PopupMenuItem(
-                value: 'reminder',
-                child: Row(
-                  children: [
-                    Icon(Icons.message, color: Colors.orange),
-                    SizedBox(width: 8),
-                    Text('تذكير'),
-                  ],
-                ),
-              ),
-            const PopupMenuItem(
-              value: 'send_details',
-              child: Row(
-                children: [
-                  Icon(Icons.share, color: Colors.teal),
-                  SizedBox(width: 8),
-                  Text('إرسال التفاصيل'),
-                ],
-              ),
-            ),
-            PopupMenuItem(
-              value: 'toggle_status',
-              child: Row(
-                children: [
-                  Icon(
-                    currentSubscription.status == 'active'
-                        ? Icons.pause
-                        : Icons.play_arrow,
-                    color: currentSubscription.status == 'active'
-                        ? Colors.orange
-                        : Colors.blue,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    currentSubscription.status == 'active' ? 'إيقاف' : 'تفعيل',
-                  ),
-                ],
-              ),
-            ),
-            if (_canDelete)
-              const PopupMenuItem(
-                value: 'delete',
-                child: Row(
-                  children: [
-                    Icon(Icons.delete, color: Colors.red),
-                    SizedBox(width: 8),
-                    Text('حذف'),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
 
   Widget _buildSubscriptionHeader() {
     return DetailScreenHeader(
@@ -1208,37 +800,6 @@ class _SubscriptionDetailsPageState extends State<SubscriptionDetailsPage>
     );
   }
 
-  void _toggleSubscriptionStatus() {
-    final newStatus = currentSubscription.status == 'active'
-        ? 'suspended'
-        : 'active';
-    final action = newStatus == 'active' ? 'تفعيل' : 'إيقاف';
-
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('$action الاشتراك'),
-        content: Text('هل تريد $action هذا الاشتراك؟'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('إلغاء'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.of(context).pop();
-              // إضافة منطق تغيير الحالة هنا
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('سيتم إضافة منطق $action قريباً')),
-              );
-            },
-            child: Text(action),
-          ),
-        ],
-      ),
-    );
-  }
-
   /// تحميل أسماء المستخدمين من Firebase
   Future<void> _loadUserNames() async {
     // تحميل اسم المستخدم الذي أنشأ العنصر
@@ -1411,22 +972,6 @@ class _SubscriptionDetailsPageState extends State<SubscriptionDetailsPage>
     _subscriptionBloc?.add(const StopSubscriptionsStreamEvent());
     super.dispose();
   }
-
-  void _deleteSubscription() {
-    if (isSaving) return;
-    _operationCompleted = false;
-    DeleteSubscriptionDialog.show(
-      context,
-      currentSubscription,
-      context.read<SubscriptionBloc>(),
-      onDeleted: () {
-        // العودة إلى الصفحة السابقة بعد الحذف مع تأخير صغير
-        Future.delayed(const Duration(milliseconds: 200), () {
-          if (mounted) {
-            Navigator.of(context).pop();
-          }
-        });
-      },
-    );
-  }
 }
+
+

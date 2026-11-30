@@ -30,9 +30,9 @@ class GetInventoryStatsSimple
         final outOfStockProducts = products.where((p) => p.isOutOfStock).length;
 
         // حساب قيمة المخزون الإجمالية (سعر البيع × الكمية)
-        // ProductEntity.inventoryValue (سعر البيع إذا توفرت التكلفة، وإلا precio de venta)
+        // ProductEntity.inventoryValue (سعر البيع إذا توفرت التكلفة، وإلا سعر البيع)
         // حساب السعر التكلفي أو سعر البيع إذا توفرت التكلفة، وإلا احسب القيمة الإجمالية
-        // 상품 전체 값 계산을 위한 처리: 판매 가격이 없으면 판매 가격을 사용
+        // معالجة لحساب القيمة الإجمالية للمنتجات: إذا لم يتوفر سعر البيع، استخدم سعر البيع
         // القيمة الإجمالية للمخزون (المخزون الإفرادي للمنتجات مع سعر البيع إذا توفرت التكلفة)
         final totalInventoryValue = products.fold<double>(
           0,

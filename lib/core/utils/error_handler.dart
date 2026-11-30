@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/assyrian_theme.dart';
 
 /// مساعد لمعالجة وعرض الأخطاء
-// ignore: avoid_classes_with_only_static_members
 class ErrorHandler {
   /// عرض رسالة خطأ مع إرشادات للمستخدم
   static void showErrorSnackBar(

@@ -1,11 +1,11 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import '../../features/customers/domain/entities/customer_entity.dart';
-import '../../features/invoices/domain/entities/invoice_entity.dart';
-import '../email/email_normalization_service.dart';
+import '../../../features/customers/domain/entities/customer_entity.dart';
+import '../../../features/invoices/domain/entities/invoice_entity.dart';
+import '../../email/email_normalization_service.dart';
 import 'notification_service.dart';
-import 'pdf/pdf_settings_service.dart';
-import 'whatsapp_service.dart';
+import '../pdf/pdf_settings_service.dart';
+import '../whatsapp_service.dart';
 
 /// خدمة التذكير بالديون
 class DebtReminderService {

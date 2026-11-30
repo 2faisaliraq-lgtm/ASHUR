@@ -7,7 +7,6 @@ import '../middleware/admin_check_middleware.dart';
 import 'role_request_settings_service.dart';
 
 /// خدمة موحدة للتنقل في المصادقة
-// ignore: avoid_classes_with_only_static_members
 class AuthNavigationService {
   static const String _firstLoginKey = 'is_first_login_after_auth';
 

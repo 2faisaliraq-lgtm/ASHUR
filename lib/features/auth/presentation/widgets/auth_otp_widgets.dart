@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 
 /// Enum لطريقة المصادقة
 enum AuthMethod { email, phone }
@@ -533,4 +533,5 @@ LoadingWidget(size: 16)
     );
   }
 }
+
 

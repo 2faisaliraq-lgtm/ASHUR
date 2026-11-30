@@ -24,31 +24,39 @@ Future<void> initCustomers() async {
   );
 
   // Use Cases
-  getIt.registerLazySingleton(() => GetCustomers(getIt()));
-  getIt.registerLazySingleton(() => GetCustomersPaginated(getIt()));
-  getIt.registerLazySingleton(() => GetCustomersStream(getIt())); // جديد
-  getIt.registerLazySingleton(() => GetCustomerStatsStream(getIt())); // جديد
-  getIt.registerLazySingleton(() => AddCustomer(getIt()));
-  getIt.registerLazySingleton(() => AddCustomerWithOpeningBalance(getIt()));
-  getIt.registerLazySingleton(() => UpdateCustomer(getIt()));
-  getIt.registerLazySingleton(() => DeleteCustomer(getIt()));
-  getIt.registerLazySingleton(() => GetCustomerStats(getIt()));
-  getIt.registerLazySingleton(() => GetCustomerLogs(getIt()));
+  getIt.registerLazySingleton(() => GetCustomers(getIt<CustomerRepository>()));
+  getIt.registerLazySingleton(
+    () => GetCustomersPaginated(getIt<CustomerRepository>()),
+  );
+  getIt.registerLazySingleton(
+    () => GetCustomersStream(getIt<CustomerRepository>()),
+  ); // جديد
+  getIt.registerLazySingleton(
+    () => GetCustomerStatsStream(getIt<CustomerRepository>()),
+  ); // جديد
+  getIt.registerLazySingleton(() => AddCustomer(getIt<CustomerRepository>()));
+  getIt.registerLazySingleton(
+    () => AddCustomerWithOpeningBalance(getIt<CustomerRepository>()),
+  );
+  getIt.registerLazySingleton(() => UpdateCustomer(getIt<CustomerRepository>()));
+  getIt.registerLazySingleton(() => DeleteCustomer(getIt<CustomerRepository>()));
+  getIt.registerLazySingleton(() => GetCustomerStats(getIt<CustomerRepository>()));
+  getIt.registerLazySingleton(() => GetCustomerLogs(getIt<CustomerRepository>()));
 
   // BLoC
   getIt.registerFactory(
     () => CustomerBloc(
-      getCustomers: getIt(),
-      getCustomersPaginated: getIt(),
-      getCustomersStream: getIt(), // جديد
-      getCustomerStatsStream: getIt(), // جديد
-      addCustomer: getIt(),
-      addCustomerWithOpeningBalance: getIt(),
-      updateCustomer: getIt(),
-      deleteCustomer: getIt(),
-      getCustomerStats: getIt(),
-      getCustomerLogs: getIt(),
-      repository: getIt(),
+      getCustomers: getIt<GetCustomers>(),
+      getCustomersPaginated: getIt<GetCustomersPaginated>(),
+      getCustomersStream: getIt<GetCustomersStream>(), // جديد
+      getCustomerStatsStream: getIt<GetCustomerStatsStream>(), // جديد
+      addCustomer: getIt<AddCustomer>(),
+      addCustomerWithOpeningBalance: getIt<AddCustomerWithOpeningBalance>(),
+      updateCustomer: getIt<UpdateCustomer>(),
+      deleteCustomer: getIt<DeleteCustomer>(),
+      getCustomerStats: getIt<GetCustomerStats>(),
+      getCustomerLogs: getIt<GetCustomerLogs>(),
+      repository: getIt<CustomerRepository>(),
     ),
   );
 }

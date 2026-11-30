@@ -6,15 +6,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/formatting_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
-import '../../../../core/widgets/paginated_list_view.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/paginated_list_view.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
 import '../../../customers/presentation/bloc/customer_bloc.dart';
 import '../../domain/entities/invoice_entity.dart';
@@ -46,13 +47,8 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
   String? _customerName; // اسم العميل للعرض في العنوان فقط
   String? _customerPhone; // هاتف العميل لتعيينه تلقائياً عند إنشاء فاتورة
   String? _cachedCustomerId; // تخزين customerId في الذاكرة لتحسين الأداء
-  SharedPreferences? _prefs; // تخزين SharedPreferences مؤقتاً
-  String? _templateId; // معرف القالب المحدد لتصدير PDF
   final ScrollController _scrollController = ScrollController();
   bool _canCreate = false;
-  bool _canViewArchive = false;
-  bool _canExportHistory = false;
-  bool _isExporting = false;
   bool _initialized = false; // لمنع التحميل المتكرر
   List<InvoiceEntity> _cachedInvoices =
       []; // حفظ الفواتير مؤقتًا لمنع اختفائها عند التصدير
@@ -119,15 +115,12 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
         permissionsMap['invoices_cash_manage'] == true ||
         permissionsMap['invoices_subscription_manage'] == true ||
         permissionsMap['invoices_sales_return_manage'] == true;
-    final canViewArchive = permissionsMap['invoices_archive_view'] == true;
     final canExportHistory = permissionsMap['invoices_reports_view'] == true;
 
     if (mounted) {
       setState(() {
         _userPermissions = permissionsMap;
         _canCreate = canCreate;
-        _canViewArchive = canViewArchive;
-        _canExportHistory = canExportHistory;
       });
     }
   }
@@ -135,8 +128,6 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
   /// تحميل تفضيلات المستخدم بما في ذلك القالب المحدد
   Future<void> _loadPrefs() async {
     try {
-      _prefs = await SharedPreferences.getInstance();
-      _templateId = _prefs?.getString('selected_template_id');
     } on Exception {
       // تجاهل الأخطاء
     }
@@ -589,49 +580,45 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Radio<String>(
-                value: 'credit',
-                // ignore: deprecated_member_use
-                groupValue: 'credit',
-                // ignore: deprecated_member_use
-                onChanged: (value) {
-                  Navigator.of(dialogContext).pop(value);
+        content: RadioGroup<String>(
+          groupValue: null,
+          onChanged: (value) {
+            Navigator.of(dialogContext).pop(value);
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Radio<String>(value: 'credit'),
+                title: Text(
+                  'خصم من حساب العميل',
+                  style: TextStyle(fontSize: 14.sp),
+                ),
+                subtitle: Text(
+                  customer.totalDebt > 0
+                      ? 'الحساب الحالي (عليك): ${customer.totalDebt.toStringAsFixed(2)} دينار'
+                      : customer.totalDebt < 0
+                      ? 'الحساب الحالي (لك): ${customer.totalDebt.abs().toStringAsFixed(2)} دينار'
+                      : 'الحساب الحالي: ${customer.totalDebt.toStringAsFixed(2)} دينار',
+                  style: TextStyle(fontSize: 12.sp, color: Colors.grey[700]),
+                ),
+                onTap: () {
+                  Navigator.of(dialogContext).pop('credit');
                 },
               ),
-              title: Text(
-                'خصم من حساب العميل',
-                style: TextStyle(fontSize: 14.sp),
-              ),
-              subtitle: Text(
-                customer.totalDebt > 0
-                    ? 'الحساب الحالي (عليك): ${customer.totalDebt.toStringAsFixed(2)} دينار'
-                    : customer.totalDebt < 0
-                    ? 'الحساب الحالي (لك): ${customer.totalDebt.abs().toStringAsFixed(2)} دينار'
-                    : 'الحساب الحالي: ${customer.totalDebt.toStringAsFixed(2)} دينار',
-                style: TextStyle(fontSize: 12.sp, color: Colors.grey[700]),
-              ),
-            ),
-            ListTile(
-              leading: Radio<String>(
-                value: 'cash',
-                // ignore: deprecated_member_use
-                groupValue: 'cash',
-                // ignore: deprecated_member_use
-                onChanged: (value) {
-                  Navigator.of(dialogContext).pop(value);
+              ListTile(
+                leading: const Radio<String>(value: 'cash'),
+                title: Text('رد نقداً', style: TextStyle(fontSize: 14.sp)),
+                subtitle: Text(
+                  'سيتم رد المبلغ نقداً للعميل',
+                  style: TextStyle(fontSize: 12.sp, color: Colors.grey[700]),
+                ),
+                onTap: () {
+                  Navigator.of(dialogContext).pop('cash');
                 },
               ),
-              title: Text('رد نقداً', style: TextStyle(fontSize: 14.sp)),
-              subtitle: Text(
-                'سيتم رد المبلغ نقداً للعميل',
-                style: TextStyle(fontSize: 12.sp, color: Colors.grey[700]),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -773,25 +760,6 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
     _loadInvoicesPaginated(isRefresh: true);
   }
 
-  /// تصدير سجل الفواتير إلى ملف PDF واحد
-  void _exportInvoicesHistory() {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null || user.email == null) return;
-
-    setState(() {
-      _isExporting = true;
-    });
-
-    context.read<InvoiceBloc>().add(
-      ExportInvoicesHistoryEvent(
-        organizationEmail: user.email!,
-        customerId: _customerId,
-        customerName: _customerName,
-        templateId: _templateId,
-      ),
-    );
-  }
-
   Future<void> refreshWithDelay([
     Duration delay = const Duration(milliseconds: 300),
   ]) async {
@@ -891,7 +859,14 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: _customerName != null
+            ? 'سجل فواتير العميل: $_customerName'
+            : 'إدارة الفواتير',
+        subtitle: _customerName != null
+            ? 'عرض سجل فواتير العميل المحدد'
+            : 'نظام إدارة المتاجر الآشوري',
+      ),
       drawer: const InvoiceDrawer(currentRoute: 'invoices'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       floatingActionButton: _canCreate
@@ -942,9 +917,7 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
             _cachedInvoices = state.invoices.cast<InvoiceEntity>();
           }
           if (state is InvoiceError) {
-            setState(() {
-              _isExporting = false;
-            });
+            setState(() {});
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(state.message),
@@ -955,9 +928,7 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
             refreshWithDelay();
           }
           if (state is InvoiceHistoryExported) {
-            setState(() {
-              _isExporting = false;
-            });
+            setState(() {});
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
@@ -1091,118 +1062,6 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _customerName != null
-                      ? 'سجل فواتير العميل: $_customerName'
-                      : 'إدارة الفواتير',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  _customerName != null
-                      ? 'عرض سجل فواتير العميل المحدد'
-                      : 'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canViewArchive)
-          IconButton(
-            onPressed: () {
-              Navigator.of(context).pushNamed(
-                AppRoutes.archivedInvoices,
-                arguments: _customerId != null
-                    ? {'customerId': _customerId, 'customerName': _customerName}
-                    : null,
-              );
-            },
-            icon: Icon(
-              Icons.archive,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: _customerId != null
-                ? 'أرشفة جميع الفواتير الحالية للعميل'
-                : 'أرشفة جميع الفواتير',
-          ),
-        IconButton(
-          onPressed: forceRefresh,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث القائمة',
-        ),
-        if (_canExportHistory)
-          IconButton(
-            onPressed: _isExporting ? null : _exportInvoicesHistory,
-            icon: _isExporting
-                ? SizedBox(
-                    width: 20.sp,
-                    height: 20.sp,
-                    child: const CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AssyrianTheme.primaryGold,
-                    ),
-                  )
-                : Icon(
-                    Icons.picture_as_pdf,
-                    color: AssyrianTheme.primaryGold,
-                    size: 24.sp,
-                  ),
-            tooltip: 'تصدير سجل الفواتير إلى PDF',
-          ),
-      ],
     );
   }
 
@@ -1856,3 +1715,5 @@ class _InvoicesListPageState extends State<InvoicesListPage> {
     return _formattingService.formatInvoiceTotal(invoice.totalAmount);
   }
 }
+
+

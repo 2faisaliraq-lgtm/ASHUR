@@ -1,7 +1,8 @@
 import 'dart:async';
 
-import 'package:ashur/core/services/push_notification_service.dart';
-import 'package:ashur/core/services/section_notification_service.dart';
+import 'package:ashur/core/services/notifications/push_notification_service.dart';
+import 'package:ashur/core/services/notifications/sections/inventory_notification_service.dart';
+
 import 'package:ashur/core/services/settings_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
@@ -12,6 +13,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/error/failures.dart';
 import '../../../../core/permissions/permission_checker.dart';
+import '../../../../../core/services/notifications/sections/section_notification_support.dart';
 import '../../domain/entities/category_entity.dart';
 import '../../domain/entities/inventory_log_entity.dart';
 import '../../domain/entities/inventory_movement_entity.dart';
@@ -526,44 +528,32 @@ class InventoryBloc extends Bloc<InventoryEvent, InventoryState> {
               FirebaseAuth.instance.currentUser?.email ?? '';
 
           unawaited(
-            SectionNotificationService.notifyNewProduct(
+            InventoryNotificationService.notifyNew(
               newProduct,
               createdBy: newProduct.createdBy,
             ),
           );
-          if (newProduct.isOutOfStock) {
-            unawaited(SectionNotificationService.notifyOutOfStock(newProduct));
-          } else if (newProduct.isLowStock) {
-            unawaited(SectionNotificationService.notifyLowStock(newProduct));
-          }
+          unawaited(
+            InventoryNotificationService.notifyQuantityStatus(newProduct),
+          );
 
           // إرسال إشعار تنظيمي بإضافة منتج جديد
           if (productActorEmail.isNotEmpty) {
             unawaited(() async {
               try {
                 final isSectionEnabled =
-                    await SectionNotificationService.isSectionNotificationsEnabled(
+                    await SectionNotificationSupport.isSectionEnabled(
                       'inventory',
                     );
                 if (!isSectionEnabled) return;
-                // ⚠️ ملاحظة للمبرمجين المستقبليين: مفتاح الإشعار هنا هو
-                // 'inventory_notify_new'، بينما صفحة الإعدادات تستخدم
-                // 'inventory_notify_new' للإعدادات ولكن SectionNotificationService
-                // يتحقق من 'inventoryAlertsEnabled' (محتسب من مخزون منخفض + انتهاء الصلاحية).
-                // أي تغيير على مفاتيح الإشعارات يجب أن يتطابق عبر جميع الملفات.
                 final isTypeEnabled =
                     await SettingsService.isNotificationTypeEnabled(
                       'inventory_notify_new',
                     );
                 if (!isTypeEnabled) return;
-                await PushNotificationService.sendOrganizationNotification(
-                  organizationEmail: newProduct.organizationEmail,
-                  title: '📦 إضافة مادة جديدة',
-                  body:
-                      'تمت إضافة المادة "${newProduct.name}" بكمية (${newProduct.quantity}) إلى المخزون',
-                  type: 'inventory_product_created',
+                await InventoryNotificationService.notifyProductCreatedOrg(
+                  newProduct,
                   actorEmail: productActorEmail,
-                  data: {'productId': newProduct.id},
                 );
               } on Exception catch (_) {
                 // فشل الإشعار لا يمنع إنشاء منتج المخزون.
@@ -726,7 +716,7 @@ class InventoryBloc extends Bloc<InventoryEvent, InventoryState> {
             unawaited(() async {
               try {
                 final isSectionEnabled =
-                    await SectionNotificationService.isSectionNotificationsEnabled(
+                    await SectionNotificationSupport.isSectionEnabled(
                       'inventory',
                     );
                 if (!isSectionEnabled) return;
@@ -735,13 +725,10 @@ class InventoryBloc extends Bloc<InventoryEvent, InventoryState> {
                       'inventory_notify_deleted',
                     );
                 if (!isTypeEnabled) return;
-                await PushNotificationService.sendOrganizationNotification(
+                await InventoryNotificationService.notifyProductDeletedOrg(
                   organizationEmail: event.organizationEmail,
-                  title: '🗑️ حذف مادة من المخزون',
-                  body: 'تم حذف مادة من المخزون',
-                  type: 'inventory_product_deleted',
+                  productId: event.productId,
                   actorEmail: deleteProductActorEmail,
-                  data: {'productId': event.productId},
                 );
               } on Exception catch (_) {
                 // فشل الإشعار لا يمنع حذف منتج المخزون.
@@ -820,89 +807,79 @@ class InventoryBloc extends Bloc<InventoryEvent, InventoryState> {
         ),
       );
 
-      result.fold((failure) => emit(currentState.copyWith(error: failure.message)), (
-        updatedProduct,
-      ) {
-        final updatedProducts = currentState.products
-            .map((p) => p.id == updatedProduct.id ? updatedProduct : p)
-            .toList();
+      result.fold(
+        (failure) => emit(currentState.copyWith(error: failure.message)),
+        (updatedProduct) {
+          final updatedProducts = currentState.products
+              .map((p) => p.id == updatedProduct.id ? updatedProduct : p)
+              .toList();
 
-        final updatedFilteredProducts = currentState.filteredProducts
-            .map((p) => p.id == updatedProduct.id ? updatedProduct : p)
-            .toList();
+          final updatedFilteredProducts = currentState.filteredProducts
+              .map((p) => p.id == updatedProduct.id ? updatedProduct : p)
+              .toList();
 
-        emit(
-          currentState.copyWith(
-            products: updatedProducts,
-            filteredProducts: updatedFilteredProducts,
-          ),
-        );
-        // ⚠️ تسجيل تدقيق تلقائي لتعديل الكمية
-        unawaited(() async {
-          try {
-            await repository.addInventoryLog(
-              userId: FirebaseAuth.instance.currentUser?.uid ?? '',
-              actionType: event.movementType == MovementType.stockIn
-                  ? 'stock_in'
-                  : event.movementType == MovementType.stockOut
-                  ? 'stock_out'
-                  : 'adjust',
-              userName: FirebaseAuth.instance.currentUser?.displayName,
-              userEmail: FirebaseAuth.instance.currentUser?.email,
-              details: event.reason ?? 'تم تعديل كمية المنتج',
-              targetId: event.productId,
-              targetType: 'product',
-              newValues: {
-                'newQuantity': event.newQuantity,
-                'movementType': event.movementType.toString(),
-              },
-              isSuccess: true,
-            );
-          } on Exception catch (_) {
-            // فشل تسجيل التدقيق لا يجب أن كسر العملية الرئيسية
-          }
-        }());
-
-        // ⚠️ إشعار عند تحديث الكمية (إضافة: لم يكن هناك إشعار عند تعديل الكمية)
-        final productActorEmail =
-            FirebaseAuth.instance.currentUser?.email ?? '';
-        if (productActorEmail.isNotEmpty) {
+          emit(
+            currentState.copyWith(
+              products: updatedProducts,
+              filteredProducts: updatedFilteredProducts,
+            ),
+          );
+          // ⚠️ تسجيل تدقيق تلقائي لتعديل الكمية
           unawaited(() async {
             try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'inventory',
-                  );
-              if (!isSectionEnabled) return;
-              if (updatedProduct.isOutOfStock) {
-                unawaited(
-                  SectionNotificationService.notifyOutOfStock(updatedProduct),
-                );
-              } else if (updatedProduct.isLowStock) {
-                unawaited(
-                  SectionNotificationService.notifyLowStock(updatedProduct),
-                );
-              }
-              final isTypeEnabled =
-                  await SettingsService.isNotificationTypeEnabled(
-                    'inventory_notify_quantity_update',
-                  );
-              if (!isTypeEnabled) return;
-              await PushNotificationService.sendOrganizationNotification(
-                organizationEmail: updatedProduct.organizationEmail,
-                title: '📦 تحديث كمية مادة',
-                body:
-                    'تم تعديل كمية "${updatedProduct.name}" إلى (${updatedProduct.quantity})',
-                type: 'inventory_quantity_updated',
-                actorEmail: productActorEmail,
-                data: {'productId': updatedProduct.id},
+              await repository.addInventoryLog(
+                userId: FirebaseAuth.instance.currentUser?.uid ?? '',
+                actionType: event.movementType == MovementType.stockIn
+                    ? 'stock_in'
+                    : event.movementType == MovementType.stockOut
+                    ? 'stock_out'
+                    : 'adjust',
+                userName: FirebaseAuth.instance.currentUser?.displayName,
+                userEmail: FirebaseAuth.instance.currentUser?.email,
+                details: event.reason ?? 'تم تعديل كمية المنتج',
+                targetId: event.productId,
+                targetType: 'product',
+                newValues: {
+                  'newQuantity': event.newQuantity,
+                  'movementType': event.movementType.toString(),
+                },
+                isSuccess: true,
               );
             } on Exception catch (_) {
-              // فشل الإشعار لا يمنع تحديث كمية المخزون.
+              // فشل تسجيل التدقيق لا يجب أن كسر العملية الرئيسية
             }
           }());
-        }
-      });
+
+          // ⚠️ إشعار عند تحديث الكمية (إضافة: لم يكن هناك إشعار عند تعديل الكمية)
+          unawaited(
+            InventoryNotificationService.notifyQuantityStatus(updatedProduct),
+          );
+          final productActorEmail =
+              FirebaseAuth.instance.currentUser?.email ?? '';
+          if (productActorEmail.isNotEmpty) {
+            unawaited(() async {
+              try {
+                final isSectionEnabled =
+                    await SectionNotificationSupport.isSectionEnabled(
+                      'inventory',
+                    );
+                if (!isSectionEnabled) return;
+                final isTypeEnabled =
+                    await SettingsService.isNotificationTypeEnabled(
+                      'inventory_notify_quantity_update',
+                    );
+                if (!isTypeEnabled) return;
+                await InventoryNotificationService.notifyProductQuantityUpdated(
+                  updatedProduct,
+                  actorEmail: productActorEmail,
+                );
+              } on Exception catch (_) {
+                // فشل الإشعار لا يمنع تحديث كمية المخزون.
+              }
+            }());
+          }
+        },
+      );
     }
   }
 
@@ -2151,3 +2128,4 @@ String _readableError(dynamic e) {
   }
   return 'حدث خطأ غير متوقع، يرجى المحاولة مرة أخرى';
 }
+

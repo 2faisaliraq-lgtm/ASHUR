@@ -7,7 +7,6 @@ import 'presentation/bloc/subscription_bloc.dart';
 import 'presentation/pages/subscription_dashboard_page.dart';
 
 /// نقطة دخول ميزة الاشتراكات - مع التهيئة الكسولة
-// ignore: avoid_classes_with_only_static_members
 class SubscriptionFeature {
   static bool _isInitialized = false;
   static bool _isInitializing = false;

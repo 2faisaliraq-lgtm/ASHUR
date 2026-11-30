@@ -1,40 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import '../../../../core/theme/assyrian_theme.dart';
 
-/// شريط البحث في المستخدمين
-class UsersSearchBar extends StatelessWidget {
+import '../../../../core/widgets/generic_search_bar.dart';
 
-  const UsersSearchBar({required this.onSearch, super.key, this.controller});
-  final Function(String) onSearch;
-  final TextEditingController? controller;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      onChanged: onSearch,
-      decoration: InputDecoration(
-        hintText: 'بحث في المستخدمين...',
-        prefixIcon: const Icon(Icons.search, color: AssyrianTheme.primaryGold),
-        filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-          ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(
-            color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AssyrianTheme.primaryGold, width: 2),
-        ),
-      ),
-    );
-  }
+class UsersSearchBar extends GenericSearchBar {
+  const UsersSearchBar({
+    required super.onSearch,
+    super.key,
+    super.controller,
+  }) : super(hintText: 'بحث في المستخدمين...');
 }
+

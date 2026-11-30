@@ -34,45 +34,53 @@ Future<void> initSubscriptionDependencies() async {
   // Repositories
   if (!sl.isRegistered<SubscriptionRepository>()) {
     sl.registerLazySingleton<SubscriptionRepository>(
-      () => SubscriptionRepositoryImpl(firestore: sl()),
+      () => SubscriptionRepositoryImpl(firestore: sl<FirebaseFirestore>()),
     );
   }
 
   // Use cases
   if (!sl.isRegistered<GetSubscriptions>()) {
-    sl.registerLazySingleton(() => GetSubscriptions(sl()));
+    sl.registerLazySingleton(() => GetSubscriptions(sl<SubscriptionRepository>()));
   }
   if (!sl.isRegistered<GetSubscriptionsStream>()) {
-    sl.registerLazySingleton(() => GetSubscriptionsStream(sl()));
+    sl.registerLazySingleton(
+      () => GetSubscriptionsStream(sl<SubscriptionRepository>()),
+    );
   }
   if (!sl.isRegistered<GetSubscriptionStatsStream>()) {
-    sl.registerLazySingleton(() => GetSubscriptionStatsStream(sl()));
+    sl.registerLazySingleton(
+      () => GetSubscriptionStatsStream(sl<SubscriptionRepository>()),
+    );
   }
   if (!sl.isRegistered<CreateSubscription>()) {
-    sl.registerLazySingleton(() => CreateSubscription(sl()));
+    sl.registerLazySingleton(() => CreateSubscription(sl<SubscriptionRepository>()));
   }
   if (!sl.isRegistered<UpdateSubscriptionStatus>()) {
-    sl.registerLazySingleton(() => UpdateSubscriptionStatus(sl()));
+    sl.registerLazySingleton(
+      () => UpdateSubscriptionStatus(sl<SubscriptionRepository>()),
+    );
   }
   if (!sl.isRegistered<GetSubscriptionTypesSimple>()) {
     sl.registerLazySingleton(GetSubscriptionTypesSimple.new);
   }
   if (!sl.isRegistered<GetSubscriptionStatsSimple>()) {
-    sl.registerLazySingleton(() => GetSubscriptionStatsSimple(sl()));
+    sl.registerLazySingleton(
+      () => GetSubscriptionStatsSimple(sl<SubscriptionRepository>()),
+    );
   }
 
   // BLoC
   if (!sl.isRegistered<SubscriptionBloc>()) {
     sl.registerFactory(
       () => SubscriptionBloc(
-        getSubscriptions: sl(),
-        getSubscriptionsStream: sl(),
-        getSubscriptionStatsStream: sl(),
-        createSubscription: sl(),
-        updateSubscriptionStatus: sl(),
-        getSubscriptionTypes: sl(),
-        getSubscriptionStats: sl(),
-        repository: sl(),
+        getSubscriptions: sl<GetSubscriptions>(),
+        getSubscriptionsStream: sl<GetSubscriptionsStream>(),
+        getSubscriptionStatsStream: sl<GetSubscriptionStatsStream>(),
+        createSubscription: sl<CreateSubscription>(),
+        updateSubscriptionStatus: sl<UpdateSubscriptionStatus>(),
+        getSubscriptionTypes: sl<GetSubscriptionTypesSimple>(),
+        getSubscriptionStats: sl<GetSubscriptionStatsSimple>(),
+        repository: sl<SubscriptionRepository>(),
       ),
     );
   }

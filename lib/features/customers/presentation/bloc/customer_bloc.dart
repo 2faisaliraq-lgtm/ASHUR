@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:ashur/core/services/logger_service.dart';
-import 'package:ashur/core/services/push_notification_service.dart';
-import 'package:ashur/core/services/section_notification_service.dart';
+import 'package:ashur/core/services/notifications/push_notification_service.dart';
+import 'package:ashur/core/services/notifications/sections/customer_notification_service.dart';
 import 'package:ashur/core/services/session_service.dart';
 import 'package:ashur/core/services/settings_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -14,6 +14,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/error/failures.dart';
 import '../../../../core/permissions/permission_checker.dart';
+import '../../../../../core/services/notifications/section_notification_service.dart';
 import '../../domain/entities/customer_entity.dart';
 import '../../domain/entities/customer_group_entity.dart';
 import '../../domain/entities/customer_log_entity.dart';
@@ -135,13 +136,9 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
           FirebaseAuth.instance.currentUser?.email;
       if (actorEmail == null || actorEmail.isEmpty) return;
 
-      await PushNotificationService.sendOrganizationNotification(
-        organizationEmail: customer.organizationEmail,
-        title: '👤 تسجيل عميل جديد',
-        body: 'تمت إضافة العميل "${customer.name}" إلى سجل العملاء',
-        type: 'customer_created',
+      await CustomerNotificationService.notifyCustomerCreatedOrg(
+        customer,
         actorEmail: actorEmail,
-        data: {'customerId': customer.id},
       );
     } on Exception catch (error) {
       LoggerService.warning(
@@ -623,7 +620,7 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
             if (event.customer.totalDebt <= 0 &&
                 existingCustomer.totalDebt > 0) {
               unawaited(
-                SectionNotificationService.notifyCustomerZeroBalance(
+                CustomerNotificationService.notifyZeroBalance(
                   event.customer,
                   createdBy: customerUpdater,
                 ),
@@ -632,14 +629,14 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
                 event.customer.creditLimit! > 0 &&
                 event.customer.totalDebt > event.customer.creditLimit!) {
               unawaited(
-                SectionNotificationService.notifyCreditLimitExceeded(
+                CustomerNotificationService.notifyCreditLimitExceeded(
                   event.customer,
                   createdBy: customerUpdater,
                 ),
               );
             } else {
               unawaited(
-                SectionNotificationService.notifyCustomerUpdated(
+                CustomerNotificationService.notifyUpdated(
                   event.customer,
                   createdBy: customerUpdater,
                 ),
@@ -668,14 +665,9 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
                         'customer_notify_updated',
                       );
                   if (!isTypeEnabled) return;
-                  await PushNotificationService.sendOrganizationNotification(
-                    organizationEmail: event.customer.organizationEmail,
-                    title: '✏️ تعديل بيانات عميل (${event.customer.name})',
-                    body:
-                        'تم تحديث بيانات العميل "${event.customer.name}" - رقم الهاتف: ${event.customer.phone}',
-                    type: 'customer_updated',
+                  await CustomerNotificationService.notifyCustomerUpdatedOrg(
+                    event.customer,
                     actorEmail: updateCustomerActorEmail,
-                    data: {'customerId': event.customer.id},
                   );
                 } on Exception catch (_) {
                   // فشل الإشعار لا يمنع تحديث بيانات العميل.
@@ -837,13 +829,10 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
                         'customer_notify_deleted',
                       );
                   if (!isTypeEnabled) return;
-                  await PushNotificationService.sendOrganizationNotification(
+                  await CustomerNotificationService.notifyCustomerDeletedOrg(
                     organizationEmail: event.organizationEmail,
-                    title: '🗑️ حذف عميل',
-                    body: 'تم حذف عميل من سجل العملاء',
-                    type: 'customer_deleted',
+                    customerId: event.id,
                     actorEmail: deleteCustomerActorEmail,
-                    data: {'customerId': event.id},
                   );
                 } on Exception catch (_) {
                   // فشل الإشعار لا يمنع حذف العميل.
@@ -1831,3 +1820,4 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
     return super.close();
   }
 }
+

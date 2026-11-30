@@ -1,13 +1,12 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/widgets/delete_confirmation_dialog.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/delete_confirmation_dialog.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/subscription_type_entity.dart';
 import '../bloc/subscription_bloc.dart';
 
 /// نافذة حوار حذف نوع الاشتراك
-// ignore: avoid_classes_with_only_static_members
 class DeleteSubscriptionTypeDialog {
   /// عرض نافذة حوار الحذف
   static Future<void> show(
@@ -147,3 +146,4 @@ class DeleteSubscriptionTypeDialog {
     }
   }
 }
+

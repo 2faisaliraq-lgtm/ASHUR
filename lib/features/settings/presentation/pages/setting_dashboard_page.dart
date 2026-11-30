@@ -5,6 +5,7 @@ import '../../../../app/routes/app_routes.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/widgets/app_header.dart';
 
 class SettingDashboardPage extends StatefulWidget {
   const SettingDashboardPage({required this.organizationEmail, super.key});
@@ -242,7 +243,7 @@ class _SettingDashboardPageState extends State<SettingDashboardPage> {
         const TextStyle();
 
     return scaffold.ResponsiveScaffold(
-      appBar: _buildResponsiveAppBar(context),
+      appBar: AppHeader(title: 'الإعدادات'),
       body: _buildSettingContent(context, titleStyle),
     );
   }
@@ -449,58 +450,4 @@ class _SettingDashboardPageState extends State<SettingDashboardPage> {
     );
   }
 
-  PreferredSizeWidget _buildResponsiveAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x4DFFD700),
-              blurRadius: 10,
-              offset: Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'الإعدادات',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                SizedBox(height: 2),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

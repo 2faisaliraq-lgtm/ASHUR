@@ -12,9 +12,9 @@ import '../../../../core/error/failures.dart';
 import '../../../../core/services/invoice_numbering_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/services/pdf/invoice_pdf_automation_service.dart';
-import '../../../../core/services/push_notification_service.dart';
-import '../../../../core/services/rental_notification_service.dart';
-import '../../../../core/services/section_notification_service.dart';
+import '../../../../core/services/notifications/push_notification_service.dart';
+import '../../../../core/services/notifications/sections/rental_notification_service.dart';
+import '../../../../core/services/notifications/section_notification_service.dart';
 import '../../../../core/services/settings_service.dart';
 import '../../../../core/usecases/usecase.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
@@ -263,24 +263,9 @@ class RentalBloc extends Bloc<RentalEvent, RentalState> {
         if (rentalActorEmail.isNotEmpty) {
           unawaited(() async {
             try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'rentals',
-                  );
-              if (!isSectionEnabled) return;
-              final isTypeEnabled =
-                  await SettingsService.isNotificationTypeEnabled(
-                    'rental_notify_new',
-                  );
-              if (!isTypeEnabled) return;
-              await PushNotificationService.sendOrganizationNotification(
-                organizationEmail: event.rental.organizationEmail,
-                title: '🏠 عقد إيجار جديد',
-                body:
-                    'تم إنشاء عقد إيجار جديد: ${event.rental.itemName} للمستأجر ${event.rental.renterName}',
-                type: 'rental_created',
+              await RentalNotificationService.notifyRentalCreatedEntity(
+                event.rental,
                 actorEmail: rentalActorEmail,
-                data: {'rentalId': event.rental.id},
               );
             } on Exception catch (_) {
               // فشل الإشعار لا يمنع إنشاء عقد الإيجار.
@@ -402,24 +387,9 @@ class RentalBloc extends Bloc<RentalEvent, RentalState> {
         if (updateRentalActorEmail.isNotEmpty) {
           unawaited(() async {
             try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'rentals',
-                  );
-              if (!isSectionEnabled) return;
-              final isTypeEnabled =
-                  await SettingsService.isNotificationTypeEnabled(
-                    'rental_notify_updated',
-                  );
-              if (!isTypeEnabled) return;
-              await PushNotificationService.sendOrganizationNotification(
-                organizationEmail: event.rental.organizationEmail,
-                title: '✏️ تعديل عقد إيجار (${event.rental.itemName})',
-                body:
-                    'تم تحديث عقد إيجار ${event.rental.itemName} للمستأجر ${event.rental.renterName}',
-                type: 'rental_updated',
+              await RentalNotificationService.notifyRentalUpdatedEntity(
+                event.rental,
                 actorEmail: updateRentalActorEmail,
-                data: {'rentalId': event.rental.id},
               );
             } on Exception catch (_) {
               // فشل الإشعار لا يمنع تحديث عقد الإيجار.
@@ -505,23 +475,10 @@ class RentalBloc extends Bloc<RentalEvent, RentalState> {
         if (deleteRentalActorEmail.isNotEmpty) {
           unawaited(() async {
             try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'rentals',
-                  );
-              if (!isSectionEnabled) return;
-              final isTypeEnabled =
-                  await SettingsService.isNotificationTypeEnabled(
-                    'rental_notify_deleted',
-                  );
-              if (!isTypeEnabled) return;
-              await PushNotificationService.sendOrganizationNotification(
+              await RentalNotificationService.notifyRentalDeletedEntity(
                 organizationEmail: event.organizationEmail,
-                title: '🗑️ حذف عقد إيجار',
-                body: 'تم حذف عقد إيجار من النظام',
-                type: 'rental_deleted',
+                rentalId: event.id,
                 actorEmail: deleteRentalActorEmail,
-                data: {'rentalId': event.id},
               );
             } on Exception catch (_) {
               // فشل الإشعار لا يمنع حذف عقد الإيجار.
@@ -701,24 +658,9 @@ class RentalBloc extends Bloc<RentalEvent, RentalState> {
           if (returnRentalActorEmail.isNotEmpty) {
             unawaited(() async {
               try {
-                final isSectionEnabled =
-                    await SectionNotificationService.isSectionNotificationsEnabled(
-                      'rentals',
-                    );
-                if (!isSectionEnabled) return;
-                final isTypeEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'rental_notify_returned',
-                    );
-                if (!isTypeEnabled) return;
-                await PushNotificationService.sendOrganizationNotification(
-                  organizationEmail: returnedRental.organizationEmail,
-                  title: '↩️ إرجاع عقد إيجار',
-                  body:
-                      'تم إرجاع عقد الإيجار: ${returnedRental.itemName} للمستأجر ${returnedRental.renterName}',
-                  type: 'rental_returned',
+                await RentalNotificationService.notifyRentalReturnedEntity(
+                  returnedRental,
                   actorEmail: returnRentalActorEmail,
-                  data: {'rentalId': returnedRental.id},
                 );
               } on Exception catch (_) {
                 // فشل الإشعار لا يمنع تسجيل إرجاع الوحدة.

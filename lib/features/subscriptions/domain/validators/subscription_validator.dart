@@ -1,7 +1,6 @@
 import '../entities/subscription_entity.dart';
 
 /// فئة للتحقق من صحة بيانات الاشتراكات
-// ignore: avoid_classes_with_only_static_members
 class SubscriptionValidator {
   /// التحقق من صحة بيانات الاشتراك
   static String? validateSubscription(SubscriptionEntity subscription) {

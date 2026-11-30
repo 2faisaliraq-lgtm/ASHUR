@@ -58,9 +58,11 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
   bool _sendUpgradeNotifications = true;
   bool _subscriptionAlertRenewalEnabled = false;
   bool _subscriptionAlertNewEnabled = false;
-  bool _subscriptionAlertExpiredEnabled = false;
   bool _subscriptionAlertLocalEnabled = true;
   bool _subscriptionAlertPushEnabled = true;
+
+  // حالة تنبيه انتهاء الاشتراك: disabled, once, daily, weekly, monthly
+  String _subscriptionExpiryAlertMode = 'disabled';
   final List<int> _warningDays = [1, 2, 3];
 
   @override
@@ -121,8 +123,8 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
                 userSettings['subscription_notify_new'] as bool? ?? false;
             _subscriptionAlertNewEnabled =
                 userSettings['subscription_notify_new'] as bool? ?? false;
-            _subscriptionAlertExpiredEnabled =
-                userSettings['subscription_alert_expiring_soon'] as bool? ?? false;
+            _subscriptionExpiryAlertMode =
+                userSettings['subscription_alert_expired_mode'] as String? ?? 'disabled';
             _subscriptionAlertLocalEnabled =
                 userSettings['enablePushNotifications'] as bool? ?? true;
             _subscriptionAlertPushEnabled =
@@ -199,7 +201,6 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
         'subscriptionWarningDays': _warningDays,
         'subscriptionAlertRenewalEnabled': _subscriptionAlertRenewalEnabled,
         'subscriptionAlertNewEnabled': _subscriptionAlertNewEnabled,
-        'subscriptionAlertExpiredEnabled': _subscriptionAlertExpiredEnabled,
         'subscriptionAlertLocalEnabled': _subscriptionAlertLocalEnabled,
         'subscriptionAlertPushEnabled': _subscriptionAlertPushEnabled,
         'enableEmailNotifications': _enableEmailNotifications,
@@ -227,14 +228,14 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
         'subscription_notify_new',
         _subscriptionAlertNewEnabled,
       );
-      await SettingsService.setNotificationTypeEnabled(
-        'subscription_alert_expired',
-        _subscriptionAlertExpiredEnabled,
-      );
-      await SettingsService.setNotificationTypeEnabled(
-        'subscription_alert_expiring_soon',
-        _subscriptionAlertRenewalEnabled,
-      );
+
+      // حفظ حالة تنبيه انتهاء الاشتراك في الإعدادات الشخصية
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null) {
+        await SettingsService.saveUserNotificationSettings(uid, {
+          'subscription_alert_expired_mode': _subscriptionExpiryAlertMode,
+        });
+      }
 
       if (mounted) {
         // إغلاق نافذة التحميل
@@ -489,9 +490,9 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       _sendUpgradeNotifications = true;
       _subscriptionAlertRenewalEnabled = true;
       _subscriptionAlertNewEnabled = true;
-      _subscriptionAlertExpiredEnabled = true;
       _subscriptionAlertLocalEnabled = true;
       _subscriptionAlertPushEnabled = true;
+      _subscriptionExpiryAlertMode = 'disabled';
       _warningDays
         ..clear()
         ..addAll([1, 2, 3, 7]);
@@ -683,118 +684,138 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
                 (value) => setState(() => _subscriptionAlertNewEnabled = value),
                 Icons.add_circle_outline,
               ),
-              _buildSwitchTile(
-                'تنبيه قرب انتهاء الاشتراك',
-                'تنبيه استباقي قبل انتهاء الاشتراك بأيام محددة',
-                _subscriptionAlertRenewalEnabled,
-                (value) =>
-                    setState(() => _subscriptionAlertRenewalEnabled = value),
-                Icons.notification_important,
-              ),
-              _buildSwitchTile(
-                'تنبيه الاشتراكات المنتهية',
-                'تنبيه عاجل عند انتهاء صلاحية الاشتراك وحاجته للتجديد',
-                _subscriptionAlertExpiredEnabled,
-                (value) =>
-                    setState(() => _subscriptionAlertExpiredEnabled = value),
-                Icons.warning_amber_rounded,
-              ),
-              const SizedBox(height: 8),
-              if (_subscriptionAlertRenewalEnabled) ...[
-                Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
-                    border: Border.all(
-                      color: AssyrianTheme.primaryGold.withValues(alpha: 0.15),
-                    ),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+              // بطاقة موحدة لإعدادات تنبيه انتهاء الاشتراك (تكرار + أيام)
+              Container(
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
+                  border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
                           Icon(
-                            Icons.alarm_on,
+                            Icons.notification_important,
                             color: AssyrianTheme.deepBlue,
-                            size: 18.sp,
+                            size: 20.sp,
                           ),
                           SizedBox(width: 8.w),
-                          Text(
-                            'أيام التنبيه والتذكير قبل الانتهاء',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13.sp,
-                              color: AssyrianTheme.deepBlue,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'إعدادات تنبيه انتهاء الاشتراك',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14.sp,
+                                    color: AssyrianTheme.deepBlue,
+                                  ),
+                                ),
+                                Text(
+                                  'التحكم في توقيت وتكرار إرسال تنبيهات انتهاء الصلاحية',
+                                  style: TextStyle(
+                                    fontSize: 11.sp,
+                                    color: Colors.grey[600],
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                      SizedBox(height: 4.h),
-                      Text(
-                        'حدد الأيام التي ترغب في إرسال تنبيهات فيها قبل تاريخ انتهاء الاشتراك',
-                        style: TextStyle(
-                          fontSize: 11.sp,
-                          color: Colors.grey[600],
+                      SizedBox(height: 14.h),
+                      // تفعيل التنبيه الاستباقي
+                      _buildSwitchTile(
+                        'تنبيه قرب انتهاء الاشتراك',
+                        'تنبيه استباقي قبل انتهاء الاشتراك بأيام محددة',
+                        _subscriptionAlertRenewalEnabled,
+                        (value) => setState(() => _subscriptionAlertRenewalEnabled = value),
+                        Icons.schedule,
+                      ),
+                      SizedBox(height: 12.h),
+                      // تكرار التنبيه (معطل / مرة واحدة / يومي / أسبوعي / شهري)
+                      _buildExpiryAlertModeTile(
+                        'تنبيه انتهاء الاشتراك',
+                        'اختر كيفية إرسال تنبيه انتهاء الاشتراك',
+                      ),
+                      SizedBox(height: 12.h),
+                      // أيام التنبيه قبل الانتهاء (يظهر فقط إذا كان التكرار مفعّلاً)
+                      if (_subscriptionExpiryAlertMode != 'disabled' &&
+                          _subscriptionExpiryAlertMode != 'once') ...[
+                        Text(
+                          'أيام التنبيه والتذكير قبل الانتهاء',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13.sp,
+                            color: AssyrianTheme.deepBlue,
+                          ),
                         ),
-                      ),
-                      SizedBox(height: 10.h),
-                      Wrap(
-                        spacing: 8.w,
-                        runSpacing: 8.h,
-                        children: [1, 2, 3, 5, 7, 14, 30].map((day) {
-                          final selected = _warningDays.contains(day);
-                          return FilterChip(
-                            label: Text(
-                              '$day ${day == 1 ? 'يوم' : (day == 2 ? 'يومان' : (day <= 10 ? 'أيام' : 'يوم'))}',
-                            ),
-                            selected: selected,
-                            onSelected: (value) {
-                              setState(() {
-                                if (value) {
-                                  if (!_warningDays.contains(day)) {
-                                    _warningDays.add(day);
-                                    _warningDays.sort();
-                                  }
-                                } else {
-                                  if (_warningDays.length > 1) {
-                                    _warningDays.remove(day);
-                                  }
-                                }
-                                if (_warningDays.isNotEmpty) {
-                                  _reminderDaysBefore = _warningDays.last;
-                                }
-                              });
-                            },
-                            selectedColor: AssyrianTheme.primaryGold,
-                            backgroundColor: Colors.white,
-                            checkmarkColor: Colors.white,
-                            labelStyle: TextStyle(
-                              color: selected
-                                  ? Colors.white
-                                  : AssyrianTheme.deepBlue,
-                              fontWeight: selected
-                                  ? FontWeight.bold
-                                  : FontWeight.w500,
-                              fontSize: 11.sp,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8.r),
-                              side: BorderSide(
-                                color: selected
-                                    ? AssyrianTheme.primaryGold
-                                    : Colors.grey.withValues(alpha: 0.3),
+                        SizedBox(height: 4.h),
+                        Text(
+                          'حدد الأيام التي ترغب في إرسال تنبيهات فيها قبل تاريخ انتهاء الاشتراك',
+                          style: TextStyle(
+                            fontSize: 11.sp,
+                            color: Colors.grey[600],
+                          ),
+                        ),
+                        SizedBox(height: 10.h),
+                        Wrap(
+                          spacing: 8.w,
+                          runSpacing: 8.h,
+                          children: [1, 2, 3, 5, 7, 14, 30].map((day) {
+                            final selected = _warningDays.contains(day);
+                            return FilterChip(
+                              label: Text(
+                                '$day ${day == 1 ? 'يوم' : (day == 2 ? 'يومان' : (day <= 10 ? 'أيام' : 'يوم'))}',
                               ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
+                              selected: selected,
+                              onSelected: (value) {
+                                setState(() {
+                                  if (value) {
+                                    if (!_warningDays.contains(day)) {
+                                      _warningDays.add(day);
+                                      _warningDays.sort();
+                                    }
+                                  } else {
+                                    if (_warningDays.length > 1) {
+                                      _warningDays.remove(day);
+                                    }
+                                  }
+                                  if (_warningDays.isNotEmpty) {
+                                    _reminderDaysBefore = _warningDays.last;
+                                  }
+                                });
+                              },
+                              selectedColor: AssyrianTheme.primaryGold,
+                              backgroundColor: Colors.white,
+                              checkmarkColor: Colors.white,
+                              labelStyle: TextStyle(
+                                color: selected ? Colors.white : AssyrianTheme.deepBlue,
+                                fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                                fontSize: 11.sp,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8.r),
+                                side: BorderSide(
+                                  color: selected
+                                      ? AssyrianTheme.primaryGold
+                                      : Colors.grey.withValues(alpha: 0.3),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
                     ],
                   ),
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -1013,6 +1034,39 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildExpiryAlertModeTile(String title, String subtitle) {
+    final current = _subscriptionExpiryAlertMode;
+    final items = const [
+      {'label': 'معطل', 'value': 'disabled'},
+      {'label': 'مرة واحدة فقط', 'value': 'once'},
+      {'label': 'يومياً', 'value': 'daily'},
+      {'label': 'أسبوعياً', 'value': 'weekly'},
+      {'label': 'شهراً', 'value': 'monthly'},
+    ];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      decoration: BoxDecoration(
+        color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
+        border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonFormField<String>(
+        initialValue: current,
+        decoration: InputDecoration(
+          labelText: title,
+          hintText: subtitle,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+        ),
+        items: items.map((e) => DropdownMenuItem<String>(
+          value: e['value'],
+          child: Text(e['label'] as String, style: const TextStyle(fontSize: 13)),
+        )).toList(),
+        onChanged: (val) => setState(() => _subscriptionExpiryAlertMode = val ?? 'disabled'),
       ),
     );
   }

@@ -18,7 +18,7 @@ import '../../core/navigation/main_navigation_page.dart';
 import '../../core/navigation/navigation_service.dart';
 import '../../core/permissions/permission_checker.dart';
 import '../../core/services/auth_navigation_service.dart';
-import '../../core/services/one_signal_notification_service.dart';
+import '../../core/services/notifications/one_signal_notification_service.dart';
 import '../../core/services/session_service.dart';
 import '../../core/services/enabled_modules_service.dart';
 import '../../core/theme/assyrian_theme.dart';

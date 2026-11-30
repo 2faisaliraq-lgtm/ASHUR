@@ -1,27 +1,23 @@
 import 'package:dartz/dartz.dart';
 import 'package:equatable/equatable.dart';
 import '../../../../core/error/failures.dart';
-import '../../../../core/usecases/usecase.dart';
+import '../../../../core/usecases/base_usecase_with_params.dart';
 import '../entities/category_entity.dart';
 import '../repositories/category_repository.dart';
 
-/// حالة استخدام الحصول على الفئات
-class GetCategories
-    implements UseCase<List<CategoryEntity>, GetCategoriesParams> {
-
-  GetCategories(this.repository);
-  final CategoryRepository repository;
+/// حالة استخدام الحصول على الفئات - تمتد من BaseUseCaseWithParams
+class GetCategories extends BaseUseCaseWithParams<List<CategoryEntity>, GetCategoriesParams> {
+  GetCategories(super.repository);
 
   @override
   Future<Either<Failure, List<CategoryEntity>>> call(
     GetCategoriesParams params,
-  ) async {
-    return repository.getCategories(
-      organizationEmail: params.organizationEmail,
-      parentId: params.parentId,
-      isActive: params.isActive,
-    );
-  }
+  ) async =>
+      repository.getCategories(
+        organizationEmail: params.organizationEmail,
+        parentId: params.parentId,
+        isActive: params.isActive,
+      );
 }
 
 /// معاملات حالة استخدام الحصول على الفئات

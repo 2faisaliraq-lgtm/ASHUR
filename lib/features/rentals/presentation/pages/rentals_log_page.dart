@@ -3,12 +3,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'dart:async';
 
-import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/rental_log_entity.dart';
 import '../bloc/rental_bloc.dart';
 import '../widgets/rental_log_card.dart';
@@ -23,8 +23,6 @@ class RentalsLogPage extends StatefulWidget {
 }
 
 class _RentalsLogPageState extends State<RentalsLogPage> {
-  final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canViewLogs = false;
   final TextEditingController _searchController = TextEditingController();
   String _selectedFilter = 'all';
   String _selectedDateFilter = 'all';
@@ -47,12 +45,8 @@ class _RentalsLogPageState extends State<RentalsLogPage> {
   }
 
   Future<void> _loadPermissions() async {
-    // ملاحظة للمبرمجين المستقبليين: اسم الصلاحية معرف في RentalsPermissions بـ 'rentals_logs_view' (مع _logs_) وليس 'rentals_view_logs'. التصحيح ضروري حتى يعمل عرض السجل للمستخدمين المفوضين.
-    final canViewLogs = await _permissionChecker.hasPermission('rentals_logs_view');
     if (mounted) {
-      setState(() {
-        _canViewLogs = canViewLogs;
-      });
+      setState(() {});
     }
   }
 
@@ -99,7 +93,12 @@ class _RentalsLogPageState extends State<RentalsLogPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'سجل نشاطات الإيجارات',
+        subtitle: 'تتبع جميع عمليات الإيجار والعقود',
+        showRefreshButton: true,
+        onRefresh: _loadRentalLogs,
+      ),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       body: BlocConsumer<RentalBloc, RentalState>(
         listener: (context, state) {
@@ -132,86 +131,6 @@ class _RentalsLogPageState extends State<RentalsLogPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'سجل نشاطات الإيجارات',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'تتبع جميع عمليات الإيجار والعقود',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 12,
-                    ),
-                    color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.8),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: _loadRentalLogs,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-        if (_canViewLogs)
-          IconButton(
-            onPressed: () => _showDateRangePicker(context),
-            icon: Icon(
-              Icons.date_range,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تحديد فترة زمنية',
-          ),
-      ],
     );
   }
 
@@ -546,35 +465,5 @@ class _RentalsLogPageState extends State<RentalsLogPage> {
   String _formatDateTime(DateTime dateTime) {
     return '${dateTime.day}/${dateTime.month}/${dateTime.year} ${dateTime.hour}:${dateTime.minute.toString().padLeft(2, '0')}';
   }
-
-  Future<void> _showDateRangePicker(BuildContext context) async {
-    var picked = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
-      initialDateRange: _startDate != null && _endDate != null
-          ? DateTimeRange(start: _startDate!, end: _endDate!)
-          : null,
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: Theme.of(context).colorScheme.copyWith(
-              primary: AssyrianTheme.primaryGold,
-              onPrimary: AssyrianTheme.deepBlue,
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null) {
-      setState(() {
-        _startDate = picked.start;
-        _endDate = picked.end;
-        _selectedDateFilter = 'custom';
-      });
-      _loadRentalLogs();
-    }
-  }
 }
+

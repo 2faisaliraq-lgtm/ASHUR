@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/entities/invoice_template_entity.dart';
+import 'invoice_template_utils.dart';
 
 /// القالب الاحترافي للفواتير - قياسات A4 قياسية واحترافية
 class ProfessionalInvoiceTemplate {
@@ -128,8 +129,8 @@ class ProfessionalInvoiceTemplate {
       id: templateId,
       name: templateName,
       type: 'general',
-      headerColor: _colorToHex(headerColorValue),
-      accentColor: _colorToHex(accentColorValue),
+      headerColor: invoiceTemplateColorToHex(headerColorValue),
+      accentColor: invoiceTemplateColorToHex(accentColorValue),
       showLogo: showLogoValue,
       logoPosition: logoPositionValue,
       showCompanyInfo: showCompanyInfoValue,
@@ -164,8 +165,8 @@ class ProfessionalInvoiceTemplate {
         'logoSizeMM': logoSizeMM,
 
         // الألوان
-        'headerTextColor': _colorToHex(headerTextColorValue),
-        'bodyTextColor': _colorToHex(bodyTextColorValue),
+        'headerTextColor': invoiceTemplateColorToHex(headerTextColorValue),
+        'bodyTextColor': invoiceTemplateColorToHex(bodyTextColorValue),
 
         // الخصائص الهيكلية
         'headerLayoutStyle': headerLayoutStyle,
@@ -225,7 +226,7 @@ class ProfessionalInvoiceTemplate {
         'tableHeaderFontSize': tableHeaderFontSizeValue,
         'tableRowFontSize': tableRowFontSizeValue,
         'alternateRowColors': alternateRowColorsValue,
-        'alternateRowColor': _colorToHex(alternateRowColorValue),
+        'alternateRowColor': invoiceTemplateColorToHex(alternateRowColorValue),
         'footerPadding': footerPaddingValue,
         'footerBorderWidth': footerBorderWidthValue,
         'footerFontSize': footerFontSizeValue,
@@ -238,11 +239,6 @@ class ProfessionalInvoiceTemplate {
         'useCardStyleForSections': useCardStyleForSections,
       },
     );
-  }
-
-  /// تحويل Color إلى hex string
-  static String _colorToHex(Color color) {
-    return '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
   }
 
   /// الحصول على لون الهيدر كـ Color

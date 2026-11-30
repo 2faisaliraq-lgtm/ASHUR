@@ -8,11 +8,11 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/middleware/admin_check_middleware.dart';
-import '../../../../core/services/admin_check_service.dart';
-import '../../../../core/services/auth_navigation_service.dart';
-import '../../../../core/services/push_notification_service.dart';
-import '../../../../core/services/logger_service.dart';
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/admin_check_service.dart';
+import '../../../../../core/services/auth_navigation_service.dart';
+import '../../../../../core/services/notifications/push_notification_service.dart';
+import '../../../../../core/services/logger_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../domain/entities/user_entity.dart';
 import '../../domain/usecases/check_if_account_exists_usecase.dart';
 import '../../domain/usecases/get_current_user_usecase.dart';
@@ -635,8 +635,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
         (failure) => emit(AuthError(message: failure.message)),
         (_) => emit(AuthUnauthenticated()),
       );
-    // ignore: avoid_catches_without_on_clauses
-    } catch (e) {
+    } on Exception catch (_) {
       emit(AuthError(message: 'حدث خطأ غير متوقع'));
     }
   }
@@ -1115,3 +1114,4 @@ class EmailOTPVerified extends AuthState {}
 
 // State - Password Reset
 class PasswordResetSuccessfully extends AuthState {}
+

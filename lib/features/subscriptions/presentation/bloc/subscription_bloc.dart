@@ -1,10 +1,11 @@
 import 'dart:async';
 
 import 'package:ashur/core/services/pdf/invoice_pdf_automation_service.dart';
-import 'package:ashur/core/services/push_notification_service.dart';
-import 'package:ashur/core/services/section_notification_service.dart';
+import 'package:ashur/core/services/notifications/push_notification_service.dart';
+import 'package:ashur/core/services/notifications/section_notification_service.dart';
 import 'package:ashur/core/services/settings_service.dart';
-import 'package:ashur/core/services/subscription_notification_service.dart';
+import 'package:ashur/core/services/notifications/sections/subscription_notification_service.dart';
+import 'package:ashur/core/services/notifications/sections/invoice_notification_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -778,24 +779,9 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
           if (subscriptionActorEmail.isNotEmpty) {
             unawaited(() async {
               try {
-                final isSectionEnabled =
-                    await SectionNotificationService.isSectionNotificationsEnabled(
-                      'subscriptions',
-                    );
-                if (!isSectionEnabled) return;
-                final isTypeEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'pushOnSubscriptionNew',
-                    );
-                if (!isTypeEnabled) return;
-                await PushNotificationService.sendOrganizationNotification(
-                  organizationEmail: event.subscription.organizationEmail,
-                  title: '🔄 اشتراك جديد',
-                  body:
-                      'تم إنشاء اشتراك جديد للعميل ${event.subscription.customerName} بخطة ${event.subscription.name}. البداية: ${_formatDateTime(event.subscription.startDate)}، النهاية: ${_formatDateTime(event.subscription.endDate)}',
-                  type: 'subscription_created',
+                await SubscriptionNotificationService.notifySubscriptionCreated(
+                  event.subscription,
                   actorEmail: subscriptionActorEmail,
-                  data: {'subscriptionId': event.subscription.id},
                 );
               } on Exception catch (_) {
                 // فشل الإشعار لا يمنع إنشاء الاشتراك.
@@ -1028,30 +1014,17 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
         final deleteSubActorEmail =
             FirebaseAuth.instance.currentUser?.email ?? '';
         if (deleteSubActorEmail.isNotEmpty) {
-          unawaited(() async {
-            try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'subscriptions',
-                  );
-              if (!isSectionEnabled) return;
-              final isTypeEnabled =
-                  await SettingsService.isNotificationTypeEnabled(
-                    'pushOnSubscriptionDeleted',
-                  );
-              if (!isTypeEnabled) return;
-              await PushNotificationService.sendOrganizationNotification(
-                organizationEmail: event.organizationEmail,
-                title: '🗑️ حذف اشتراك',
-                body: 'تم حذف اشتراك من النظام',
-                type: 'subscription_deleted',
-                actorEmail: deleteSubActorEmail,
-                data: {'subscriptionId': event.subscriptionId},
-              );
-            } on Exception catch (_) {
-              // فشل الإشعار لا يمنع حذف الاشتراك.
-            }
-          }());
+            unawaited(() async {
+              try {
+                await SubscriptionNotificationService.notifySubscriptionDeleted(
+                  organizationEmail: event.organizationEmail,
+                  subscriptionId: event.subscriptionId,
+                  actorEmail: deleteSubActorEmail,
+                );
+              } on Exception catch (_) {
+                // فشل الإشعار لا يمنع حذف الاشتراك.
+              }
+            }());
         }
 
         add(LoadSubscriptionsEvent(event.organizationEmail));
@@ -1147,31 +1120,16 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
         // إرسال إشعار تنظيمي بتجديد الاشتراك
         final renewActorEmail = FirebaseAuth.instance.currentUser?.email ?? '';
         if (renewActorEmail.isNotEmpty) {
-          unawaited(() async {
-            try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'subscriptions',
-                  );
-              if (!isSectionEnabled) return;
-              final isTypeEnabled =
-                  await SettingsService.isNotificationTypeEnabled(
-                    'pushOnSubscriptionRenewed',
-                  );
-              if (!isTypeEnabled) return;
-              await PushNotificationService.sendOrganizationNotification(
-                organizationEmail: event.organizationEmail,
-                title: '🔄 تجديد اشتراك',
-                body:
-                    'تم تجديد اشتراك العميل ${subscription.customerName} بخطة ${subscription.name}. البداية: ${_formatDateTime(subscription.startDate)}، النهاية: ${_formatDateTime(subscription.endDate)}',
-                type: 'subscription_renewed',
-                actorEmail: renewActorEmail,
-                data: {'subscriptionId': subscription.id},
-              );
-            } on Exception catch (_) {
-              // فشل الإشعار لا يمنع تجديد الاشتراك.
-            }
-          }());
+            unawaited(() async {
+              try {
+                await SubscriptionNotificationService.notifySubscriptionRenewed(
+                  subscription,
+                  actorEmail: renewActorEmail,
+                );
+              } on Exception catch (_) {
+                // فشل الإشعار لا يمنع تجديد الاشتراك.
+              }
+            }());
         }
 
         emit(const SubscriptionOperationSuccess('تم تجديد الاشتراك بنجاح'));
@@ -1217,24 +1175,9 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
           if (updateSubActorEmail.isNotEmpty) {
             unawaited(() async {
               try {
-                final isSectionEnabled =
-                    await SectionNotificationService.isSectionNotificationsEnabled(
-                      'subscriptions',
-                    );
-                if (!isSectionEnabled) return;
-                final isTypeEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'pushOnSubscriptionUpdated',
-                    );
-                if (!isTypeEnabled) return;
-                await PushNotificationService.sendOrganizationNotification(
-                  organizationEmail: event.subscription.organizationEmail,
-                  title: '✏️ تعديل اشتراك',
-                  body:
-                      'تم تحديث اشتراك العميل ${event.subscription.customerName}. البداية: ${_formatDateTime(event.subscription.startDate)}، النهاية: ${_formatDateTime(event.subscription.endDate)}',
-                  type: 'subscription_updated',
+                await SubscriptionNotificationService.notifySubscriptionUpdated(
+                  event.subscription,
                   actorEmail: updateSubActorEmail,
-                  data: {'subscriptionId': event.subscription.id},
                 );
               } on Exception catch (_) {
                 // فشل الإشعار لا يمنع تحديث الاشتراك.
@@ -1660,33 +1603,16 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
     final actorEmail = invoice.createdBy;
 
     if (actorEmail.isNotEmpty) {
-      unawaited(() async {
-        try {
-          final isSectionEnabled =
-              await SectionNotificationService.isSectionNotificationsEnabled(
-                'invoices',
-              );
-          if (!isSectionEnabled) return;
-          final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(
-            'invoice_notify_new',
-          );
-          if (!isTypeEnabled) return;
-          await PushNotificationService.sendOrganizationNotification(
-            organizationEmail: invoice.organizationEmail,
-            title: '📄 فاتورة جديدة (${invoice.invoiceNumber})',
-            body:
-                'تم إصدار فاتورة جديدة للعميل ${invoice.customerName} بمبلغ إجمالي ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
-            type: 'invoice_created',
-            actorEmail: actorEmail,
-            data: {
-              'invoiceId': invoice.id,
-              'invoiceNumber': invoice.invoiceNumber,
-            },
-          );
-        } on Exception catch (_) {
-          // فشل الإشعار لا يمنع إنشاء الفاتورة.
-        }
-      }());
+            unawaited(() async {
+              try {
+                await InvoiceNotificationService.notifyInvoiceCreated(
+                  invoice,
+                  actorEmail: actorEmail,
+                );
+              } on Exception catch (_) {
+                // فشل الإشعار لا يمنع إنشاء الفاتورة.
+              }
+            }());
     }
 
     // توليد وإرسال PDF تلقائياً للفاتورة

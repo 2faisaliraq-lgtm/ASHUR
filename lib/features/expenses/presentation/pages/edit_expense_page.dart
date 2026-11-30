@@ -5,16 +5,17 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 import 'package:intl/intl.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/mixins/save_operation_mixin.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../../core/utils/user_name_helper.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
-import '../../../../core/widgets/loading_button.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/loading_button.dart';
 import '../../domain/entities/expense_entity.dart';
 import '../bloc/expense_bloc.dart';
 import '../widgets/delete_expense_dialog.dart';
@@ -226,7 +227,12 @@ class _EditExpensePageState extends State<EditExpensePage>
         }
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildAppBar(context),
+        appBar: AppHeader(
+          title: 'تعديل المصروف',
+          subtitle: 'تعديل بيانات المصروف',
+          showCloseButton: true,
+          onClose: () => Navigator.of(context).pop(),
+        ),
         drawer: const ExpenseDrawer(),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         body: BlocConsumer<ExpenseBloc, ExpenseState>(
@@ -262,67 +268,6 @@ class _EditExpensePageState extends State<EditExpensePage>
           },
         ),
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Text(
-              'تعديل المصروف',
-              style: AssyrianTheme.titleStyle.copyWith(
-                fontSize: ResponsiveHelper.getResponsiveFontSize(
-                  context,
-                  mobile: 18,
-                ),
-                color: AssyrianTheme.primaryGold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_hasChanges)
-          IconButton(
-            onPressed: _updateExpense,
-            icon: Icon(
-              Icons.save,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'حفظ التغييرات',
-          ),
-        IconButton(
-          onPressed: _handleBackPress,
-          icon: Icon(
-            Icons.close,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-        ),
-      ],
     );
   }
 
@@ -883,3 +828,5 @@ class _EditExpensePageState extends State<EditExpensePage>
     );
   }
 }
+
+

@@ -50,63 +50,75 @@ Future<void> initInvoices() async {
 
   // Use Cases
   if (!getIt.isRegistered<GetInvoices>()) {
-    getIt.registerLazySingleton(() => GetInvoices(getIt()));
+    getIt.registerLazySingleton(() => GetInvoices(getIt<InvoiceRepository>()));
   }
   if (!getIt.isRegistered<GetArchivedInvoices>()) {
-    getIt.registerLazySingleton(() => GetArchivedInvoices(getIt()));
+    getIt.registerLazySingleton(
+      () => GetArchivedInvoices(getIt<InvoiceRepository>()),
+    );
   }
   if (!getIt.isRegistered<GetInvoicesPaginated>()) {
-    getIt.registerLazySingleton(() => GetInvoicesPaginated(getIt()));
+    getIt.registerLazySingleton(
+      () => GetInvoicesPaginated(getIt<InvoiceRepository>()),
+    );
   }
   if (!getIt.isRegistered<GetInvoicesStream>()) {
-    getIt.registerLazySingleton(() => GetInvoicesStream(getIt()));
+    getIt.registerLazySingleton(() => GetInvoicesStream(getIt<InvoiceRepository>()));
   }
   if (!getIt.isRegistered<GetInvoiceStatsStream>()) {
-    getIt.registerLazySingleton(() => GetInvoiceStatsStream(getIt()));
+    getIt.registerLazySingleton(
+      () => GetInvoiceStatsStream(getIt<InvoiceRepository>()),
+    );
   }
   if (!getIt.isRegistered<AddInvoice>()) {
-    getIt.registerLazySingleton(() => AddInvoice(getIt()));
+    getIt.registerLazySingleton(() => AddInvoice(getIt<InvoiceRepository>()));
   }
   if (!getIt.isRegistered<UpdateInvoice>()) {
-    getIt.registerLazySingleton(() => UpdateInvoice(getIt()));
+    getIt.registerLazySingleton(() => UpdateInvoice(getIt<InvoiceRepository>()));
   }
   if (!getIt.isRegistered<DeleteInvoice>()) {
-    getIt.registerLazySingleton(() => DeleteInvoice(getIt()));
+    getIt.registerLazySingleton(() => DeleteInvoice(getIt<InvoiceRepository>()));
   }
   if (!getIt.isRegistered<GetInvoiceStats>()) {
-    getIt.registerLazySingleton(() => GetInvoiceStats(getIt()));
+    getIt.registerLazySingleton(() => GetInvoiceStats(getIt<InvoiceRepository>()));
   }
   if (!getIt.isRegistered<GetInvoiceLogs>()) {
-    getIt.registerLazySingleton(() => GetInvoiceLogs(getIt()));
+    getIt.registerLazySingleton(() => GetInvoiceLogs(getIt<InvoiceRepository>()));
   }
   if (!getIt.isRegistered<GetInvoiceLogsStream>()) {
-    getIt.registerLazySingleton(() => GetInvoiceLogsStream(getIt()));
+    getIt.registerLazySingleton(
+      () => GetInvoiceLogsStream(getIt<InvoiceRepository>()),
+    );
   }
   if (!getIt.isRegistered<ArchiveCustomerInvoices>()) {
-    getIt.registerLazySingleton(() => ArchiveCustomerInvoices(getIt()));
+    getIt.registerLazySingleton(
+      () => ArchiveCustomerInvoices(getIt<InvoiceRepository>()),
+    );
   }
   if (!getIt.isRegistered<ClearCustomerAccount>()) {
-    getIt.registerLazySingleton(() => ClearCustomerAccount(getIt()));
+    getIt.registerLazySingleton(
+      () => ClearCustomerAccount(getIt<InvoiceRepository>()),
+    );
   }
 
   // BLoC
   if (!getIt.isRegistered<InvoiceBloc>()) {
     getIt.registerFactory(
       () => InvoiceBloc(
-      getInvoices: getIt(),
-      getInvoicesPaginated: getIt(),
-      getInvoicesStream: getIt(),
-      getInvoiceStatsStream: getIt(),
-      addInvoice: getIt(),
-      updateInvoice: getIt(),
-      deleteInvoice: getIt(),
-      getInvoiceStats: getIt(),
-      getInvoiceLogs: getIt(),
-      getInvoiceLogsStream: getIt(),
-      getArchivedInvoices: getIt(),
-      repository: getIt(),
-      customerRepository: getIt<CustomerRepository>(),
-      permissionChecker: PermissionChecker(),
+        getInvoices: getIt<GetInvoices>(),
+        getInvoicesPaginated: getIt<GetInvoicesPaginated>(),
+        getInvoicesStream: getIt<GetInvoicesStream>(),
+        getInvoiceStatsStream: getIt<GetInvoiceStatsStream>(),
+        addInvoice: getIt<AddInvoice>(),
+        updateInvoice: getIt<UpdateInvoice>(),
+        deleteInvoice: getIt<DeleteInvoice>(),
+        getInvoiceStats: getIt<GetInvoiceStats>(),
+        getInvoiceLogs: getIt<GetInvoiceLogs>(),
+        getInvoiceLogsStream: getIt<GetInvoiceLogsStream>(),
+        getArchivedInvoices: getIt<GetArchivedInvoices>(),
+        repository: getIt<InvoiceRepository>(),
+        customerRepository: getIt<CustomerRepository>(),
+        permissionChecker: PermissionChecker(),
       ),
     );
   }

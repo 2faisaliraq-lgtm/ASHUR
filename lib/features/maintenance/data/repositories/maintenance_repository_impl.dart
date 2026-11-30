@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
@@ -342,8 +342,7 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
       return Right(
         MaintenanceRequestsPage(
           requests: requests,
-          lastDocument:
-              snapshot.docs.isNotEmpty ? snapshot.docs.last : null,
+          lastDocument: snapshot.docs.isNotEmpty ? snapshot.docs.last : null,
         ),
       );
     } on Exception catch (e) {
@@ -403,11 +402,13 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
       // كان الكود يجلب الطلبات ويتجاهل searchQuery تماماً).
       if (searchQuery.isNotEmpty) {
         final searchLower = searchQuery.toLowerCase();
-        requests.retainWhere((request) =>
-            request.title.toLowerCase().contains(searchLower) ||
-            request.description.toLowerCase().contains(searchLower) ||
-            (request.equipmentName?.toLowerCase().contains(searchLower) ??
-                false));
+        requests.retainWhere(
+          (request) =>
+              request.title.toLowerCase().contains(searchLower) ||
+              request.description.toLowerCase().contains(searchLower) ||
+              (request.equipmentName?.toLowerCase().contains(searchLower) ??
+                  false),
+        );
       }
 
       return Right(requests);
@@ -719,14 +720,16 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
         if (currentStatus != request.status) {
           final statusTransitionResult =
               MaintenanceValidator.validateStatusTransition(
-            currentStatus,
-            request.status,
-          );
+                currentStatus,
+                request.status,
+              );
           if (statusTransitionResult.isLeft()) {
-            throw Exception(statusTransitionResult.fold(
-              (failure) => failure.message,
-              (_) => 'انتقال حالة غير صحيح',
-            ));
+            throw Exception(
+              statusTransitionResult.fold(
+                (failure) => failure.message,
+                (_) => 'انتقال حالة غير صحيح',
+              ),
+            );
           }
         }
 
@@ -953,46 +956,44 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
           .orderBy('name')
           .snapshots()
           .map((snapshot) {
-        try {
-          // تحديث تدريجي: نعالج المستندات المتغيرة فقط
-          for (final change in snapshot.docChanges) {
-            final doc = change.doc;
-            if (change.type == DocumentChangeType.removed) {
-              streamCache.remove(doc.id);
-              continue;
-            }
-            final data = doc.data();
-            if (data == null) {
-              streamCache.remove(doc.id);
-              continue;
-            }
-            final mapData = Map<String, dynamic>.from(data);
-            // استخدام المعرف المحفوظ في البيانات بدلاً من doc.id
-            if (mapData['id'] == null ||
-                mapData['id'].toString().isEmpty) {
-              mapData['id'] = doc.id;
-            }
             try {
-              streamCache[doc.id] =
-                  EquipmentModel.fromJson(mapData);
-            } on Exception catch (_) {
-              streamCache.remove(doc.id);
+              // تحديث تدريجي: نعالج المستندات المتغيرة فقط
+              for (final change in snapshot.docChanges) {
+                final doc = change.doc;
+                if (change.type == DocumentChangeType.removed) {
+                  streamCache.remove(doc.id);
+                  continue;
+                }
+                final data = doc.data();
+                if (data == null) {
+                  streamCache.remove(doc.id);
+                  continue;
+                }
+                final mapData = Map<String, dynamic>.from(data);
+                // استخدام المعرف المحفوظ في البيانات بدلاً من doc.id
+                if (mapData['id'] == null || mapData['id'].toString().isEmpty) {
+                  mapData['id'] = doc.id;
+                }
+                try {
+                  streamCache[doc.id] = EquipmentModel.fromJson(mapData);
+                } on Exception catch (_) {
+                  streamCache.remove(doc.id);
+                }
+              }
+
+              final equipment = streamCache.values.toList()
+                ..sort((a, b) {
+                  final cmp = a.name.compareTo(b.name);
+                  return cmp != 0 ? cmp : a.id.compareTo(b.id);
+                });
+
+              return Right<Failure, List<EquipmentEntity>>(equipment);
+            } on Exception catch (e) {
+              return Left<Failure, List<EquipmentEntity>>(
+                ServerFailure(message: 'فشل في معالجة بيانات المعدات: $e'),
+              );
             }
-          }
-
-          final equipment = streamCache.values.toList()
-            ..sort((a, b) {
-              final cmp = a.name.compareTo(b.name);
-              return cmp != 0 ? cmp : a.id.compareTo(b.id);
-            });
-
-          return Right<Failure, List<EquipmentEntity>>(equipment);
-        } on Exception catch (e) {
-          return Left<Failure, List<EquipmentEntity>>(
-            ServerFailure(message: 'فشل في معالجة بيانات المعدات: $e'),
-          );
-        }
-      });
+          });
     } on Exception catch (e) {
       return Stream.value(
         Left(ServerFailure(message: 'فشل في جلب المعدات: $e')),
@@ -1001,7 +1002,9 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
   }
 
   @override
-  Future<Either<Failure, String>> addEquipment(EquipmentEntity equipment) async {
+  Future<Either<Failure, String>> addEquipment(
+    EquipmentEntity equipment,
+  ) async {
     // ملاحظة للمبرمجين المستقبليين: عملية ذرية (Atomic) عبر runTransaction — تحقق عدم التكرار + الحفظ + السجل كوحدة واحدة (السبب الكامل وترتيب القراءة/الكتابة موثق في الملاحظة الشاملة أعلاه) — لا تضع أي transaction.get() بعد الكتابة هنا.
     try {
       // إنشاء ID قصير وقابل للقراءة إذا كان فارغاً
@@ -1242,11 +1245,13 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
       final normalizedEmail = _emailService.normalize(organizationEmail);
       final requestsFuture = requestsOverride != null
           ? Future<Either<Failure, List<MaintenanceRequestEntity>>>.value(
-              Right<Failure, List<MaintenanceRequestEntity>>(requestsOverride))
+              Right<Failure, List<MaintenanceRequestEntity>>(requestsOverride),
+            )
           : getMaintenanceRequests(normalizedEmail);
       final equipmentFuture = equipmentOverride != null
           ? Future<Either<Failure, List<EquipmentEntity>>>.value(
-              Right<Failure, List<EquipmentEntity>>(equipmentOverride))
+              Right<Failure, List<EquipmentEntity>>(equipmentOverride),
+            )
           : getEquipment(normalizedEmail);
       final results = await Future.wait([requestsFuture, equipmentFuture]);
       final requestsResult =
@@ -1428,8 +1433,7 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
   }
 
   @override
-  Stream<Either<Failure, List<MaintenanceLogEntity>>>
-  getMaintenanceLogsStream({
+  Stream<Either<Failure, List<MaintenanceLogEntity>>> getMaintenanceLogsStream({
     String? userId,
     String? searchQuery,
     String? actionFilter,
@@ -1587,8 +1591,7 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
                         (log.userEmail?.toLowerCase().contains(query) ??
                             false) ||
                         (log.actionType.toLowerCase().contains(query)) ||
-                        (log.details?.toLowerCase().contains(query) ??
-                            false),
+                        (log.details?.toLowerCase().contains(query) ?? false),
                   )
                   .toList();
             }
@@ -1879,8 +1882,7 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
               final mapData = Map<String, dynamic>.from(
                 data as Map<String, dynamic>,
               );
-              if (mapData['id'] == null ||
-                  mapData['id'].toString().isEmpty) {
+              if (mapData['id'] == null || mapData['id'].toString().isEmpty) {
                 mapData['id'] = doc.id;
               }
               streamCache[doc.id] = MaintenanceRequestModel.fromJson(mapData);
@@ -1912,7 +1914,9 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
                   (request) =>
                       request.title.toLowerCase().contains(queryLower) ||
                       request.description.toLowerCase().contains(queryLower) ||
-                      (request.equipmentName?.toLowerCase().contains(queryLower) ??
+                      (request.equipmentName?.toLowerCase().contains(
+                            queryLower,
+                          ) ??
                           false),
                 )
                 .toList();
@@ -1938,18 +1942,14 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
             }
 
             requests = requests
-                .where(
-                  (request) => !request.createdAt.isBefore(filterDate),
-                )
+                .where((request) => !request.createdAt.isBefore(filterDate))
                 .toList();
           }
 
           // فلتر التاريخ المخصص
           if (startDate != null) {
             requests = requests
-                .where(
-                  (request) => !request.createdAt.isBefore(startDate),
-                )
+                .where((request) => !request.createdAt.isBefore(startDate))
                 .toList();
           }
           if (endDate != null) {
@@ -1962,9 +1962,7 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
               59,
             );
             requests = requests
-                .where(
-                  (request) => !request.createdAt.isAfter(endOfDay),
-                )
+                .where((request) => !request.createdAt.isAfter(endOfDay))
                 .toList();
           }
 
@@ -1989,8 +1987,9 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
   }
 
   @override
-  Stream<Either<Failure, Map<String, dynamic>>>
-  getMaintenanceStatisticsStream({int? limit}) {
+  Stream<Either<Failure, Map<String, dynamic>>> getMaintenanceStatisticsStream({
+    int? limit,
+  }) {
     try {
       // ملاحظة موجزة للمبرمجين المستقبليين: غير
       // ذرية — الإحصائيات تُحسب من البيانات
@@ -2025,10 +2024,7 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
               // تماماً للسابق (نفس قيم
               // الافتراض وتحليل التاريخ من
               // MaintenanceRequestModel.fromJson).
-              DateTime? parseStatsDate(
-                dynamic value,
-                DateTime? defaultValue,
-              ) {
+              DateTime? parseStatsDate(dynamic value, DateTime? defaultValue) {
                 if (value == null) return defaultValue;
                 if (value is Timestamp) return value.toDate();
                 if (value is String) {
@@ -2054,19 +2050,14 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
               for (final doc in snapshot.docs) {
                 final mapData = doc.data();
 
-                final status =
-                    mapData['status']?.toString() ??
-                    'pending';
-                final priority =
-                    mapData['priority']?.toString() ??
-                    'medium';
+                final status = mapData['status']?.toString() ?? 'pending';
+                final priority = mapData['priority']?.toString() ?? 'medium';
                 final createdAt = parseStatsDate(
                   mapData['createdAt'],
                   parseStatsDate(mapData['created_at'], now),
                 )!;
                 final actualCost =
-                    (mapData['actualCost'] ??
-                        mapData['actual_cost'])
+                    (mapData['actualCost'] ?? mapData['actual_cost'])
                         ?.toDouble();
 
                 total++;
@@ -2096,8 +2087,7 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
                     break;
                 }
 
-                if (createdAt.isAfter(thisMonth) &&
-                    actualCost != null) {
+                if (createdAt.isAfter(thisMonth) && actualCost != null) {
                   monthlyCost += actualCost;
                 }
               }
@@ -2113,7 +2103,8 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
                 'lowPriority': lowPriority,
               };
 
-              stats['monthlyCost'] = monthlyCost; // الاحتفاظ بالدقة العشرية للتكلفة
+              stats['monthlyCost'] =
+                  monthlyCost; // الاحتفاظ بالدقة العشرية للتكلفة
 
               return Right<Failure, Map<String, dynamic>>(stats);
             } on Exception catch (e) {
@@ -2124,7 +2115,11 @@ class MaintenanceRepositoryImpl implements MaintenanceRepository {
           });
     } on Exception catch (e) {
       return Stream.value(
-        Left(ServerFailure(message: 'فشل في جلب إحصائيات الصيانة: ${_readableError(e)}')),
+        Left(
+          ServerFailure(
+            message: 'فشل في جلب إحصائيات الصيانة: ${_readableError(e)}',
+          ),
+        ),
       );
     }
   }

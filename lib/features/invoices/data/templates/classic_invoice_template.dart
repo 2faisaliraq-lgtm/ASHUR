@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/entities/invoice_template_entity.dart';
+import 'invoice_template_utils.dart';
 
 /// القالب الكلاسيكي للفواتير - تصميم تقليدي محافظ
 class ClassicInvoiceTemplate {
@@ -121,8 +122,8 @@ class ClassicInvoiceTemplate {
       id: templateId,
       name: templateName,
       type: 'general',
-      headerColor: _colorToHex(headerColorValue),
-      accentColor: _colorToHex(accentColorValue),
+      headerColor: invoiceTemplateColorToHex(headerColorValue),
+      accentColor: invoiceTemplateColorToHex(accentColorValue),
       showLogo: showLogoValue,
       logoPosition: logoPositionValue,
       showCompanyInfo: showCompanyInfoValue,
@@ -144,8 +145,8 @@ class ClassicInvoiceTemplate {
         'usePortraitOrientation': usePortraitOrientation,
 
         // الألوان
-        'headerTextColor': _colorToHex(headerTextColorValue),
-        'bodyTextColor': _colorToHex(bodyTextColorValue),
+        'headerTextColor': invoiceTemplateColorToHex(headerTextColorValue),
+        'bodyTextColor': invoiceTemplateColorToHex(bodyTextColorValue),
 
         // الخصائص الهيكلية
         'headerLayoutStyle': headerLayoutStyle,
@@ -205,7 +206,7 @@ class ClassicInvoiceTemplate {
         'tableHeaderFontSize': tableHeaderFontSizeValue,
         'tableRowFontSize': tableRowFontSizeValue,
         'alternateRowColors': alternateRowColorsValue,
-        'alternateRowColor': _colorToHex(alternateRowColorValue),
+        'alternateRowColor': invoiceTemplateColorToHex(alternateRowColorValue),
         'footerPadding': footerPaddingValue,
         'footerBorderWidth': footerBorderWidthValue,
         'footerFontSize': footerFontSizeValue,
@@ -218,11 +219,6 @@ class ClassicInvoiceTemplate {
         'useCardStyleForSections': useCardStyleForSections,
       },
     );
-  }
-
-  /// تحويل Color إلى hex string
-  static String _colorToHex(Color color) {
-    return '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
   }
 
   /// الحصول على لون الهيدر كـ Color

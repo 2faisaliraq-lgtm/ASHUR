@@ -7,7 +7,6 @@ import '../email/email_normalization_service.dart';
 import '../middleware/admin_check_middleware.dart';
 
 /// وصف إدارة الصلاحيات والتحقق من وجود مستخدم مسؤول
-// ignore: avoid_classes_with_only_static_members
 class AdminCheckService {
   factory AdminCheckService() => _instance;
   AdminCheckService._internal();

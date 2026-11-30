@@ -1,8 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import '../email/email_normalization_service.dart';
-import 'pdf/pdf_settings_service.dart';
-import 'whatsapp_service.dart';
+import '../../email/email_normalization_service.dart';
+import '../pdf/pdf_settings_service.dart';
+import '../whatsapp_service.dart';
 
 /// خدمة إدارة الإشعارات المركزية
 class NotificationService {

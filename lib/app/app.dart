@@ -6,7 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart' as fl_localiza
 import 'package:get_it/get_it.dart';
 
 import '../core/responsive/responsive_helper.dart';
-import '../core/services/push_notification_service.dart';
+import '../core/services/notifications/push_notification_service.dart';
 import '../core/widgets/connection_monitor.dart';
 import '../features/auth/presentation/bloc/auth_bloc.dart';
 import 'auth/static_auth_wrapper.dart';
@@ -21,7 +21,6 @@ class AshurApp extends StatelessWidget {
       GlobalKey<NavigatorState>();
 
   @override
-  // ignore: cascade_invitations
   Widget build(BuildContext context) {
     PushNotificationService.setNavigatorKey(navigatorKey);
 

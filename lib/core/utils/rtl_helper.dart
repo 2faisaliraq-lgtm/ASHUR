@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 /// مساعد إدارة الاتجاه RTL في التطبيق
-// ignore: avoid_classes_with_only_static_members
 class RTLHelper {
   /// التحقق من اتجاه النص الحالي
   static bool isRTL(BuildContext context) {

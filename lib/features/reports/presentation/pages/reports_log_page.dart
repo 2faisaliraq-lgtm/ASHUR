@@ -3,12 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
-import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
+import '../../../../core/widgets/app_header.dart';
 import '../../domain/entities/report_log_entity.dart';
 import '../bloc/report_bloc.dart';
 import '../widgets/report_drawer.dart';
@@ -24,8 +24,6 @@ class ReportsLogPage extends StatefulWidget {
 }
 
 class _ReportsLogPageState extends State<ReportsLogPage> {
-  final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canViewLogs = false;
   final TextEditingController _searchController = TextEditingController();
   String _selectedFilter = 'all';
   String _selectedDateFilter = 'all';
@@ -48,13 +46,8 @@ class _ReportsLogPageState extends State<ReportsLogPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canViewLogs = await _permissionChecker.hasPermission('reports_view');
-    // ⚠️ يستخدم 'reports_view' لعرض السجل لعدم وجود صلاحية منفصلة للسجلات.
-    // يُنصح بإضافة 'reports_logs_view' في ReportsPermissions لفصل الصلاحيات.
     if (mounted) {
-      setState(() {
-        _canViewLogs = canViewLogs;
-      });
+      setState(() {});
     }
   }
 
@@ -102,7 +95,11 @@ class _ReportsLogPageState extends State<ReportsLogPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'سجل التقارير',
+        showRefreshButton: true,
+        onRefresh: _loadReportLogs,
+      ),
       drawer: BlocProvider.value(
         value: context.read<ReportBloc>(),
         child: const ReportDrawer(currentRoute: '/reports/log'),
@@ -142,85 +139,6 @@ class _ReportsLogPageState extends State<ReportsLogPage> {
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'سجل نشاطات التقارير',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'تتبع جميع عمليات إنشاء وعرض التقارير',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 12,
-                    ),
-                    color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.8),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: _loadReportLogs,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-        if (_canViewLogs)
-          IconButton(
-            onPressed: () => _showDateRangePicker(context),
-            icon: Icon(
-              Icons.date_range,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تحديد فترة زمنية',
-          ),
-      ],
-    );
-  }
 
   Widget _buildLogsList(List<ReportLogEntity> logs) {
     return Column(
@@ -553,36 +471,6 @@ class _ReportsLogPageState extends State<ReportsLogPage> {
   String _formatDateTime(DateTime dateTime) {
     return '${dateTime.day}/${dateTime.month}/${dateTime.year} ${dateTime.hour}:${dateTime.minute.toString().padLeft(2, '0')}';
   }
-
-  Future<void> _showDateRangePicker(BuildContext context) async {
-    var picked = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
-      initialDateRange: _startDate != null && _endDate != null
-          ? DateTimeRange(start: _startDate!, end: _endDate!)
-          : null,
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: Theme.of(context).colorScheme.copyWith(
-              primary: AssyrianTheme.primaryGold,
-              onPrimary: AssyrianTheme.deepBlue,
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null) {
-      setState(() {
-        _startDate = picked.start;
-        _endDate = picked.end;
-        _selectedDateFilter = 'custom';
-      });
-      _loadReportLogs();
-    }
-  }
 }
+
 

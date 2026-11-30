@@ -8,14 +8,17 @@ class NotificationQueueService {
 
   /// مرجع مجموعة الإشعارات لمؤسسة معينة
   static CollectionReference<Map<String, dynamic>> _orgNotifications(
-      String orgEmail) {
+    String orgEmail,
+  ) {
     final normalized = orgEmail.trim().toLowerCase();
     return _db.collection(normalized).doc('notifications').collection('items');
   }
 
   /// مرجع أجهزة الاستلام لكل إشعار
   static CollectionReference<Map<String, dynamic>> _deviceReceipts(
-      String orgEmail, String notificationId) {
+    String orgEmail,
+    String notificationId,
+  ) {
     final normalized = orgEmail.trim().toLowerCase();
     return _db
         .collection(normalized)
@@ -27,7 +30,9 @@ class NotificationQueueService {
 
   /// مرجع المستخدمين الذين استلموا الإشعار
   static CollectionReference<Map<String, dynamic>> _userReceipts(
-      String orgEmail, String notificationId) {
+    String orgEmail,
+    String notificationId,
+  ) {
     final normalized = orgEmail.trim().toLowerCase();
     return _db
         .collection(normalized)
@@ -84,7 +89,10 @@ class NotificationQueueService {
       final notificationId = doc.id;
 
       // حذفReceipts الأجهزة المرتبطة بهذا الإشعار
-      final deviceReceipts = await _deviceReceipts(orgEmail, notificationId).get();
+      final deviceReceipts = await _deviceReceipts(
+        orgEmail,
+        notificationId,
+      ).get();
       for (final receipt in deviceReceipts.docs) {
         batch.delete(receipt.reference);
       }
@@ -168,9 +176,10 @@ class NotificationQueueService {
     required String notificationId,
     required String deviceId,
   }) async {
-    final doc = await _deviceReceipts(orgEmail, notificationId)
-        .doc(deviceId)
-        .get();
+    final doc = await _deviceReceipts(
+      orgEmail,
+      notificationId,
+    ).doc(deviceId).get();
     return doc.exists;
   }
 
@@ -185,7 +194,9 @@ class NotificationQueueService {
   }
 
   static Future<void> _incrementReceiversCount(
-      String orgEmail, String notificationId) async {
+    String orgEmail,
+    String notificationId,
+  ) async {
     final normalized = orgEmail.trim().toLowerCase();
     final notificationRef = _db
         .collection(normalized)
@@ -195,9 +206,7 @@ class NotificationQueueService {
     final notification = await notificationRef.get();
     if (!notification.exists) return;
     try {
-      await notificationRef.update({
-        'receiversCount': FieldValue.increment(1),
-      });
+      await notificationRef.update({'receiversCount': FieldValue.increment(1)});
     } on FirebaseException catch (error) {
       // The queue may prune old items between the existence check and update.
       if (error.code != 'not-found') rethrow;
@@ -209,10 +218,9 @@ class NotificationQueueService {
     required String orgEmail,
     int limit = 50,
   }) async {
-    final snapshot = await _orgNotifications(orgEmail)
-        .orderBy('createdAt', descending: true)
-        .limit(limit)
-        .get();
+    final snapshot = await _orgNotifications(
+      orgEmail,
+    ).orderBy('createdAt', descending: true).limit(limit).get();
     return snapshot.docs.map((doc) => doc.data()).toList();
   }
 }

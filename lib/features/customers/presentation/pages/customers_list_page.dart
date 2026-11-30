@@ -4,19 +4,20 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/section_badge_service.dart';
-import '../../../../core/services/section_notification_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/notifications/section_badge_service.dart';
+import '../../../../../core/services/notifications/sections/customer_notification_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/loading_widget.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/paginated_list_view.dart';
-import '../../../../core/widgets/section_alert_banner.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/paginated_list_view.dart';
+import '../../../../../core/widgets/section_alert_banner.dart';
 import '../../domain/entities/customer_entity.dart';
 import '../../domain/repositories/customer_repository.dart';
 import '../bloc/customer_bloc.dart';
@@ -47,7 +48,6 @@ class _CustomersListPageState extends State<CustomersListPage> {
   bool _canDelete = false;
   List<CustomerEntity> _allCustomersFromServer =
       []; // جميع العملاء من السيرفر للتنبيهات والملخص
-  bool _canViewReports = false;
   bool _waitingForInitialData = false;
 
   @override
@@ -83,7 +83,6 @@ class _CustomersListPageState extends State<CustomersListPage> {
         _canCreate = canCreate;
         _canEdit = canEdit;
         _canDelete = canDelete;
-        _canViewReports = canViewReports;
       });
     }
   }
@@ -149,7 +148,7 @@ class _CustomersListPageState extends State<CustomersListPage> {
         );
         result.fold((failure) {}, (allCustomers) {
           _allCustomersFromServer = allCustomers;
-          SectionNotificationService.checkAndNotifyCustomers(allCustomers);
+          CustomerNotificationService.checkAndNotify(allCustomers);
         });
       } on Exception catch (_) {
         // تجاهل الأخطاء في فحص التنبيهات
@@ -220,7 +219,12 @@ class _CustomersListPageState extends State<CustomersListPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'إدارة العملاء',
+        subtitle: 'نظام إدارة المتاجر الآشوري',
+        showRefreshButton: true,
+        onRefresh: _loadCustomers,
+      ),
       drawer: const CustomerDrawer(currentRoute: AppRoutes.customersList),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       floatingActionButton: _canCreate
@@ -342,8 +346,7 @@ class _CustomersListPageState extends State<CustomersListPage> {
                   padding: const EdgeInsets.all(4),
                   items: filteredCustomers,
                   hasMore: state is CustomerLoaded && state.hasMore,
-                  isLoadingMore:
-                      state is CustomerLoaded && state.isLoadingMore,
+                  isLoadingMore: state is CustomerLoaded && state.isLoadingMore,
                   onLoadMore: _onScroll,
                   itemBuilder: (context, index) =>
                       _buildCustomerCard(filteredCustomers[index]),
@@ -353,87 +356,6 @@ class _CustomersListPageState extends State<CustomersListPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة العملاء',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canViewReports)
-          IconButton(
-            onPressed: () =>
-                Navigator.of(context).pushNamed(AppRoutes.customersReports),
-            icon: Icon(
-              Icons.analytics,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تقارير العملاء',
-          ),
-        IconButton(
-          onPressed: _loadCustomers,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-      ],
     );
   }
 
@@ -720,119 +642,119 @@ class _CustomersListPageState extends State<CustomersListPage> {
         child: ListTile(
           contentPadding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
           minTileHeight: 72.h,
-        onTap: () => _showCustomerDetails(customer),
-        leading: PopupMenuButton<String>(
-          padding: EdgeInsets.zero,
-          constraints: BoxConstraints(minWidth: 100.w),
-          onSelected: (value) {
-            if (value == 'edit') {
-              Navigator.of(context)
-                  .pushNamed(AppRoutes.editCustomer, arguments: customer)
-                  .then((_) {
-                    forceRefresh();
-                  });
-            } else if (value == 'delete') {
-              DeleteCustomerDialog.show(
-                context,
-                customer,
-                context.read<CustomerBloc>(),
-                onDeleted: _loadCustomers,
-              );
-            }
-          },
-          itemBuilder: (context) => [
-            if (_canEdit)
-              PopupMenuItem(
-                value: 'edit',
-                child: Row(
-                  children: [
-                    Icon(Icons.edit, size: 16.sp, color: Colors.blue),
-                    SizedBox(width: 6.w),
-                    Text('تعديل', style: TextStyle(fontSize: 13.sp)),
-                  ],
-                ),
-              ),
-            if (_canDelete)
-              PopupMenuItem(
-                value: 'delete',
-                child: Row(
-                  children: [
-                    Icon(Icons.delete, size: 16.sp, color: Colors.red),
-                    SizedBox(width: 6.w),
-                    Text('حذف', style: TextStyle(fontSize: 13.sp)),
-                  ],
-                ),
-              ),
-          ],
-          child: CircleAvatar(
-            backgroundColor: AssyrianTheme.primaryGold.withValues(alpha: 0.1),
-            radius: 22.r,
-            child: Icon(
-              customer.hasGroup ? Icons.group : Icons.person,
-              color: AssyrianTheme.primaryGold,
-              size: 20.sp,
-            ),
-          ),
-        ),
-        title: Text(
-          customer.name,
-          style: TextStyle(
-            fontSize: 14.sp,
-            fontWeight: FontWeight.bold,
-            color: AssyrianTheme.deepBlue,
-          ),
-        ),
-        subtitle: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: 3.h),
-            Text(
-              customer.email,
-              style: TextStyle(fontSize: 12.sp, color: Colors.grey[600]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            SizedBox(height: 2.h),
-            Text(
-              customer.phone,
-              style: TextStyle(fontSize: 11.sp, color: Colors.grey[500]),
-            ),
-          ],
-        ),
-        trailing: IntrinsicWidth(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 3.h),
-                decoration: BoxDecoration(
-                  color: customer.hasGroup
-                      ? Colors.blue.withValues(alpha: 0.1)
-                      : Colors.grey.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(6.r),
-                ),
-                child: Text(
-                  customer.hasGroup
-                      ? (customer.customerGroupName ?? 'مجموعة')
-                      : 'بدون مجموعة',
-                  style: TextStyle(
-                    fontSize: 9.sp,
-                    color: customer.hasGroup ? Colors.blue : Colors.grey,
-                    fontWeight: FontWeight.bold,
+          onTap: () => _showCustomerDetails(customer),
+          leading: PopupMenuButton<String>(
+            padding: EdgeInsets.zero,
+            constraints: BoxConstraints(minWidth: 100.w),
+            onSelected: (value) {
+              if (value == 'edit') {
+                Navigator.of(context)
+                    .pushNamed(AppRoutes.editCustomer, arguments: customer)
+                    .then((_) {
+                      forceRefresh();
+                    });
+              } else if (value == 'delete') {
+                DeleteCustomerDialog.show(
+                  context,
+                  customer,
+                  context.read<CustomerBloc>(),
+                  onDeleted: _loadCustomers,
+                );
+              }
+            },
+            itemBuilder: (context) => [
+              if (_canEdit)
+                PopupMenuItem(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit, size: 16.sp, color: Colors.blue),
+                      SizedBox(width: 6.w),
+                      Text('تعديل', style: TextStyle(fontSize: 13.sp)),
+                    ],
                   ),
                 ),
+              if (_canDelete)
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete, size: 16.sp, color: Colors.red),
+                      SizedBox(width: 6.w),
+                      Text('حذف', style: TextStyle(fontSize: 13.sp)),
+                    ],
+                  ),
+                ),
+            ],
+            child: CircleAvatar(
+              backgroundColor: AssyrianTheme.primaryGold.withValues(alpha: 0.1),
+              radius: 22.r,
+              child: Icon(
+                customer.hasGroup ? Icons.group : Icons.person,
+                color: AssyrianTheme.primaryGold,
+                size: 20.sp,
               ),
+            ),
+          ),
+          title: Text(
+            customer.name,
+            style: TextStyle(
+              fontSize: 14.sp,
+              fontWeight: FontWeight.bold,
+              color: AssyrianTheme.deepBlue,
+            ),
+          ),
+          subtitle: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               SizedBox(height: 3.h),
-              _buildDebtInfo(customer),
+              Text(
+                customer.email,
+                style: TextStyle(fontSize: 12.sp, color: Colors.grey[600]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              SizedBox(height: 2.h),
+              Text(
+                customer.phone,
+                style: TextStyle(fontSize: 11.sp, color: Colors.grey[500]),
+              ),
             ],
           ),
-         ),
-       ),
-       ),
-     );
+          trailing: IntrinsicWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 3.h),
+                  decoration: BoxDecoration(
+                    color: customer.hasGroup
+                        ? Colors.blue.withValues(alpha: 0.1)
+                        : Colors.grey.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(6.r),
+                  ),
+                  child: Text(
+                    customer.hasGroup
+                        ? (customer.customerGroupName ?? 'مجموعة')
+                        : 'بدون مجموعة',
+                    style: TextStyle(
+                      fontSize: 9.sp,
+                      color: customer.hasGroup ? Colors.blue : Colors.grey,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                SizedBox(height: 3.h),
+                _buildDebtInfo(customer),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildDebtInfo(CustomerEntity customer) {
@@ -913,3 +835,5 @@ class _CustomersListPageState extends State<CustomersListPage> {
     return customer.exceedsCreditLimit;
   }
 }
+
+

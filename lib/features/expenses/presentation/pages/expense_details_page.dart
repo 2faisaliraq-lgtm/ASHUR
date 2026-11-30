@@ -3,15 +3,15 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
-import '../../../../core/permissions/permission_checker.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../../core/utils/user_name_helper.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
 import '../../domain/entities/expense_entity.dart';
 import '../bloc/expense_bloc.dart';
 import '../widgets/expense_drawer.dart';
@@ -36,8 +36,6 @@ class _ExpenseDetailsPageState extends State<ExpenseDetailsPage> {
 
   final FormattingService _formattingService =
       GetIt.instance<FormattingService>();
-  final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canEdit = false;
   String? _createdByName;
   String? _updatedByName;
   String? _approvedByName;
@@ -52,12 +50,8 @@ class _ExpenseDetailsPageState extends State<ExpenseDetailsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canEdit = await _permissionChecker.hasPermission('expenses_edit');
-
     if (mounted) {
-      setState(() {
-        _canEdit = canEdit;
-      });
+      setState(() {});
     }
   }
 
@@ -86,7 +80,10 @@ class _ExpenseDetailsPageState extends State<ExpenseDetailsPage> {
         }
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildAppBar(context),
+        appBar: AppHeader(
+          title: 'تفاصيل المصروف',
+          subtitle: _expense.title,
+        ),
         drawer: const ExpenseDrawer(),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         body: SingleChildScrollView(
@@ -108,67 +105,6 @@ class _ExpenseDetailsPageState extends State<ExpenseDetailsPage> {
           ),
         ),
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Text(
-              'تفاصيل المصروف',
-              style: AssyrianTheme.titleStyle.copyWith(
-                fontSize: ResponsiveHelper.getResponsiveFontSize(
-                  context,
-                  mobile: 18,
-                ),
-                color: AssyrianTheme.primaryGold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canEdit)
-          IconButton(
-            onPressed: () async {
-              final result = await Navigator.pushNamed(
-                context,
-                AppRoutes.editExpense,
-                arguments: _expense,
-              );
-              if (!mounted) return;
-              if (result is ExpenseEntity) _applyUpdatedExpense(result);
-            },
-            icon: Icon(
-              Icons.edit,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تعديل المصروف',
-          ),
-      ],
     );
   }
 
@@ -455,3 +391,5 @@ class _ExpenseDetailsPageState extends State<ExpenseDetailsPage> {
     }
   }
 }
+
+

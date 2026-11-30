@@ -6,12 +6,13 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../core/mixins/save_operation_mixin.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/settings_service.dart';
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/settings_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
-import '../../../../core/widgets/loading_button.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/loading_button.dart';
 import '../../domain/entities/expense_entity.dart';
 import '../bloc/expense_bloc.dart';
 import '../widgets/expense_drawer.dart';
@@ -112,7 +113,12 @@ class _CreateExpensePageState extends State<CreateExpensePage>
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'إضافة مصروف جديد',
+        subtitle: 'نظام إدارة المصروفات الآشوري',
+        showCloseButton: true,
+        onClose: () => Navigator.of(context).pop(),
+      ),
       drawer: const ExpenseDrawer(),
       body: BlocListener<ExpenseBloc, ExpenseState>(
         listenWhen: (previous, current) {
@@ -140,75 +146,6 @@ class _CreateExpensePageState extends State<CreateExpensePage>
           ),
         ),
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إضافة مصروف جديد',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المصروفات الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: () => Navigator.of(context).pop(),
-          icon: Icon(
-            Icons.close,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-        ),
-      ],
     );
   }
 
@@ -684,3 +621,5 @@ class _CreateExpensePageState extends State<CreateExpensePage>
     );
   }
 }
+
+

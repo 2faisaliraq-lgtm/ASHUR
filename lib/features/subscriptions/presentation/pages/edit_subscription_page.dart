@@ -10,13 +10,14 @@ import 'package:get_it/get_it.dart';
 import '../../../../core/mixins/save_operation_mixin.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/session_service.dart';
-import '../../../../core/services/settings_service.dart';
+import '../../../../core/widgets/app_header.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/session_service.dart';
+import '../../../../../core/services/settings_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../../core/utils/smart_number_formatter.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
-import '../../../../core/widgets/loading_button.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/loading_button.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
 import '../../../customers/presentation/bloc/customer_bloc.dart';
 import '../../data/models/subscription_type_model.dart';
@@ -704,7 +705,12 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildResponsiveAppBar(context),
+      appBar: AppHeader(
+        title: 'تعديل الاشتراك',
+        subtitle: widget.subscription.name,
+        showCloseButton: true,
+        onClose: () => Navigator.of(context).pop(),
+      ),
       drawer: const SubscriptionDrawer(currentRoute: 'edit_subscription'),
       body: MultiBlocListener(
         listeners: [
@@ -759,74 +765,6 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
     );
   }
 
-  PreferredSizeWidget _buildResponsiveAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'تعديل الاشتراك',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  widget.subscription.name,
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: () => Navigator.of(context).pop(),
-          icon: Icon(
-            Icons.close,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-        ),
-      ],
-    );
-  }
 
   Widget _buildWelcomeCard(BuildContext context) {
     return const DetailScreenHeader(
@@ -2030,3 +1968,5 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
     }
   }
 }
+
+

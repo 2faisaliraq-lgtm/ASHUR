@@ -2,13 +2,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/navigation/navigation_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/error_widget.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/error_widget.dart';
 import '../bloc/expense_bloc.dart';
 import '../widgets/expense_drawer.dart';
 import '../widgets/expense_filter_chips.dart';
@@ -31,7 +32,6 @@ class _ExpenseDashboardPageState extends State<ExpenseDashboardPage>
   final PermissionChecker _permissionChecker = PermissionChecker();
   final ScrollController _scrollController = ScrollController();
   String? _selectedFilter;
-  // ignore: prefer_final_fields
   bool _isGridView = false;
   bool _canCreate = false;
   late ExpenseBloc _bloc;
@@ -136,7 +136,10 @@ class _ExpenseDashboardPageState extends State<ExpenseDashboardPage>
         NavigationService().setCurrentIndex(0);
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildResponsiveAppBar(context),
+        appBar: AppHeader(
+          title: 'إدارة المصاريف',
+          subtitle: 'نظام إدارة المتاجر الآشوري',
+        ),
         drawer: ExpenseDrawer(
           currentRoute: 'dashboard',
           onAddExpense: () => _navigateToAddExpense(context),
@@ -401,62 +404,6 @@ class _ExpenseDashboardPageState extends State<ExpenseDashboardPage>
     Navigator.pushNamed(context, AppRoutes.expenseDetails, arguments: expense);
   }
 
-  PreferredSizeWidget _buildResponsiveAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة المصاريف',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
+
+

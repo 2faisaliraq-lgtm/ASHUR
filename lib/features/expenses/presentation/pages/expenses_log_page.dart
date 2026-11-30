@@ -2,12 +2,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
-import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/expense_log_entity.dart';
 import '../bloc/expense_bloc.dart';
 import '../widgets/expense_drawer.dart';
@@ -22,8 +22,6 @@ class ExpensesLogPage extends StatefulWidget {
 }
 
 class _ExpensesLogPageState extends State<ExpensesLogPage> {
-  final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canViewLogs = false;
   final TextEditingController _searchController = TextEditingController();
   String _selectedFilter = 'all';
   String _selectedDateFilter = 'all';
@@ -46,11 +44,8 @@ class _ExpensesLogPageState extends State<ExpensesLogPage> {
 
   Future<void> _loadPermissions() async {
     // الصلاحية المتاحة في ExpensesPermissions هي 'expenses_view' (لا توجد 'expenses_view_logs').
-    final canViewLogs = await _permissionChecker.hasPermission('expenses_view');
     if (mounted) {
-      setState(() {
-        _canViewLogs = canViewLogs;
-      });
+      setState(() {});
     }
   }
 
@@ -89,7 +84,12 @@ class _ExpensesLogPageState extends State<ExpensesLogPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'سجل نشاطات المصروفات',
+        subtitle: 'تتبع جميع عمليات المصروفات والنفقات',
+        showRefreshButton: true,
+        onRefresh: _loadExpenseLogs,
+      ),
       drawer: BlocProvider.value(
         value: context.read<ExpenseBloc>(),
         child: const ExpenseDrawer(currentRoute: '/expenses/log'),
@@ -126,86 +126,6 @@ class _ExpensesLogPageState extends State<ExpensesLogPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'سجل نشاطات المصروفات',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'تتبع جميع عمليات المصروفات والنفقات',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 12,
-                    ),
-                    color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.8),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: _loadExpenseLogs,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-        if (_canViewLogs)
-          IconButton(
-            onPressed: () => _showDateRangePicker(context),
-            icon: Icon(
-              Icons.date_range,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تحديد فترة زمنية',
-          ),
-      ],
     );
   }
 
@@ -899,3 +819,4 @@ class _ExpensesLogPageState extends State<ExpensesLogPage> {
     }
   }
 }
+

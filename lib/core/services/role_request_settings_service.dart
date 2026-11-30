@@ -1,7 +1,6 @@
 import 'package:hive/hive.dart';
 
 /// خدمة إدارة إعدادات رمز الوصول للأدوار
-// ignore: avoid_classes_with_only_static_members
 class RoleRequestSettingsService {
   static const String _boxName = 'role_access_code_settings';
   static const String _enabledKey = 'access_code_enabled';

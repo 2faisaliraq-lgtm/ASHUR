@@ -10,6 +10,7 @@ import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/services/formatting_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/widgets/app_header.dart';
 import '../../../../core/widgets/detail_screen_widgets.dart';
 import '../../../../core/widgets/loading_button.dart';
 import '../../domain/entities/subscription_type_entity.dart';
@@ -126,7 +127,10 @@ class _RechargeActivationsPageState extends State<RechargeActivationsPage>
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'إعادة تفعيل الاشتراكات',
+        subtitle: 'نظام إدارة المتاجر الآشوري',
+      ),
       drawer: const SubscriptionDrawer(currentRoute: 'recharge_activations'),
       body: BlocListener<SubscriptionBloc, SubscriptionState>(
         listenWhen: (previous, current) {
@@ -161,74 +165,6 @@ class _RechargeActivationsPageState extends State<RechargeActivationsPage>
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'شحن تفعيلات',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  widget.subscriptionType.name,
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: () => Navigator.of(context).pop(),
-          icon: Icon(
-            Icons.close,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-        ),
-      ],
-    );
-  }
 
   Widget _buildWelcomeCard(BuildContext context) {
     return const DetailScreenHeader(

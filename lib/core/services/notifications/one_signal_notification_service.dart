@@ -7,9 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:onesignal_flutter/onesignal_flutter.dart';
 
-import '../email/email_normalization_service.dart';
-import '../services/session_service.dart';
-import '../services/settings_service.dart';
+import '../../email/email_normalization_service.dart';
+import '../session_service.dart';
+import '../settings_service.dart';
 
 class OneSignalNotificationService {
   static const String _appId = 'e309b00d-2d36-4285-ac55-f7b5831d731d';
@@ -306,8 +306,7 @@ class OneSignalNotificationService {
       'data': {
         'type': type,
         'actor_email': actorEmail,
-        // ignore: use_null_aware_elements
-        if (data != null) ...data,
+        ...?data,
       },
       if (scheduledDate != null)
         'send_after': scheduledDate.toUtc().toIso8601String(),
@@ -505,16 +504,22 @@ class OneSignalNotificationService {
     final switchedUserEmail = switchedUser?['email']?.toString();
 
     // استخدام معرف المستخدم المبدل إذا وجد، وإلا استخدام المستخدم المصادّق حالياً
-    final effectiveUid = switchedUserId?.isNotEmpty == true ? switchedUserId! : user.uid;
-    final effectiveEmail = switchedUserEmail?.isNotEmpty == true ? switchedUserEmail! : user.email;
+    final effectiveUid = switchedUserId?.isNotEmpty == true
+        ? switchedUserId!
+        : user.uid;
+    final effectiveEmail = switchedUserEmail?.isNotEmpty == true
+        ? switchedUserEmail!
+        : user.email;
 
     if (effectiveEmail == null || effectiveEmail.isEmpty) return;
 
-    await _registerWithRetry(() => _doRegisterCurrentUserPlayerId(
-      user: user,
-      effectiveUid: effectiveUid,
-      effectiveEmail: effectiveEmail,
-    ));
+    await _registerWithRetry(
+      () => _doRegisterCurrentUserPlayerId(
+        user: user,
+        effectiveUid: effectiveUid,
+        effectiveEmail: effectiveEmail,
+      ),
+    );
   }
 
   static Future<void> _doRegisterPlayerIdForUser({
@@ -581,14 +586,15 @@ class OneSignalNotificationService {
       for (final doc in arrayDocs.docs) {
         if (doc.id == uid) continue;
         final data = doc.data();
-        final existingArray = (data['oneSignalPlayerIds'] as List<dynamic>?)
-            ?.where((e) => e is String && e != playerId)
-            .toList() ?? [];
+        final existingArray =
+            (data['oneSignalPlayerIds'] as List<dynamic>?)
+                ?.where((e) => e is String && e != playerId)
+                .toList() ??
+            [];
         final existingSingle = data['oneSignalPlayerId'] as String?;
-        final newSingle =
-            existingSingle == playerId
-                ? (existingArray.isNotEmpty ? existingArray.first : null)
-                : existingSingle;
+        final newSingle = existingSingle == playerId
+            ? (existingArray.isNotEmpty ? existingArray.first : null)
+            : existingSingle;
         await doc.reference.update({
           'oneSignalPlayerId': newSingle,
           'oneSignalPlayerIds': existingArray,

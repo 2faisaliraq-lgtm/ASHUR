@@ -1,4 +1,4 @@
-import 'package:ashur/core/services/section_badge_service.dart';
+import 'package:ashur/core/services/notifications/section_badge_service.dart';
 import 'package:ashur/features/customers/domain/entities/customer_entity.dart';
 import 'package:ashur/features/expenses/domain/entities/expense_entity.dart';
 import 'package:ashur/features/inventory/domain/entities/product_entity.dart';

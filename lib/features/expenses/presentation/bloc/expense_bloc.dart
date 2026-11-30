@@ -8,9 +8,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/error/failures.dart';
 import '../../../../core/permissions/permission_checker.dart';
-import '../../../../core/services/push_notification_service.dart';
-import '../../../../core/services/section_notification_service.dart';
-import '../../../../core/services/settings_service.dart';
+import '../../../../../core/services/notifications/push_notification_service.dart';
+import '../../../../../core/services/notifications/section_notification_service.dart';
+import '../../../../../core/services/notifications/sections/expense_notification_service.dart';
+import '../../../../../core/services/settings_service.dart';
 import '../../data/repositories/expense_repository_impl.dart';
 import '../../domain/entities/expense_entity.dart';
 import '../../domain/entities/expense_log_entity.dart';
@@ -261,14 +262,9 @@ class ExpenseBloc extends Bloc<ExpenseEvent, ExpenseState> {
                     'expenses_notify_new',
                   );
               if (!isTypeEnabled) return;
-              await PushNotificationService.sendOrganizationNotification(
-                organizationEmail: event.expense.organizationEmail,
-                title: '💰 مصروف جديد',
-                body:
-                    'تم إضافة مصروف جديد: ${event.expense.title} بمبلغ ${event.expense.amount.toStringAsFixed(0)} د.ع',
-                type: 'expense_created',
+              await ExpenseNotificationService.notifyExpenseCreatedOrg(
+                event.expense,
                 actorEmail: expenseActorEmail,
-                data: {'expenseId': event.expense.id},
               );
             } on Exception catch (_) {
               // فشل الإشعار لا يمنع حفظ المصروف.
@@ -339,14 +335,9 @@ class ExpenseBloc extends Bloc<ExpenseEvent, ExpenseState> {
                     'expenses_notify_updated',
                   );
               if (!isTypeEnabled) return;
-              await PushNotificationService.sendOrganizationNotification(
-                organizationEmail: event.expense.organizationEmail,
-                title: '✏️ تعديل مصروف (${event.expense.title})',
-                body:
-                    'تم تحديث المصروف "${event.expense.title}" بمبلغ ${event.expense.amount.toStringAsFixed(0)} د.ع',
-                type: 'expense_updated',
+              await ExpenseNotificationService.notifyExpenseUpdatedOrg(
+                event.expense,
                 actorEmail: updateExpenseActorEmail,
-                data: {'expenseId': event.expense.id},
               );
             } on Exception catch (_) {
               // فشل الإشعار لا يمنع تحديث المصروف.
@@ -436,13 +427,10 @@ class ExpenseBloc extends Bloc<ExpenseEvent, ExpenseState> {
                     'expenses_notify_deleted',
                   );
               if (!isTypeEnabled) return;
-              await PushNotificationService.sendOrganizationNotification(
+              await ExpenseNotificationService.notifyExpenseDeletedOrg(
                 organizationEmail: event.organizationEmail,
-                title: '🗑️ حذف مصروف',
-                body: 'تم حذف مصروف من النظام',
-                type: 'expense_deleted',
+                expenseId: event.id,
                 actorEmail: deleteExpenseActorEmail,
-                data: {'expenseId': event.id},
               );
             } on Exception catch (_) {
               // فشل الإشعار لا يمنع حذف المصروف.
@@ -946,3 +934,4 @@ class ExpenseBloc extends Bloc<ExpenseEvent, ExpenseState> {
     return super.close();
   }
 }
+

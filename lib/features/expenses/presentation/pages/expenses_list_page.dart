@@ -4,17 +4,18 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/section_notification_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/notifications/sections/expense_notification_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
-import '../../../../core/widgets/paginated_list_view.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/paginated_list_view.dart';
 import '../../domain/entities/expense_entity.dart';
 import '../../domain/repositories/expense_repository.dart';
 import '../bloc/expense_bloc.dart';
@@ -42,7 +43,6 @@ class _ExpensesListPageState extends State<ExpensesListPage> {
   bool _canCreate = false;
   bool _canEdit = false;
   bool _canDelete = false;
-  bool _canViewReports = false;
   bool _waitingForInitialFilterData = false;
   late ExpenseBloc _bloc; // حفظ reference للـ bloc
 
@@ -68,16 +68,12 @@ class _ExpensesListPageState extends State<ExpensesListPage> {
     final canCreate = await _permissionChecker.hasPermission('expenses_create');
     final canEdit = await _permissionChecker.hasPermission('expenses_edit');
     final canDelete = await _permissionChecker.hasPermission('expenses_delete');
-    final canViewReports = await _permissionChecker.hasPermission(
-      'reports_view',
-    );
 
     if (mounted) {
       setState(() {
         _canCreate = canCreate;
         _canEdit = canEdit;
         _canDelete = canDelete;
-        _canViewReports = canViewReports;
       });
     }
   }
@@ -156,7 +152,7 @@ class _ExpensesListPageState extends State<ExpensesListPage> {
         final repo = GetIt.instance<ExpenseRepository>();
         final result = await repo.getExpenses(normalizedEmail);
         result.fold((failure) {}, (allExpenses) {
-          SectionNotificationService.checkAndNotifyExpenses(allExpenses);
+          ExpenseNotificationService.checkAndNotify(allExpenses);
         });
       } on Exception catch (_) {
         // تجاهل الأخطاء في فحص التنبيهات
@@ -187,7 +183,12 @@ class _ExpensesListPageState extends State<ExpensesListPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'إدارة المصاريف',
+        subtitle: 'نظام إدارة المتاجر الآشوري',
+        showRefreshButton: true,
+        onRefresh: _loadExpenses,
+      ),
       drawer: const ExpenseDrawer(currentRoute: 'expenses'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       floatingActionButton: _canCreate
@@ -316,88 +317,6 @@ class _ExpensesListPageState extends State<ExpensesListPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة المصاريف',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canViewReports)
-          IconButton(
-            onPressed: () {
-              Navigator.of(context).pushNamed(AppRoutes.expensesReports);
-            },
-            icon: Icon(
-              Icons.analytics,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'التقارير',
-          ),
-        IconButton(
-          onPressed: _loadExpenses,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-      ],
     );
   }
 
@@ -645,149 +564,152 @@ class _ExpensesListPageState extends State<ExpensesListPage> {
         child: ListTile(
           contentPadding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
           minTileHeight: 72.h,
-        onTap: () {
-          Navigator.pushNamed(
-            context,
-            AppRoutes.expenseDetails,
-            arguments: expense,
-          );
-        },
-        leading: PopupMenuButton<String>(
-          padding: EdgeInsets.zero,
-          constraints: BoxConstraints(minWidth: 100.w),
-          onSelected: (value) {
-            if (value == 'edit') {
-              Navigator.pushNamed(
-                context,
-                AppRoutes.editExpense,
-                arguments: expense,
-              ).then((result) {
-                if (result == true || result is ExpenseEntity) {
-                  forceRefresh();
-                }
-              });
-            } else if (value == 'delete') {
-              _showDeleteDialog(expense);
-            }
+          onTap: () {
+            Navigator.pushNamed(
+              context,
+              AppRoutes.expenseDetails,
+              arguments: expense,
+            );
           },
-          itemBuilder: (context) => [
-            if (_canEdit)
-              PopupMenuItem(
-                value: 'edit',
-                child: Row(
-                  children: [
-                    Icon(Icons.edit, size: 16.sp, color: Colors.blue),
-                    SizedBox(width: 6.w),
-                    Text('تعديل', style: TextStyle(fontSize: 13.sp)),
-                  ],
-                ),
-              ),
-            if (_canDelete)
-              PopupMenuItem(
-                value: 'delete',
-                child: Row(
-                  children: [
-                    Icon(Icons.delete, size: 16.sp, color: Colors.red),
-                    SizedBox(width: 6.w),
-                    Text('حذف', style: TextStyle(fontSize: 13.sp)),
-                  ],
-                ),
-              ),
-          ],
-          child: CircleAvatar(
-            backgroundColor: statusColor.withValues(alpha: 0.1),
-            radius: 22.r,
-            child: Icon(Icons.money_off, color: statusColor, size: 20.sp),
-          ),
-        ),
-        title: Text(
-          expense.title,
-          style: TextStyle(
-            fontSize: 14.sp,
-            fontWeight: FontWeight.bold,
-            color: AssyrianTheme.deepBlue,
-          ),
-        ),
-        subtitle: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: 3.h),
-            Text(
-              expense.description,
-              style: TextStyle(fontSize: 12.sp, color: Colors.grey[600]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            SizedBox(height: 3.h),
-            Row(
-              children: [
-                Container(
-                  padding: EdgeInsets.symmetric(horizontal: 5.w, vertical: 2.h),
-                  decoration: BoxDecoration(
-                    color: Colors.blue.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(6.r),
+          leading: PopupMenuButton<String>(
+            padding: EdgeInsets.zero,
+            constraints: BoxConstraints(minWidth: 100.w),
+            onSelected: (value) {
+              if (value == 'edit') {
+                Navigator.pushNamed(
+                  context,
+                  AppRoutes.editExpense,
+                  arguments: expense,
+                ).then((result) {
+                  if (result == true || result is ExpenseEntity) {
+                    forceRefresh();
+                  }
+                });
+              } else if (value == 'delete') {
+                _showDeleteDialog(expense);
+              }
+            },
+            itemBuilder: (context) => [
+              if (_canEdit)
+                PopupMenuItem(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit, size: 16.sp, color: Colors.blue),
+                      SizedBox(width: 6.w),
+                      Text('تعديل', style: TextStyle(fontSize: 13.sp)),
+                    ],
                   ),
-                  child: Text(
-                    expense.category,
-                    style: TextStyle(
-                      fontSize: 10.sp,
-                      color: Colors.blue,
-                      fontWeight: FontWeight.w600,
+                ),
+              if (_canDelete)
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete, size: 16.sp, color: Colors.red),
+                      SizedBox(width: 6.w),
+                      Text('حذف', style: TextStyle(fontSize: 13.sp)),
+                    ],
+                  ),
+                ),
+            ],
+            child: CircleAvatar(
+              backgroundColor: statusColor.withValues(alpha: 0.1),
+              radius: 22.r,
+              child: Icon(Icons.money_off, color: statusColor, size: 20.sp),
+            ),
+          ),
+          title: Text(
+            expense.title,
+            style: TextStyle(
+              fontSize: 14.sp,
+              fontWeight: FontWeight.bold,
+              color: AssyrianTheme.deepBlue,
+            ),
+          ),
+          subtitle: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: 3.h),
+              Text(
+                expense.description,
+                style: TextStyle(fontSize: 12.sp, color: Colors.grey[600]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              SizedBox(height: 3.h),
+              Row(
+                children: [
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 5.w,
+                      vertical: 2.h,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(6.r),
+                    ),
+                    child: Text(
+                      expense.category,
+                      style: TextStyle(
+                        fontSize: 10.sp,
+                        color: Colors.blue,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-                SizedBox(width: 8.w),
-                Icon(
-                  Icons.calendar_today,
-                  size: 10.sp,
-                  color: Colors.grey[500],
-                ),
-                SizedBox(width: 3.w),
-                Text(
-                  _formattingService.formatDate(expense.date),
-                  style: TextStyle(fontSize: 10.sp, color: Colors.grey[500]),
-                ),
-              ],
-            ),
-            SizedBox(height: 3.h),
-            Text(
-              _formattingService.formatExpenseAmount(expense.amount),
-              style: TextStyle(
-                fontSize: 12.sp,
-                color: Colors.red,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-        trailing: IntrinsicWidth(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 3.h),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(6.r),
-                ),
-                child: Text(
-                  statusText,
-                  style: TextStyle(
-                    fontSize: 9.sp,
-                    color: statusColor,
-                    fontWeight: FontWeight.bold,
+                  SizedBox(width: 8.w),
+                  Icon(
+                    Icons.calendar_today,
+                    size: 10.sp,
+                    color: Colors.grey[500],
                   ),
+                  SizedBox(width: 3.w),
+                  Text(
+                    _formattingService.formatDate(expense.date),
+                    style: TextStyle(fontSize: 10.sp, color: Colors.grey[500]),
+                  ),
+                ],
+              ),
+              SizedBox(height: 3.h),
+              Text(
+                _formattingService.formatExpenseAmount(expense.amount),
+                style: TextStyle(
+                  fontSize: 12.sp,
+                  color: Colors.red,
+                  fontWeight: FontWeight.bold,
                 ),
               ),
             ],
           ),
-         ),
-       ),
-       ),
-     );
+          trailing: IntrinsicWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 3.h),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(6.r),
+                  ),
+                  child: Text(
+                    statusText,
+                    style: TextStyle(
+                      fontSize: 9.sp,
+                      color: statusColor,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Color _getStatusColor(String status) {
@@ -825,3 +747,5 @@ class _ExpensesListPageState extends State<ExpensesListPage> {
     );
   }
 }
+
+

@@ -8,6 +8,7 @@ import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/widgets/app_header.dart';
 import '../../../../core/widgets/error_widget.dart';
 import '../bloc/maintenance_bloc.dart';
 import '../widgets/maintenance_drawer.dart';
@@ -132,7 +133,12 @@ class _MaintenanceDashboardPageState extends State<MaintenanceDashboardPage>
         NavigationService().setCurrentIndex(0);
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildResponsiveAppBar(context),
+        appBar: AppHeader(
+          title: 'إدارة الصيانة',
+          subtitle: 'نظام إدارة المتاجر الآشوري',
+          showRefreshButton: true,
+          onRefresh: _loadMaintenanceRequests,
+        ),
         drawer: MaintenanceDrawer(
           currentRoute: 'dashboard',
           onAddRequest: () => _navigateToAddRequest(context),
@@ -420,64 +426,5 @@ class _MaintenanceDashboardPageState extends State<MaintenanceDashboardPage>
     Navigator.of(
       context,
     ).pushNamed(AppRoutes.maintenanceDetails, arguments: request);
-  }
-
-  PreferredSizeWidget _buildResponsiveAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة الصيانة',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }

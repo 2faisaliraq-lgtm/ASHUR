@@ -21,7 +21,6 @@ import '../route_paths.dart';
 
 /// مسارات المستخدمين
 Map<String, WidgetBuilder> get usersRoutes => {
-  // ignore: cascade_invitations
   RoutePaths.users: (context) => BlocProvider<UsersBloc>.value(
     value: GetIt.instance<UsersBloc>(),
     child: UsersListPage(
@@ -35,22 +34,18 @@ Map<String, WidgetBuilder> get usersRoutes => {
       initialFilter: ModalRoute.of(context)?.settings.arguments as String?,
     ),
   ),
-  // ignore: cascade_invitations
   RoutePaths.rolesManagement: (context) => BlocProvider<UsersBloc>.value(
     value: GetIt.instance<UsersBloc>(),
     child: const RolesListPage(),
   ),
-  // ignore: cascade_invitations
   RoutePaths.usersSettings: (context) => BlocProvider<UsersBloc>.value(
     value: GetIt.instance<UsersBloc>(),
     child: const UsersSettingsPage(),
   ),
-  // ignore: cascade_invitations
   RoutePaths.usersReports: (context) => BlocProvider<UsersBloc>.value(
     value: GetIt.instance<UsersBloc>(),
     child: const UsersReportsPage(),
   ),
-  // ignore: cascade_invitations
   RoutePaths.usersLog: (context) => BlocProvider<UsersBloc>.value(
     value: GetIt.instance<UsersBloc>(),
     child: const UsersLogPage(),

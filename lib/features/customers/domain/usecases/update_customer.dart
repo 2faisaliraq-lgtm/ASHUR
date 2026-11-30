@@ -1,14 +1,17 @@
 import 'package:dartz/dartz.dart';
+
 import '../../../../core/error/failures.dart';
+import '../../../../core/usecases/base_update_usecase.dart';
 import '../entities/customer_entity.dart';
 import '../repositories/customer_repository.dart';
 
-class UpdateCustomer {
+/// حالة استخدام تحديث عميل - تمتد من BaseUpdateUseCase
+class UpdateCustomer extends BaseUpdateUseCase<CustomerEntity> {
+  UpdateCustomer(super.repository);
 
-  UpdateCustomer(this.repository);
-  final CustomerRepository repository;
-
-  Future<Either<Failure, void>> call(CustomerEntity customer) async {
-    return repository.updateCustomer(customer);
-  }
+  @override
+  Future<Either<Failure, void>> call(
+    CustomerEntity customer,
+  ) async =>
+      repository.updateCustomer(customer);
 }

@@ -2,12 +2,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
-import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/subscription_log_entity.dart';
 import '../bloc/subscription_bloc.dart';
 import '../bloc/subscription_event.dart';
@@ -24,8 +24,6 @@ class SubscriptionsLogPage extends StatefulWidget {
 }
 
 class _SubscriptionsLogPageState extends State<SubscriptionsLogPage> {
-  final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canViewLogs = false;
   final TextEditingController _searchController = TextEditingController();
   String _selectedFilter = 'all';
   String _selectedDateFilter = 'all';
@@ -43,11 +41,8 @@ class _SubscriptionsLogPageState extends State<SubscriptionsLogPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canViewLogs = await _permissionChecker.hasPermission('subscriptions_logs_view');
     if (mounted) {
-      setState(() {
-        _canViewLogs = canViewLogs;
-      });
+      setState(() {});
     }
   }
 
@@ -97,7 +92,12 @@ class _SubscriptionsLogPageState extends State<SubscriptionsLogPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'سجل الاشتراكات',
+        subtitle: 'تتبع جميع عمليات الاشتراك',
+        showRefreshButton: true,
+        onRefresh: _loadSubscriptionLogs,
+      ),
       drawer: const SubscriptionDrawer(currentRoute: 'history'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       body: BlocConsumer<SubscriptionBloc, SubscriptionState>(
@@ -131,86 +131,6 @@ class _SubscriptionsLogPageState extends State<SubscriptionsLogPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'سجل نشاطات الاشتراكات',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'تتبع جميع العمليات والأنشطة',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 12,
-                    ),
-                    color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.8),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: _loadSubscriptionLogs,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-        if (_canViewLogs)
-          IconButton(
-            onPressed: () => _showDateRangePicker(context),
-            icon: Icon(
-              Icons.date_range,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تحديد فترة زمنية',
-          ),
-      ],
     );
   }
 
@@ -914,3 +834,4 @@ class _SubscriptionsLogPageState extends State<SubscriptionsLogPage> {
     }
   }
 }
+

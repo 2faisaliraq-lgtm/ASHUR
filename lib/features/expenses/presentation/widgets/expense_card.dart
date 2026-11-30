@@ -3,7 +3,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 import 'package:intl/intl.dart';
 
-import '../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/formatting_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../domain/entities/expense_entity.dart';
 
@@ -312,3 +312,4 @@ class ExpenseCard extends StatelessWidget {
     );
   }
 }
+

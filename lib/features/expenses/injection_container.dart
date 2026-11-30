@@ -27,51 +27,57 @@ Future<void> initExpenses() async {
 
   // Use Cases
   if (!getIt.isRegistered<GetExpenses>()) {
-    getIt.registerLazySingleton(() => GetExpenses(getIt()));
+    getIt.registerLazySingleton(() => GetExpenses(getIt<ExpenseRepository>()));
   }
   if (!getIt.isRegistered<GetExpensesPaginated>()) {
-    getIt.registerLazySingleton(() => GetExpensesPaginated(getIt()));
+    getIt.registerLazySingleton(
+      () => GetExpensesPaginated(getIt<ExpenseRepository>()),
+    );
   }
   if (!getIt.isRegistered<GetExpensesStream>()) {
-    getIt.registerLazySingleton(() => GetExpensesStream(getIt()));
+    getIt.registerLazySingleton(() => GetExpensesStream(getIt<ExpenseRepository>()));
   }
   if (!getIt.isRegistered<GetExpenseStatsStream>()) {
-    getIt.registerLazySingleton(() => GetExpenseStatsStream(getIt()));
+    getIt.registerLazySingleton(
+      () => GetExpenseStatsStream(getIt<ExpenseRepository>()),
+    );
   }
   if (!getIt.isRegistered<AddExpense>()) {
-    getIt.registerLazySingleton(() => AddExpense(getIt()));
+    getIt.registerLazySingleton(() => AddExpense(getIt<ExpenseRepository>()));
   }
   if (!getIt.isRegistered<UpdateExpense>()) {
-    getIt.registerLazySingleton(() => UpdateExpense(getIt()));
+    getIt.registerLazySingleton(() => UpdateExpense(getIt<ExpenseRepository>()));
   }
   if (!getIt.isRegistered<DeleteExpense>()) {
-    getIt.registerLazySingleton(() => DeleteExpense(getIt()));
+    getIt.registerLazySingleton(() => DeleteExpense(getIt<ExpenseRepository>()));
   }
   if (!getIt.isRegistered<GetExpenseStats>()) {
-    getIt.registerLazySingleton(() => GetExpenseStats(getIt()));
+    getIt.registerLazySingleton(() => GetExpenseStats(getIt<ExpenseRepository>()));
   }
   if (!getIt.isRegistered<GetExpenseLogs>()) {
-    getIt.registerLazySingleton(() => GetExpenseLogs(getIt()));
+    getIt.registerLazySingleton(() => GetExpenseLogs(getIt<ExpenseRepository>()));
   }
   if (!getIt.isRegistered<GetExpenseLogsStream>()) {
-    getIt.registerLazySingleton(() => GetExpenseLogsStream(getIt()));
+    getIt.registerLazySingleton(
+      () => GetExpenseLogsStream(getIt<ExpenseRepository>()),
+    );
   }
 
   // BLoC
   if (!getIt.isRegistered<ExpenseBloc>()) {
     getIt.registerFactory(
       () => ExpenseBloc(
-        getExpenses: getIt(),
-        getExpensesPaginated: getIt(),
-        getExpensesStream: getIt(),
-        getExpenseStatsStream: getIt(),
-        addExpense: getIt(),
-        updateExpense: getIt(),
-        deleteExpense: getIt(),
-        getExpenseStats: getIt(),
-        getExpenseLogs: getIt(),
-        getExpenseLogsStream: getIt(),
-        repository: getIt(),
+        getExpenses: getIt<GetExpenses>(),
+        getExpensesPaginated: getIt<GetExpensesPaginated>(),
+        getExpensesStream: getIt<GetExpensesStream>(),
+        getExpenseStatsStream: getIt<GetExpenseStatsStream>(),
+        addExpense: getIt<AddExpense>(),
+        updateExpense: getIt<UpdateExpense>(),
+        deleteExpense: getIt<DeleteExpense>(),
+        getExpenseStats: getIt<GetExpenseStats>(),
+        getExpenseLogs: getIt<GetExpenseLogs>(),
+        getExpenseLogsStream: getIt<GetExpenseLogsStream>(),
+        repository: getIt<ExpenseRepository>(),
       ),
     );
   }

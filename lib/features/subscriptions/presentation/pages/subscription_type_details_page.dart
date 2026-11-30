@@ -6,13 +6,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/session_service.dart';
+import '../../../../core/widgets/app_header.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../domain/entities/subscription_type_entity.dart';
 import '../bloc/subscription_bloc.dart';
@@ -36,19 +37,15 @@ class SubscriptionTypeDetailsPage extends StatefulWidget {
 
 class _SubscriptionTypeDetailsPageState
     extends State<SubscriptionTypeDetailsPage> {
-  late SubscriptionTypeEntity _subscriptionType;
-
   final FormattingService _formattingService =
       GetIt.instance<FormattingService>();
   final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canEdit = false;
   String? _createdByName;
   String? _updatedByName;
 
   @override
   void initState() {
     super.initState();
-    _subscriptionType = widget.subscriptionType;
     _loadPermissions();
     _loadUserNames();
   }
@@ -59,16 +56,18 @@ class _SubscriptionTypeDetailsPageState
     );
 
     if (mounted) {
-      setState(() {
-        _canEdit = canEdit;
-      });
+      setState(() {});
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'تفاصيل نوع الاشتراك',
+        showCloseButton: true,
+        onClose: () => Navigator.of(context).pop(),
+      ),
       drawer: const SubscriptionDrawer(),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       body: SingleChildScrollView(
@@ -88,71 +87,6 @@ class _SubscriptionTypeDetailsPageState
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Text(
-              'تفاصيل نوع الاشتراك',
-              style: AssyrianTheme.titleStyle.copyWith(
-                fontSize: ResponsiveHelper.getResponsiveFontSize(
-                  context,
-                  mobile: 18,
-                ),
-                color: AssyrianTheme.primaryGold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canEdit)
-          IconButton(
-            onPressed: () async {
-              final bloc = context.read<SubscriptionBloc>();
-              final currentType = _subscriptionType;
-              final result = await Navigator.of(context).pushNamed(
-                AppRoutes.editSubscriptionType,
-                arguments: currentType,
-              );
-              if (!mounted) return;
-              if (result is SubscriptionTypeEntity) {
-                setState(() => _subscriptionType = result);
-                _loadUserNames();
-              }
-              bloc.add(const LoadSubscriptionTypesEvent());
-            },
-            icon: Icon(
-              Icons.edit,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تعديل نوع الاشتراك',
-          ),
-      ],
-    );
-  }
 
   Widget _buildSubscriptionTypeHeader() {
     return Container(
@@ -799,3 +733,4 @@ class _SubscriptionTypeDetailsPageState
     );
   }
 }
+

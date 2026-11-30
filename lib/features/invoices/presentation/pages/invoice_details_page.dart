@@ -21,6 +21,7 @@ import '../../../../core/services/pdf/pdf_sharing_service.dart';
 import '../../../../core/services/session_service.dart';
 import '../../../../core/services/settings_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/widgets/app_header.dart';
 import '../../../../core/widgets/detail_screen_widgets.dart';
 import '../../../../core/widgets/loading_widget.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
@@ -235,7 +236,7 @@ class _InvoiceDetailsPageState extends State<InvoiceDetailsPage> {
         }
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildAppBar(context),
+        appBar: AppHeader(title: 'تفاصيل الفاتورة'),
         drawer: const InvoiceDrawer(),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         body: SingleChildScrollView(
@@ -267,72 +268,6 @@ class _InvoiceDetailsPageState extends State<InvoiceDetailsPage> {
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Text(
-              'تفاصيل الفاتورة',
-              style: AssyrianTheme.titleStyle.copyWith(
-                fontSize: ResponsiveHelper.getResponsiveFontSize(
-                  context,
-                  mobile: 18,
-                ),
-                color: AssyrianTheme.primaryGold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        // زر توليد PDF
-        IconButton(
-          onPressed: () => _generatePdf(context),
-          icon: Icon(Icons.picture_as_pdf, color: Colors.red, size: 24.sp),
-          tooltip: 'توليد PDF',
-        ),
-        if (_canEdit)
-          IconButton(
-            onPressed: () async {
-              final result = await Navigator.of(
-                context,
-              ).pushNamed(AppRoutes.editInvoice, arguments: _invoice);
-              if (!mounted) return;
-              if (result is InvoiceEntity) {
-                _applyUpdatedInvoice(result);
-              }
-            },
-            icon: Icon(
-              Icons.edit,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تعديل الفاتورة',
-          ),
-      ],
-    );
-  }
 
   Widget _buildInvoiceHeader() {
     return DetailScreenHeader(

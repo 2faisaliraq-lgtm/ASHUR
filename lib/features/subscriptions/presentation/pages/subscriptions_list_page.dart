@@ -10,10 +10,11 @@ import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/section_badge_service.dart';
+import '../../../../core/services/notifications/section_badge_service.dart';
 import '../../../../core/services/settings_service.dart';
-import '../../../../core/services/subscription_notification_service.dart';
+import '../../../../core/services/notifications/sections/subscription_notification_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/widgets/app_header.dart';
 import '../../../../core/widgets/empty_state_widget.dart';
 import '../../../../core/widgets/loading_widget.dart';
 import '../../../../core/widgets/paginated_list_view.dart';
@@ -46,7 +47,6 @@ class _SubscriptionsListPageState extends State<SubscriptionsListPage> {
   bool _canCreate = false;
   bool _canEdit = false;
   bool _canDelete = false;
-  bool _canViewReports = false;
   bool _enableSectionBadges = true;
   bool _isBannerDismissed = false;
   bool _isRenewingSubscription = false;
@@ -107,7 +107,6 @@ class _SubscriptionsListPageState extends State<SubscriptionsListPage> {
         _canCreate = canCreate;
         _canEdit = canEdit;
         _canDelete = canDelete;
-        _canViewReports = canViewReports;
       });
     }
   }
@@ -269,7 +268,7 @@ class _SubscriptionsListPageState extends State<SubscriptionsListPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(title: 'الاشتراكات'),
       drawer: const SubscriptionDrawer(currentRoute: 'subscriptions'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       floatingActionButton: _canCreate
@@ -396,86 +395,6 @@ class _SubscriptionsListPageState extends State<SubscriptionsListPage> {
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة الاشتراكات',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canViewReports)
-          IconButton(
-            onPressed: () =>
-                Navigator.of(context).pushNamed(AppRoutes.subscriptionsReports),
-            icon: Icon(
-              Icons.analytics,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تقارير الاشتراكات',
-          ),
-        IconButton(
-          onPressed: _loadSubscriptions,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-      ],
-    );
-  }
 
   Widget _buildSearchFilter(List<SubscriptionEntity> allSubscriptions) {
     return DecoratedBox(

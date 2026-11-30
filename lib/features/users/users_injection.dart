@@ -26,31 +26,31 @@ Future<void> initUsersInjection() async {
   // Bloc
   sl.registerFactory(
     () => UsersBloc(
-      getUsersUseCase: sl(),
-      getUsersPaginated: sl(),
-      getUsersStream: sl(),
-      getUsersStatsStream: sl(),
-      getRolesStream: sl(),
-      createUserUseCase: sl(),
-      updateUserUseCase: sl(),
-      deleteUserUseCase: sl(),
-      getRolesUseCase: sl(),
-      getUserLogs: sl(),
-      repository: sl(),
+      getUsersUseCase: sl<GetUsersUseCase>(),
+      getUsersPaginated: sl<GetUsersPaginated>(),
+      getUsersStream: sl<GetUsersStream>(),
+      getUsersStatsStream: sl<GetUsersStatsStream>(),
+      getRolesStream: sl<GetRolesStream>(),
+      createUserUseCase: sl<CreateUserUseCase>(),
+      updateUserUseCase: sl<UpdateUserUseCase>(),
+      deleteUserUseCase: sl<DeleteUserUseCase>(),
+      getRolesUseCase: sl<GetRolesUseCase>(),
+      getUserLogs: sl<GetUserLogs>(),
+      repository: sl<UsersRepository>(),
     ),
   );
 
   // Use Cases
-  sl.registerLazySingleton(() => GetUsersUseCase(sl()));
-  sl.registerLazySingleton(() => GetUsersPaginated(sl()));
-  sl.registerLazySingleton(() => GetUsersStream(sl()));
-  sl.registerLazySingleton(() => GetUsersStatsStream(sl()));
-  sl.registerLazySingleton(() => GetRolesStream(sl()));
-  sl.registerLazySingleton(() => CreateUserUseCase(sl()));
-  sl.registerLazySingleton(() => UpdateUserUseCase(sl()));
-  sl.registerLazySingleton(() => DeleteUserUseCase(sl()));
-  sl.registerLazySingleton(() => GetRolesUseCase(sl()));
-  sl.registerLazySingleton(() => GetUserLogs(sl()));
+  sl.registerLazySingleton(() => GetUsersUseCase(sl<UsersRepository>()));
+  sl.registerLazySingleton(() => GetUsersPaginated(sl<UsersRepository>()));
+  sl.registerLazySingleton(() => GetUsersStream(sl<UsersRepository>()));
+  sl.registerLazySingleton(() => GetUsersStatsStream(sl<UsersRepository>()));
+  sl.registerLazySingleton(() => GetRolesStream(sl<UsersRepository>()));
+  sl.registerLazySingleton(() => CreateUserUseCase(sl<UsersRepository>()));
+  sl.registerLazySingleton(() => UpdateUserUseCase(sl<UsersRepository>()));
+  sl.registerLazySingleton(() => DeleteUserUseCase(sl<UsersRepository>()));
+  sl.registerLazySingleton(() => GetRolesUseCase(sl<UsersRepository>()));
+  sl.registerLazySingleton(() => GetUserLogs(sl<UsersRepository>()));
 
   // Repository
   sl.registerLazySingleton<UsersRepository>(

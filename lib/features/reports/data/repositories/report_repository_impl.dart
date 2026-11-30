@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -82,7 +81,7 @@ class ReportRepositoryImpl implements ReportRepository {
   String _generateShortId(String prefix) {
     final random = Random.secure();
     final values = List<int>.generate(16, (i) => random.nextInt(256));
-    return '$prefix${base64Url.encode(values).replaceAll(RegExp(r'[^a-zA-Z0-9]'), '')}';
+    return '$prefix${values.map((v) => v.toRadixString(16).padLeft(2, '0')).join()}';
   }
 
   /// تعبئة المعرف من معرف المستند عند غيابه في البيانات

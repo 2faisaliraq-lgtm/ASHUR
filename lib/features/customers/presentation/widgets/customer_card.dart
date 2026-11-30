@@ -3,11 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/notification_service.dart';
-import '../../../../core/services/pdf/pdf_settings_service.dart';
-import '../../../../core/services/whatsapp_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/notifications/notification_service.dart';
+import '../../../../../core/services/pdf/pdf_settings_service.dart';
+import '../../../../../core/services/whatsapp_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../../core/widgets/status_badge.dart';
 import '../../domain/entities/customer_entity.dart';
 
 class CustomerCard extends StatelessWidget {
@@ -211,7 +212,7 @@ class CustomerCard extends StatelessWidget {
                     ),
                   ),
                   SizedBox(height: 4.h),
-                  _buildStatusBadge(),
+                  StatusBadge(status: customer.status, fontSize: 11),
                 ],
               ),
             ],
@@ -243,13 +244,13 @@ class CustomerCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  _buildStatusIconGrid(),
-                  const Spacer(),
-                  _buildStatusBadge(),
-                ],
-              ),
+                  Row(
+                    children: [
+                      _buildStatusIconGrid(),
+                      const Spacer(),
+                      StatusBadge(status: customer.status, fontSize: 11),
+                    ],
+                  ),
               SizedBox(height: 8.h),
               Text(
                 customer.name,
@@ -351,41 +352,6 @@ class CustomerCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
       ),
       child: Icon(icon, color: color, size: 24.sp),
-    );
-  }
-
-  Widget _buildStatusBadge() {
-    var label = '';
-    var color = _getStatusColor();
-
-    switch (customer.status) {
-      case 'active':
-        label = 'نشط';
-        break;
-      case 'inactive':
-        label = 'غير نشط';
-        break;
-      case 'blocked':
-        label = 'محظور';
-        break;
-      default:
-        label = customer.status;
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11.sp,
-          color: color,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
     );
   }
 
@@ -520,3 +486,4 @@ class CustomerCard extends StatelessWidget {
     return 'المؤسسة';
   }
 }
+

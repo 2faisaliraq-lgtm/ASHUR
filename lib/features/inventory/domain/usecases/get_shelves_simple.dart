@@ -2,27 +2,23 @@ import 'package:dartz/dartz.dart';
 import 'package:equatable/equatable.dart';
 
 import '../../../../core/error/failures.dart';
-import '../../../../core/usecases/usecase.dart';
+import '../../../../core/usecases/base_usecase_with_params.dart';
 import '../entities/shelf_entity.dart';
 import '../repositories/shelf_repository.dart';
 
-/// Use case للحصول على الرفوف
-class GetShelvesSimple
-    implements UseCase<List<ShelfEntity>, GetShelvesSimpleParams> {
-  const GetShelvesSimple(this.repository);
-
-  final ShelfRepository repository;
+/// Use case للحصول على الرفوف - تمتد من BaseUseCaseWithParams
+class GetShelvesSimple extends BaseUseCaseWithParams<List<ShelfEntity>, GetShelvesSimpleParams> {
+  GetShelvesSimple(super.repository);
 
   @override
   Future<Either<Failure, List<ShelfEntity>>> call(
     GetShelvesSimpleParams params,
-  ) async {
-    return repository.getShelves(
-      organizationEmail: params.organizationEmail,
-      zone: params.zone,
-      isActive: params.isActive,
-    );
-  }
+  ) async =>
+      repository.getShelves(
+        organizationEmail: params.organizationEmail,
+        zone: params.zone,
+        isActive: params.isActive,
+      );
 }
 
 /// معاملات الحصول على الرفوف

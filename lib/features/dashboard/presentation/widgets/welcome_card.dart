@@ -4,7 +4,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 
 import '../../../../core/navigation/navigation_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
-import '../../../../core/services/role_request_settings_service.dart';
+import '../../../../../core/services/role_request_settings_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import 'role_switch_dialog.dart';
@@ -419,3 +419,4 @@ class _WelcomeCardState extends State<WelcomeCard> {
     }
   }
 }
+

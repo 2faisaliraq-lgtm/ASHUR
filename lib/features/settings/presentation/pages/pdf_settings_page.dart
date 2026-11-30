@@ -5,9 +5,10 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/pdf/pdf_settings_service.dart';
+import '../../../../../core/services/pdf/pdf_settings_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/pdf_settings_entity.dart';
 
 class PdfSettingsPage extends StatefulWidget {
@@ -217,7 +218,10 @@ class _PdfSettingsPageState extends State<PdfSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'إعدادات PDF',
+        subtitle: 'نظام إدارة المتاجر الآشوري',
+      ),
       drawer: _buildDrawer(),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       body: _isLoading
@@ -298,88 +302,6 @@ class _PdfSettingsPageState extends State<PdfSettingsPage> {
           ),
         ],
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إعدادات PDF',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (!_isLoading)
-          IconButton(
-            icon: _isSaving
-                ? LoadingWidget(size: 20)
-                : Icon(
-                    Icons.save,
-                    color: AssyrianTheme.primaryGold,
-                    size: 24.sp,
-                  ),
-            onPressed: _isSaving ? null : _saveSettings,
-            tooltip: 'حفظ الإعدادات',
-          ),
-        IconButton(
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          onPressed: _loadSettings,
-          tooltip: 'تحديث',
-        ),
-      ],
     );
   }
 
@@ -1036,3 +958,5 @@ class _PdfSettingsPageState extends State<PdfSettingsPage> {
     super.dispose();
   }
 }
+
+

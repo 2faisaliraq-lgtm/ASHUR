@@ -5,14 +5,15 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../domain/entities/maintenance_request_entity.dart';
 import '../bloc/maintenance_bloc.dart';
@@ -41,7 +42,6 @@ class _MaintenanceDetailsPageState extends State<MaintenanceDetailsPage> {
   }
 
   final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canEdit = false;
   bool? _hasCustomerPermission;
   String? _createdByName;
   String? _updatedByName;
@@ -74,12 +74,8 @@ class _MaintenanceDetailsPageState extends State<MaintenanceDetailsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canEdit = await _permissionChecker.hasPermission('maintenance_edit');
-
     if (mounted) {
-      setState(() {
-        _canEdit = canEdit;
-      });
+      setState(() {});
     }
   }
 
@@ -121,7 +117,12 @@ class _MaintenanceDetailsPageState extends State<MaintenanceDetailsPage> {
         }
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildAppBar(context),
+        appBar: AppHeader(
+          title: 'تفاصيل طلب الصيانة',
+          subtitle: _maintenance.title,
+          showCloseButton: true,
+          onClose: () => Navigator.of(context).pop(),
+        ),
         drawer: const MaintenanceDrawer(),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         body: SingleChildScrollView(
@@ -147,78 +148,6 @@ class _MaintenanceDetailsPageState extends State<MaintenanceDetailsPage> {
           ),
         ),
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Text(
-              'تفاصيل طلب الصيانة',
-              style: AssyrianTheme.titleStyle.copyWith(
-                fontSize: ResponsiveHelper.getResponsiveFontSize(
-                  context,
-                  mobile: 18,
-                ),
-                color: AssyrianTheme.primaryGold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canEdit)
-          IconButton(
-            onPressed: () async {
-              final bloc = context.read<MaintenanceBloc>();
-              final maintenance = _maintenance;
-              final result = await Navigator.of(context).pushNamed(
-                AppRoutes.editMaintenanceRequest,
-                arguments: maintenance,
-              );
-              if (!mounted || result != true) return;
-              bloc.add(
-                LoadMaintenanceRequestsEvent(
-                  maintenance.organizationEmail,
-                  refresh: true,
-                ),
-              );
-              bloc.add(
-                StartMaintenanceStreamEvent(
-                  organizationEmail: maintenance.organizationEmail,
-                ),
-              );
-            },
-            icon: Icon(
-              Icons.edit,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تعديل طلب الصيانة',
-          ),
-      ],
     );
   }
 
@@ -855,3 +784,5 @@ class _MaintenanceDetailsPageState extends State<MaintenanceDetailsPage> {
     super.dispose();
   }
 }
+
+

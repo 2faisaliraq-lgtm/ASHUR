@@ -5,7 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../../core/email/email_normalization_service.dart';
-import '../../../../core/services/invoice_numbering_service.dart';
+import '../../../../../core/services/invoice_numbering_service.dart';
 import '../../../../core/error/failures.dart';
 import '../../../../features/inventory/domain/entities/product_entity.dart';
 import '../../../../features/inventory/domain/entities/product_log_entity.dart';
@@ -3754,31 +3754,6 @@ class InvoiceRepositoryImpl implements InvoiceRepository {
   /// حالياً تم دمج منطق تحديث الصندوق داخل runTransaction
   /// في addInvoice/updateInvoice/deleteInvoice لجعل العملية ذرية.
   /// إذا أردت استخدامها مستقبلاً، تأكد من دمجها داخل transaction.
-  // ignore: unused_element
-  Future<void> _updateCashbox({
-    required String organizationEmail,
-    required double amount,
-    required String type,
-    required String updatedBy,
-    required String source,
-    required String referenceId,
-    required String description,
-  }) async {
-    final normalizedEmail = _emailService.normalize(organizationEmail);
-
-    await firestore
-        .collection(normalizedEmail)
-        .doc('cashbox')
-        .collection('balance')
-        .doc('main')
-        .set({
-          'currentBalance': FieldValue.increment(
-            type == 'in' ? amount : -amount,
-          ),
-          'lastUpdated': FieldValue.serverTimestamp(),
-          'updatedBy': updatedBy,
-        }, SetOptions(merge: true));
-  }
 }
 
 /// استخراج رسالة خطأ مفهومة للمستخدم من أي استثناء.
@@ -3795,3 +3770,4 @@ String _readableError(dynamic e) {
   }
   return 'حدث خطأ غير متوقع، يرجى المحاولة مرة أخرى';
 }
+

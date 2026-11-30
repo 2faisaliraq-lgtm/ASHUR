@@ -7,7 +7,6 @@ import 'presentation/bloc/expense_bloc.dart';
 import 'presentation/pages/expense_dashboard_page.dart';
 
 /// ميزة المصاريف - مع التهيئة الكسولة
-// ignore: avoid_classes_with_only_static_members
 class ExpenseFeature {
   static bool _isInitialized = false;
   static bool _isInitializing = false;
@@ -30,7 +29,6 @@ class ExpenseFeature {
   }
 
   /// إنشاء صفحة لوحة التحكم مع التهيئة الكسولة
-  // ignore: cascade_invitations
   static Future<Widget> createDashboard(String organizationEmail) async {
     await ensureInitialized();
     return BlocProvider(

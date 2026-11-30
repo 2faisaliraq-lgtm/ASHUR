@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -11,9 +11,10 @@ import '../../../../core/mixins/save_operation_mixin.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../domain/entities/report_entity.dart';
 import '../bloc/report_bloc.dart';
 import '../widgets/delete_report_dialog.dart';
@@ -31,7 +32,6 @@ class ReportDetailsPage extends StatefulWidget {
 class _ReportDetailsPageState extends State<ReportDetailsPage>
     with SaveOperationMixin<ReportDetailsPage> {
   final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canEdit = false;
   bool _canDelete = false;
   bool _canDownload = false;
   bool _canShare = false;
@@ -55,7 +55,6 @@ class _ReportDetailsPageState extends State<ReportDetailsPage>
     // إذا حدث خطأ أثناء تحميل الصلاحيات. في حال الفشل، تُضبط جميع
     // الصلاحيات إلى false ويستمر عرض الصفحة بدلاً من التوقف على شاشة التحميل.
     try {
-      final canEdit = await _permissionChecker.hasPermission('reports_edit');
       final canDelete = await _permissionChecker.hasPermission(
         'reports_delete',
       );
@@ -67,7 +66,6 @@ class _ReportDetailsPageState extends State<ReportDetailsPage>
 
       if (mounted) {
         setState(() {
-          _canEdit = canEdit;
           _canDelete = canDelete;
           _canDownload = canDownload;
           _canShare = canShare;
@@ -88,9 +86,8 @@ class _ReportDetailsPageState extends State<ReportDetailsPage>
   Widget build(BuildContext context) {
     if (_isLoading) {
       return scaffold.ResponsiveScaffold(
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          title: const Text('جاري تحميل التصاريح...'),
+        appBar: AppHeader(
+          title: 'جاري تحميل التصاريح...',
         ),
         body: LoadingWidget(message: 'جاري التحميل...'),
       );
@@ -122,7 +119,11 @@ class _ReportDetailsPageState extends State<ReportDetailsPage>
         }
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildAppBar(context),
+        appBar: AppHeader(
+          title: 'تفاصيل التقرير',
+          showCloseButton: true,
+          onClose: () => Navigator.of(context).pop(),
+        ),
         drawer: const ReportDrawer(),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         body: SingleChildScrollView(
@@ -144,68 +145,6 @@ class _ReportDetailsPageState extends State<ReportDetailsPage>
           ),
         ),
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Text(
-              'تفاصيل التقرير',
-              style: AssyrianTheme.titleStyle.copyWith(
-                fontSize: ResponsiveHelper.getResponsiveFontSize(
-                  context,
-                  mobile: 18,
-                ),
-                color: AssyrianTheme.primaryGold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canEdit)
-          IconButton(
-            onPressed: () async {
-              final result = await Navigator.of(
-                context,
-              ).pushNamed(AppRoutes.editReport, arguments: _report);
-              if (!mounted) return;
-              if (result is ReportEntity) {
-                setState(() => _report = result);
-                _loadUserNames();
-              }
-            },
-            icon: Icon(
-              Icons.edit,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تعديل التقرير',
-          ),
-      ],
     );
   }
 
@@ -858,3 +797,5 @@ class _ReportDetailsPageState extends State<ReportDetailsPage>
     );
   }
 }
+
+

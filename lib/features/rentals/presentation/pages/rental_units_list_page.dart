@@ -4,15 +4,16 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/formatting_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
-import '../../../../core/widgets/paginated_list_view.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/paginated_list_view.dart';
 import '../../domain/entities/rental_unit_entity.dart';
 import '../bloc/rental_unit_bloc.dart';
 import '../bloc/rental_unit_event.dart';
@@ -115,7 +116,10 @@ class _RentalUnitsListPageState extends State<RentalUnitsListPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'الأشياء القابلة للإيجار',
+        subtitle: 'إدارة الوحدات',
+      ),
       drawer: const RentalDrawer(currentRoute: 'rental_units'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       floatingActionButton: _canCreate
@@ -211,56 +215,6 @@ class _RentalUnitsListPageState extends State<RentalUnitsListPage> {
             ],
           );
         },
-      ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'الأشياء القابلة للإيجار',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: 18.sp,
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  'إدارة الوحدات',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: 10.sp,
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -555,3 +509,5 @@ class _RentalUnitsListPageState extends State<RentalUnitsListPage> {
     }
   }
 }
+
+

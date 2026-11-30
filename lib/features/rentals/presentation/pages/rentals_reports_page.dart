@@ -8,10 +8,11 @@ import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/formatting_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../bloc/rental_bloc.dart';
 import '../widgets/rental_drawer.dart';
 
@@ -102,14 +103,14 @@ class _RentalsReportsPageState extends State<RentalsReportsPage> {
   Widget build(BuildContext context) {
     if (_isLoadingPermissions) {
       return scaffold.ResponsiveScaffold(
-        appBar: AppBar(),
+        appBar: AppHeader(),
         body: LoadingWidget(message: 'جارٍ التحميل...'),
       );
     }
 
     if (!_canViewReports) {
       return scaffold.ResponsiveScaffold(
-        appBar: AppBar(title: const Text('التقارير')),
+        appBar: AppHeader(title: ''),
         body: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -137,7 +138,10 @@ class _RentalsReportsPageState extends State<RentalsReportsPage> {
     }
 
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'تقارير الإيجارات',
+        subtitle: 'نظام إدارة المتاجر الآشوري',
+      ),
       drawer: const RentalDrawer(currentRoute: '/rentals/reports'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       body: BlocConsumer<RentalBloc, RentalState>(
@@ -204,129 +208,6 @@ class _RentalsReportsPageState extends State<RentalsReportsPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'تقارير الإيجارات',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المجال العقاري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canViewReports)
-          PopupMenuButton<String>(
-            icon: Icon(
-              Icons.more_vert,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            onSelected: (value) {
-              switch (value) {
-                case 'export_pdf':
-                  _exportToPDF();
-                  break;
-                case 'export_excel':
-                  _exportToExcel();
-                  break;
-                case 'print':
-                  _printReport();
-                  break;
-              }
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: 'export_pdf',
-                child: Row(
-                  children: [
-                    Icon(Icons.picture_as_pdf, color: Colors.red),
-                    SizedBox(width: 8),
-                    Text('تصدير PDF'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'export_excel',
-                child: Row(
-                  children: [
-                    Icon(Icons.table_chart, color: Colors.green),
-                    SizedBox(width: 8),
-                    Text('تصدير جدول بيانات'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'print',
-                child: Row(
-                  children: [
-                    Icon(Icons.print, color: Colors.blue),
-                    SizedBox(width: 8),
-                    Text('طباعة'),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        IconButton(
-          onPressed: _loadData,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-      ],
     );
   }
 
@@ -1441,22 +1322,6 @@ class _RentalsReportsPageState extends State<RentalsReportsPage> {
       ),
     );
   }
-
-  void _exportToExcel() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('سيتم تنفيذ تصدير جدول بيانات قريباً'),
-        backgroundColor: Colors.green,
-      ),
-    );
-  }
-
-  void _printReport() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('سيتم تنفيذ الطباعة قريباً'),
-        backgroundColor: Colors.orange,
-      ),
-    );
-  }
 }
+
+

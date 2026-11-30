@@ -1,14 +1,15 @@
 import 'package:dartz/dartz.dart';
 
 import '../../../../core/error/failures.dart';
+import '../../../../core/usecases/base_create_usecase.dart';
 import '../entities/rental_entity.dart';
 import '../repositories/rental_repository.dart';
 
-class CreateRental {
-  CreateRental(this.repository);
-  final RentalRepository repository;
+/// حالة استخدام إنشاء إيجار - تمتد من BaseCreateUseCase
+class CreateRental extends BaseCreateUseCase<RentalEntity, void> {
+  CreateRental(super.repository);
 
-  Future<Either<Failure, void>> call(RentalEntity rental) async {
-    return repository.createRental(rental);
-  }
+  @override
+  Future<Either<Failure, void>> call(RentalEntity rental) async =>
+      repository.createRental(rental);
 }

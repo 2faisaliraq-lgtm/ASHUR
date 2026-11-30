@@ -12,12 +12,13 @@ import 'package:get_it/get_it.dart';
 
 import '../../../../core/error/failures.dart';
 import '../../../../core/permissions/permission_checker.dart';
-import '../../../../core/services/pdf/invoice_pdf_automation_service.dart';
-import '../../../../core/services/pdf/pdf_service.dart';
-import '../../../../core/services/pdf/pdf_settings_service.dart';
-import '../../../../core/services/section_notification_service.dart';
-import '../../../../core/services/settings_service.dart';
-import 'package:ashur/core/services/push_notification_service.dart';
+import '../../../../../core/services/pdf/invoice_pdf_automation_service.dart';
+import '../../../../../core/services/pdf/pdf_service.dart';
+import '../../../../../core/services/pdf/pdf_settings_service.dart';
+import '../../../../../core/services/notifications/section_notification_service.dart';
+import '../../../../../core/services/notifications/sections/invoice_notification_service.dart';
+import '../../../../../core/services/settings_service.dart';
+import 'package:ashur/core/services/notifications/push_notification_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../data/repositories/invoice_repository_impl.dart';
@@ -683,19 +684,9 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
                         'customer_notify_cash_invoice',
                       );
                   if (invoiceCashEnabled || customerCashEnabled) {
-                    await PushNotificationService.sendOrganizationNotification(
-                      organizationEmail: event.invoice.organizationEmail,
-                      title: '💵 فاتورة نقدية (${event.invoice.invoiceNumber})',
-                      body:
-                          'تم تسجيل فاتورة نقدية للعميل ${event.invoice.customerName} بمبلغ ${event.invoice.totalAmount.toStringAsFixed(0)} د.ع',
-                      type: invoiceCashEnabled
-                          ? 'invoice_cash'
-                          : 'customer_cash_invoice',
+                    await InvoiceNotificationService.notifyInvoiceCash(
+                      event.invoice,
                       actorEmail: actorEmail,
-                      data: {
-                        'invoiceId': event.invoice.id,
-                        'invoiceNumber': event.invoice.invoiceNumber,
-                      },
                     );
                   }
                 } else {
@@ -704,17 +695,9 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
                         'invoice_notify_new',
                       );
                   if (isTypeEnabled) {
-                    await PushNotificationService.sendOrganizationNotification(
-                      organizationEmail: event.invoice.organizationEmail,
-                      title: '📄 فاتورة جديدة (${event.invoice.invoiceNumber})',
-                      body:
-                          'تم إصدار فاتورة جديدة للعميل ${event.invoice.customerName} بمبلغ إجمالي ${event.invoice.totalAmount.toStringAsFixed(0)} د.ع',
-                      type: 'invoice_created',
+                    await InvoiceNotificationService.notifyInvoiceCreated(
+                      event.invoice,
                       actorEmail: actorEmail,
-                      data: {
-                        'invoiceId': event.invoice.id,
-                        'invoiceNumber': event.invoice.invoiceNumber,
-                      },
                     );
                   }
                 }
@@ -860,14 +843,9 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
                     'invoice_notify_updated',
                   );
               if (isTypeEnabled && event.invoice.type != 'cash') {
-                await PushNotificationService.sendOrganizationNotification(
-                  organizationEmail: event.invoice.organizationEmail,
-                  title: '✏️ تعديل فاتورة (${event.invoice.invoiceNumber})',
-                  body:
-                      'تم تحديث بيانات فاتورة العميل ${event.invoice.customerName}. المتبقي الحالي: ${event.invoice.remainingAmount.toStringAsFixed(0)} د.ع',
-                  type: 'invoice_updated',
+                await InvoiceNotificationService.notifyInvoiceUpdated(
+                  event.invoice,
                   actorEmail: updateActorEmail,
-                  data: {'invoiceId': event.invoice.id},
                 );
               }
 
@@ -881,17 +859,9 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
                       'customer_notify_cash_invoice',
                     );
                 if (invoiceCashEnabled || customerCashEnabled) {
-                  await PushNotificationService.sendOrganizationNotification(
-                    organizationEmail: event.invoice.organizationEmail,
-                    title:
-                        '💵 تعديل فاتورة نقدية (${event.invoice.invoiceNumber})',
-                    body:
-                        'تم تحديث الفاتورة النقدية للعميل ${event.invoice.customerName}.',
-                    type: invoiceCashEnabled
-                        ? 'invoice_cash'
-                        : 'customer_cash_invoice',
+                  await InvoiceNotificationService.notifyInvoiceCash(
+                    event.invoice,
                     actorEmail: updateActorEmail,
-                    data: {'invoiceId': event.invoice.id},
                   );
                 }
               }
@@ -906,18 +876,9 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
                       'invoice_notify_paid',
                     );
                 if (isPaidTypeEnabled) {
-                  await PushNotificationService.sendOrganizationNotification(
-                    organizationEmail: event.invoice.organizationEmail,
-                    title:
-                        '✅ تم سداد الفاتورة بالكامل (${event.invoice.invoiceNumber})',
-                    body:
-                        'تم سداد فاتورة العميل ${event.invoice.customerName} بالكامل. المبلغ الإجمالي: ${event.invoice.totalAmount.toStringAsFixed(0)} د.ع',
-                    type: 'invoice_paid',
+                  await InvoiceNotificationService.notifyInvoicePaid(
+                    event.invoice,
                     actorEmail: updateActorEmail,
-                    data: {
-                      'invoiceId': event.invoice.id,
-                      'invoiceNumber': event.invoice.invoiceNumber,
-                    },
                   );
                 }
               }
@@ -1019,15 +980,13 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
                       'invoice_notify_deleted',
                     );
                 if (isTypeEnabled) {
-                  await PushNotificationService.sendOrganizationNotification(
+                  await InvoiceNotificationService.notifyInvoiceDeleted(
                     organizationEmail: event.organizationEmail,
-                    title:
-                        '🗑️ حذف فاتورة (${event.deletedInvoice!.invoiceNumber})',
-                    body:
-                        'تم حذف فاتورة العميل ${event.deletedInvoice!.customerName} بمبلغ ${event.deletedInvoice!.totalAmount.toStringAsFixed(0)} د.ع',
-                    type: 'invoice_deleted',
+                    invoiceId: event.id,
+                    invoiceNumber: event.deletedInvoice!.invoiceNumber,
+                    customerName: event.deletedInvoice!.customerName,
+                    totalAmount: event.deletedInvoice!.totalAmount,
                     actorEmail: deleteActorEmail,
-                    data: {'invoiceId': event.id},
                   );
                 }
               }
@@ -1742,3 +1701,4 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
     return super.close();
   }
 }
+

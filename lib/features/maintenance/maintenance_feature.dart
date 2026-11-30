@@ -7,7 +7,6 @@ import 'presentation/bloc/maintenance_bloc.dart';
 import 'presentation/pages/maintenance_dashboard_page.dart';
 
 /// ميزة الصيانة - مع التهيئة الكسولة
-// ignore: avoid_classes_with_only_static_members
 class MaintenanceFeature {
   static bool _isInitialized = false;
   static bool _isInitializing = false;

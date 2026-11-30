@@ -7,7 +7,6 @@ import 'presentation/bloc/report_bloc.dart';
 import 'presentation/pages/report_dashboard_page.dart';
 
 /// ميزة التقارير - مع التهيئة الكسولة
-// ignore: avoid_classes_with_only_static_members
 class ReportFeature {
   static bool _isInitialized = false;
   static bool _isInitializing = false;
@@ -23,24 +22,23 @@ class ReportFeature {
     _isInitializing = false;
   }
 
-  /// التأكد من تهيئة القسم - للتهيئة الكسولة
-  static Future<void> ensureInitialized() async {
-    if (_isInitialized) return;
-    await init();
-  }
+/// التأكد من تهيئة القسم - للتهيئة الكسولة
+static Future<void> ensureInitialized() async {
+  if (_isInitialized) return;
+  await init();
+}
 
-  /// إنشاء صفحة لوحة التحكم مع التهيئة الكسولة
-  // ignore: cascade_invitations
-  static Future<Widget> createDashboard(String organizationEmail) async {
-    await ensureInitialized();
-    return BlocProvider(
-      create: (context) =>
-          GetIt.instance<ReportBloc>()
-            ..add(LoadReportsEvent(organizationEmail)),
-      child: ReportDashboardPage(organizationEmail: organizationEmail),
-    );
-  }
+/// إنشاء صفحة لوحة التحكم مع التهيئة الكسولة
+static Future<Widget> createDashboard(String organizationEmail) async {
+  await ensureInitialized();
+  return BlocProvider(
+    create: (context) =>
+        GetIt.instance<ReportBloc>()
+          ..add(LoadReportsEvent(organizationEmail)),
+    child: ReportDashboardPage(organizationEmail: organizationEmail),
+  );
+}
 
-  /// هل القسم مهيأ؟
-  static bool get isInitialized => _isInitialized;
+/// هل القسم مهيأ؟
+static bool get isInitialized => _isInitialized;
 }

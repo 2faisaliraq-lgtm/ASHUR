@@ -17,7 +17,6 @@ import 'route_builders/users_routes.dart';
 import 'route_paths.dart';
 
 /// مسارات التطبيق
-// ignore: avoid_classes_with_only_static_members
 class AppRoutes {
   static const String splash = RoutePaths.splash;
   static const String home = RoutePaths.home;

@@ -5,19 +5,20 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/section_badge_service.dart';
-import '../../../../core/services/section_notification_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/notifications/section_badge_service.dart';
+import '../../../../../core/services/notifications/sections/inventory_notification_service.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
-import '../../../../core/widgets/paginated_list_view.dart';
-import '../../../../core/widgets/section_alert_banner.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/paginated_list_view.dart';
+import '../../../../../core/widgets/section_alert_banner.dart';
 import '../../data/models/category_model.dart';
 import '../../domain/entities/category_entity.dart';
 import '../../domain/entities/product_entity.dart';
@@ -51,7 +52,6 @@ class _ProductsListPageState extends State<ProductsListPage> {
   bool _canCreate = false;
   bool _canEdit = false;
   bool _canDelete = false;
-  bool _canViewReports = false;
 
   @override
   void initState() {
@@ -76,8 +76,6 @@ class _ProductsListPageState extends State<ProductsListPage> {
     // (مثل ظهور الكيبورد) فتهدم الواجهة وتغلق الكيبورد.
     // ==========================================
   }
-
-
 
   void _loadProducts() {
     final user = FirebaseAuth.instance.currentUser;
@@ -149,7 +147,7 @@ class _ProductsListPageState extends State<ProductsListPage> {
         final repo = GetIt.instance<ProductRepository>();
         final result = await repo.getProducts(organizationEmail: user.email!);
         result.fold((failure) {}, (allProducts) {
-          SectionNotificationService.checkAndNotifyInventory(allProducts);
+          InventoryNotificationService.checkAndNotify(allProducts);
         });
       } on Exception catch (_) {
         // تجاهل الأخطاء في فحص التنبيهات
@@ -172,21 +170,12 @@ class _ProductsListPageState extends State<ProductsListPage> {
     final canDelete = await _permissionChecker.hasPermission(
       'inventory_delete',
     );
-    // ملاحظة توافق الصلاحية: المفتاح يجب أن يطابق ما هو معرّف في
-    // inventory_permissions.dart وهو 'inventory_reports_view'.
-    // ⚠️ ملاحظة للمبرمجين المستقبليين: أي تعديل على معرف الصلاحية في
-    // inventory_permissions.dart يجب أن ينعكس هنا أيضًا، وإلا سيظل
-    // _canViewReports falso وتختفي زر التقارير.
-    final canViewReports = await _permissionChecker.hasPermission(
-      'inventory_reports_view',
-    );
 
     if (mounted) {
       setState(() {
         _canCreate = canCreate;
         _canEdit = canEdit;
         _canDelete = canDelete;
-        _canViewReports = canViewReports;
       });
     }
   }
@@ -230,7 +219,12 @@ class _ProductsListPageState extends State<ProductsListPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(context),
+      appBar: AppHeader(
+        title: 'إدارة المنتجات',
+        subtitle: 'نظام إدارة المخزون الآشوري',
+        showRefreshButton: true,
+        onRefresh: _loadProducts,
+      ),
       drawer: const InventoryDrawer(currentRoute: AppRoutes.inventory),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       floatingActionButton: _canCreate
@@ -368,87 +362,6 @@ class _ProductsListPageState extends State<ProductsListPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة المنتجات',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المخزون الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canViewReports)
-          IconButton(
-            onPressed: () =>
-                Navigator.of(context).pushNamed(AppRoutes.inventoryReports),
-            icon: Icon(
-              Icons.analytics,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تقارير المخزون',
-          ),
-        IconButton(
-          onPressed: () => _loadProductsPaginated(isRefresh: true),
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-      ],
     );
   }
 
@@ -755,121 +668,121 @@ class _ProductsListPageState extends State<ProductsListPage> {
         child: ListTile(
           contentPadding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
           minTileHeight: 72.h,
-        onTap: () {
-          Navigator.of(
-            context,
-          ).pushNamed(AppRoutes.productDetails, arguments: product);
-        },
-        leading: PopupMenuButton<String>(
-          padding: EdgeInsets.zero,
-          constraints: BoxConstraints(minWidth: 100.w),
-          onSelected: (value) {
-            if (value == 'edit') {
-              Navigator.of(
-                context,
-              ).pushNamed(AppRoutes.editProduct, arguments: product).then((_) {
-                forceRefresh();
-              });
-            } else if (value == 'delete') {
-              _confirmDelete(product);
-            }
+          onTap: () {
+            Navigator.of(
+              context,
+            ).pushNamed(AppRoutes.productDetails, arguments: product);
           },
-          itemBuilder: (context) => [
-            if (_canEdit)
-              PopupMenuItem(
-                value: 'edit',
-                child: Row(
-                  children: [
-                    Icon(Icons.edit, size: 16.sp, color: Colors.blue),
-                    SizedBox(width: 6.w),
-                    Text('تعديل', style: TextStyle(fontSize: 13.sp)),
-                  ],
-                ),
-              ),
-            if (_canDelete)
-              PopupMenuItem(
-                value: 'delete',
-                child: Row(
-                  children: [
-                    Icon(Icons.delete, size: 16.sp, color: Colors.red),
-                    SizedBox(width: 6.w),
-                    Text('حذف', style: TextStyle(fontSize: 13.sp)),
-                  ],
-                ),
-              ),
-          ],
-          child: CircleAvatar(
-            backgroundColor: AssyrianTheme.primaryGold.withValues(alpha: 0.1),
-            radius: 22.r,
-            child: Icon(
-              Icons.inventory_2,
-              color: AssyrianTheme.primaryGold,
-              size: 20.sp,
-            ),
-          ),
-        ),
-        title: Text(
-          product.name,
-          style: TextStyle(
-            fontSize: 14.sp,
-            fontWeight: FontWeight.bold,
-            color: AssyrianTheme.deepBlue,
-          ),
-        ),
-        subtitle: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: 3.h),
-            Text(
-              category.name,
-              style: TextStyle(fontSize: 12.sp, color: Colors.grey[600]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            SizedBox(height: 3.h),
-            Row(
-              children: [
-                Icon(statusIcon, size: 12.sp, color: statusColor),
-                SizedBox(width: 4.w),
-                Text(
-                  '$statusText - ${_formattingService.formatStockQuantity(product.quantity.round())} ${product.unit}',
-                  style: TextStyle(
-                    fontSize: 11.sp,
-                    color: statusColor,
-                    fontWeight: FontWeight.w500,
+          leading: PopupMenuButton<String>(
+            padding: EdgeInsets.zero,
+            constraints: BoxConstraints(minWidth: 100.w),
+            onSelected: (value) {
+              if (value == 'edit') {
+                Navigator.of(context)
+                    .pushNamed(AppRoutes.editProduct, arguments: product)
+                    .then((_) {
+                      forceRefresh();
+                    });
+              } else if (value == 'delete') {
+                _confirmDelete(product);
+              }
+            },
+            itemBuilder: (context) => [
+              if (_canEdit)
+                PopupMenuItem(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit, size: 16.sp, color: Colors.blue),
+                      SizedBox(width: 6.w),
+                      Text('تعديل', style: TextStyle(fontSize: 13.sp)),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ],
-        ),
-        trailing: IntrinsicWidth(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(
-                _formattingService.formatProductPrice(product.sellingPrice),
-                style: TextStyle(
-                  fontSize: 12.sp,
-                  color: AssyrianTheme.deepBlue,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              if (product.costPrice != null) SizedBox(height: 2.h),
-              if (product.costPrice != null)
-                Text(
-                  'التكلفة: ${_formattingService.formatProductPrice(product.costPrice!)}',
-                  style: TextStyle(fontSize: 9.sp, color: Colors.grey[500]),
+              if (_canDelete)
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete, size: 16.sp, color: Colors.red),
+                      SizedBox(width: 6.w),
+                      Text('حذف', style: TextStyle(fontSize: 13.sp)),
+                    ],
+                  ),
                 ),
             ],
+            child: CircleAvatar(
+              backgroundColor: AssyrianTheme.primaryGold.withValues(alpha: 0.1),
+              radius: 22.r,
+              child: Icon(
+                Icons.inventory_2,
+                color: AssyrianTheme.primaryGold,
+                size: 20.sp,
+              ),
+            ),
           ),
-         ),
-       ),
-       ),
-     );
+          title: Text(
+            product.name,
+            style: TextStyle(
+              fontSize: 14.sp,
+              fontWeight: FontWeight.bold,
+              color: AssyrianTheme.deepBlue,
+            ),
+          ),
+          subtitle: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: 3.h),
+              Text(
+                category.name,
+                style: TextStyle(fontSize: 12.sp, color: Colors.grey[600]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              SizedBox(height: 3.h),
+              Row(
+                children: [
+                  Icon(statusIcon, size: 12.sp, color: statusColor),
+                  SizedBox(width: 4.w),
+                  Text(
+                    '$statusText - ${_formattingService.formatStockQuantity(product.quantity.round())} ${product.unit}',
+                    style: TextStyle(
+                      fontSize: 11.sp,
+                      color: statusColor,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          trailing: IntrinsicWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  _formattingService.formatProductPrice(product.sellingPrice),
+                  style: TextStyle(
+                    fontSize: 12.sp,
+                    color: AssyrianTheme.deepBlue,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                if (product.costPrice != null) SizedBox(height: 2.h),
+                if (product.costPrice != null)
+                  Text(
+                    'التكلفة: ${_formattingService.formatProductPrice(product.costPrice!)}',
+                    style: TextStyle(fontSize: 9.sp, color: Colors.grey[500]),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _confirmDelete(ProductEntity product) {
@@ -881,3 +794,5 @@ class _ProductsListPageState extends State<ProductsListPage> {
     );
   }
 }
+
+

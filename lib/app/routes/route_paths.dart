@@ -1,5 +1,4 @@
 /// جميع مسارات التطبيق
-// ignore: avoid_classes_with_only_static_members
 class RoutePaths {
   // ========== المسارات الأساسية ==========
   static const String splash = '/splash';

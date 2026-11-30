@@ -1,7 +1,6 @@
 import 'package:intl/intl.dart';
 
 /// أدوات تنسيق الأرقام
-// ignore: avoid_classes_with_only_static_members
 class NumberFormatter {
   static final NumberFormat _numberFormat = NumberFormat('#,##0.##', 'ar');
   static final NumberFormat _currencyFormat = NumberFormat.currency(

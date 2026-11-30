@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/assyrian_theme.dart';
 
 /// ثيم التطبيق مع دعم RTL والنمط الآشوري
-// ignore: avoid_classes_with_only_static_members
 class AppTheme {
   static const Color primaryColor = AssyrianTheme.primaryGold;
 

@@ -6,17 +6,18 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 import 'package:intl/intl.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/mixins/save_operation_mixin.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
-import '../../../../core/widgets/loading_button.dart';
-import '../../../../core/widgets/suggestions/suggestions_overlay.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/loading_button.dart';
+import '../../../../../core/widgets/suggestions/suggestions_overlay.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
 import '../../../customers/presentation/bloc/customer_bloc.dart';
 import '../../domain/entities/maintenance_request_entity.dart';
@@ -292,7 +293,12 @@ class _EditMaintenanceRequestPageState extends State<EditMaintenanceRequestPage>
         }
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildAppBar(context),
+        appBar: AppHeader(
+          title: 'تعديل طلب الصيانة',
+          subtitle: widget.maintenanceRequest.title,
+          showCloseButton: true,
+          onClose: () => Navigator.of(context).pop(),
+        ),
         drawer: const MaintenanceDrawer(),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         body: BlocConsumer<MaintenanceBloc, MaintenanceState>(
@@ -352,67 +358,6 @@ class _EditMaintenanceRequestPageState extends State<EditMaintenanceRequestPage>
           },
         ),
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Text(
-              'تعديل طلب الصيانة',
-              style: AssyrianTheme.titleStyle.copyWith(
-                fontSize: ResponsiveHelper.getResponsiveFontSize(
-                  context,
-                  mobile: 18,
-                ),
-                color: AssyrianTheme.primaryGold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_hasChanges)
-          IconButton(
-            onPressed: _updateMaintenanceRequest,
-            icon: Icon(
-              Icons.save,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'حفظ التغييرات',
-          ),
-        IconButton(
-          onPressed: _handleBackPress,
-          icon: Icon(
-            Icons.close,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-        ),
-      ],
     );
   }
 
@@ -1183,3 +1128,5 @@ class _EditMaintenanceRequestPageState extends State<EditMaintenanceRequestPage>
     );
   }
 }
+
+

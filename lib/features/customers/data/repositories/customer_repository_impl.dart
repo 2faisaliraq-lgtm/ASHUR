@@ -1,4 +1,4 @@
-import 'dart:convert';
+
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
@@ -6,8 +6,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/error/failures.dart';
-import '../../../../core/services/logger_service.dart';
-import '../../../../core/services/invoice_numbering_service.dart';
+import '../../../../../core/services/logger_service.dart';
+import '../../../../../core/services/invoice_numbering_service.dart';
 import '../../domain/entities/customer_entity.dart';
 import '../../domain/entities/customer_group_entity.dart';
 import '../../domain/entities/customer_groups_page.dart';
@@ -362,8 +362,7 @@ class CustomerRepositoryImpl implements CustomerRepository {
   }
 
   String _sanitizeForDocId(String value) {
-    final bytes = utf8.encode(value);
-    return base64Url.encode(bytes).replaceAll('=', '');
+    return value.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
   }
 
   /// تطبيع رقم الهاتف لاستخدامه كمعرف مستند في فهرس customer_phones.
@@ -3890,3 +3889,4 @@ String _readableError(dynamic e) {
   }
   return 'حدث خطأ غير متوقع، يرجى المحاولة مرة أخرى';
 }
+

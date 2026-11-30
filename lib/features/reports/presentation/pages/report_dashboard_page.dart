@@ -8,6 +8,7 @@ import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/widgets/app_header.dart';
 import '../../../../core/widgets/error_widget.dart';
 import '../bloc/report_bloc.dart';
 import '../widgets/report_quick_actions.dart';
@@ -124,7 +125,12 @@ class _ReportDashboardPageState extends State<ReportDashboardPage>
         NavigationService().setCurrentIndex(0);
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildResponsiveAppBar(context),
+        appBar: AppHeader(
+          title: 'إدارة التقارير',
+          subtitle: 'نظام إدارة المتاجر الآشوري',
+          showRefreshButton: true,
+          onRefresh: _loadReports,
+        ),
         drawer: ReportDrawer(
           currentRoute: 'dashboard',
           onAddReport: () => _navigateToAddReport(context),
@@ -410,62 +416,4 @@ class _ReportDashboardPageState extends State<ReportDashboardPage>
     Navigator.of(context).pushNamed(AppRoutes.reportDetails, arguments: report);
   }
 
-  PreferredSizeWidget _buildResponsiveAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة التقارير',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

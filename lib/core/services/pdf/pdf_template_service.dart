@@ -46,8 +46,7 @@ class PdfTemplateService {
 
       return snapshot.docs
           .map((doc) {
-            // ignore: unnecessary_non_null_assertion
-            final data = doc.data()!;
+            final data = doc.data();
             return InvoiceTemplateEntity.fromJson(
               Map<String, dynamic>.from(data),
             );

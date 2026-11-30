@@ -6,11 +6,13 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/settings_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/settings_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/loading_widget.dart';
-import '../../../../core/widgets/module_enable_toggle.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/module_enable_toggle.dart';
+import '../../../../../core/widgets/reminder_frequency_tile.dart';
 
 /// صفحة إعدادات قسم المصروفات
 class ExpensesSettingsPage extends StatefulWidget {
@@ -67,6 +69,7 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
   bool _notifyUpdatedExpense = false;
   bool _notifyDeletedExpense = false;
   bool _alertPendingExpense = false;
+  String _expensesReminderFrequency = 'daily';
 
   @override
   void initState() {
@@ -76,7 +79,9 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canManageSettings = await _permissionChecker.hasPermission('expenses_settings_manage');
+    final canManageSettings = await _permissionChecker.hasPermission(
+      'expenses_settings_manage',
+    );
 
     if (mounted) {
       setState(() {
@@ -144,13 +149,21 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
       // تحميل إعدادات إشعارات المصروفات من إعدادات المستخدم الشخصية (معطلة افتراضياً: false)
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null) {
-        final userSettings = await SettingsService.getUserNotificationSettings(uid);
+        final userSettings = await SettingsService.getUserNotificationSettings(
+          uid,
+        );
         if (mounted) {
           setState(() {
-            _notifyNewExpense = userSettings['expenses_notify_new'] as bool? ?? false;
-            _notifyUpdatedExpense = userSettings['expenses_notify_updated'] as bool? ?? false;
-            _notifyDeletedExpense = userSettings['expenses_notify_deleted'] as bool? ?? false;
-            _alertPendingExpense = userSettings['expenses_alert_pending'] as bool? ?? false;
+            _notifyNewExpense =
+                userSettings['expenses_notify_new'] as bool? ?? false;
+            _notifyUpdatedExpense =
+                userSettings['expenses_notify_updated'] as bool? ?? false;
+            _notifyDeletedExpense =
+                userSettings['expenses_notify_deleted'] as bool? ?? false;
+            _alertPendingExpense =
+                userSettings['expenses_alert_pending'] as bool? ?? false;
+            _expensesReminderFrequency =
+                userSettings['expenses_pending_reminder'] as String? ?? 'daily';
 
             // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
             final personalReminderDays =
@@ -160,7 +173,8 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
             }
 
             // ✅ قراءة warningDays من الإعدادات الشخصية إذا كانت موجودة
-            final personalWarningDays = userSettings['warningDays'] as List<dynamic>?;
+            final personalWarningDays =
+                userSettings['warningDays'] as List<dynamic>?;
             if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
               _expensesWarningDays =
                   personalWarningDays
@@ -250,6 +264,7 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
         await SettingsService.saveUserNotificationSettings(uid, {
           'reminderDaysBefore': _reminderDaysBefore,
           'warningDays': _expensesWarningDays,
+          'expenses_pending_reminder': _expensesReminderFrequency,
         });
       }
 
@@ -300,7 +315,12 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return scaffold.ResponsiveScaffold(
-      appBar: _buildResponsiveAppBar(context),
+      appBar: AppHeader(
+        title: 'إعدادات المصروفات',
+        subtitle: 'نظام إدارة المتاجر الآشوري',
+        showRefreshButton: true,
+        onRefresh: _loadSettings,
+      ),
       drawer: Drawer(
         child: ListView(
           children: [
@@ -667,6 +687,13 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
                 (value) => setState(() => _alertPendingExpense = value),
                 Icons.hourglass_top,
               ),
+              ReminderFrequencyTile(
+                value: _expensesReminderFrequency,
+                title: 'تكرار تذكير المصروفات المعلقة',
+                subtitle: 'اختر مدة التذكير بالمصروفات بانتظار المراجعة',
+                onChanged: (value) =>
+                    setState(() => _expensesReminderFrequency = value),
+              ),
             ],
           ),
         ),
@@ -896,7 +923,10 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 2,
+            ),
             title: Text(
               title,
               style: TextStyle(
@@ -1100,79 +1130,6 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
       ),
     );
   }
-
-  PreferredSizeWidget _buildResponsiveAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إعدادات المصروفات',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: _saveSettings,
-          icon: Icon(Icons.save, color: AssyrianTheme.primaryGold, size: 24.sp),
-          tooltip: 'حفظ الإعدادات',
-        ),
-        IconButton(
-          onPressed: _loadSettings,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-      ],
-    );
-  }
 }
+
+

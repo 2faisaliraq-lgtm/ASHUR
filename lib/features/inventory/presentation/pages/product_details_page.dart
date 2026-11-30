@@ -5,15 +5,15 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/email/email_normalization_service.dart';
-import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
-import '../../../../core/services/session_service.dart';
+import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/detail_screen_widgets.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/detail_screen_widgets.dart';
 import '../../domain/entities/category_entity.dart';
 import '../../domain/entities/product_entity.dart';
 import '../bloc/inventory_bloc.dart';
@@ -46,8 +46,6 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
 
   final FormattingService _formattingService =
       GetIt.instance<FormattingService>();
-  final PermissionChecker _permissionChecker = PermissionChecker();
-  bool _canEdit = false;
   CategoryEntity? _category;
   String? _createdByName;
   String? _updatedByName;
@@ -215,12 +213,8 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canEdit = await _permissionChecker.hasPermission('inventory_edit');
-
     if (mounted) {
-      setState(() {
-        _canEdit = canEdit;
-      });
+      setState(() {});
     }
   }
 
@@ -286,7 +280,11 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
           final shelfName = _shelfName ?? '';
 
           return scaffold.ResponsiveScaffold(
-            appBar: _buildAppBar(context),
+            appBar: AppHeader(
+          title: 'تفاصيل المنتج',
+          showCloseButton: true,
+          onClose: () => Navigator.of(context).pop(),
+        ),
             drawer: const InventoryDrawer(),
             padding: const EdgeInsets.symmetric(horizontal: 4),
             body: SingleChildScrollView(
@@ -313,76 +311,6 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
           );
         },
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Text(
-              'تفاصيل المنتج',
-              style: AssyrianTheme.titleStyle.copyWith(
-                fontSize: ResponsiveHelper.getResponsiveFontSize(
-                  context,
-                  mobile: 18,
-                ),
-                color: AssyrianTheme.primaryGold,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_canEdit)
-          IconButton(
-            onPressed: () async {
-              final bloc = context.read<InventoryBloc>();
-              final organizationEmail = _product.organizationEmail;
-              final result = await Navigator.of(
-                context,
-              ).pushNamed(AppRoutes.editProduct, arguments: _product);
-              if (!mounted) return;
-              if (result == true) {
-                bloc.add(
-                  LoadProductsPaginatedEvent(
-                    organizationEmail: organizationEmail,
-                    isRefresh: true,
-                  ),
-                );
-                bloc.add(LoadCategories(organizationEmail: organizationEmail));
-                bloc.add(LoadShelves(organizationEmail: organizationEmail));
-              }
-            },
-            icon: Icon(
-              Icons.edit,
-              color: AssyrianTheme.primaryGold,
-              size: 24.sp,
-            ),
-            tooltip: 'تعديل المنتج',
-          ),
-      ],
     );
   }
 
@@ -581,3 +509,5 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     return '${date.day}/${date.month}/${date.year}';
   }
 }
+
+

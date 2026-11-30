@@ -12,7 +12,6 @@ class UsersManagementPage extends StatelessWidget {
   const UsersManagementPage({super.key});
 
   @override
-  // ignore: cascade_invitations
   Widget build(BuildContext context) {
     // الحصول على بريد المستخدم الحالي
     final currentUser = FirebaseAuth.instance.currentUser;

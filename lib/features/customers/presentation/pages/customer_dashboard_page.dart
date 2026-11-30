@@ -2,13 +2,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 
-import '../../../../app/routes/app_routes.dart';
+import '../../../../../app/routes/app_routes.dart';
 import '../../../../core/navigation/navigation_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/error_widget.dart';
+import '../../../../../core/widgets/app_header.dart';
+import '../../../../../core/widgets/error_widget.dart';
 import '../bloc/customer_bloc.dart';
 import '../widgets/customer_drawer.dart';
 import '../widgets/customer_filter_chips.dart';
@@ -133,7 +134,11 @@ class _CustomerDashboardPageState extends State<CustomerDashboardPage>
         NavigationService().setCurrentIndex(0);
       },
       child: scaffold.ResponsiveScaffold(
-        appBar: _buildResponsiveAppBar(context),
+        appBar: AppHeader(
+          title: 'إدارة العملاء',
+          subtitle: 'نظام إدارة المتاجر الآشوري',
+          showRefreshButton: false,
+        ),
         drawer: CustomerDrawer(
           currentRoute: 'dashboard',
           onAddCustomer: () => _navigateToAddCustomer(context),
@@ -402,62 +407,6 @@ class _CustomerDashboardPageState extends State<CustomerDashboardPage>
     ).pushNamed(AppRoutes.customerDetails, arguments: customer);
   }
 
-  PreferredSizeWidget _buildResponsiveAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة العملاء',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
+
+

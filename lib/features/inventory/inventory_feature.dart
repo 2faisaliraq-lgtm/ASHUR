@@ -6,7 +6,6 @@ import 'presentation/bloc/inventory_bloc.dart';
 import 'presentation/pages/inventory_dashboard_page.dart';
 
 /// نقطة دخول ميزة المخزون - مع التهيئة الكسولة
-// ignore: avoid_classes_with_only_static_members
 class InventoryFeature {
   static bool _isInitialized = false;
   static bool _isInitializing = false;

@@ -1,12 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/widgets/delete_confirmation_dialog.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/delete_confirmation_dialog.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/role_entity.dart';
 import '../bloc/users_bloc.dart';
 
 /// نافذة حوار حذف الدور
-// ignore: avoid_classes_with_only_static_members
 class DeleteRoleDialog {
   /// عرض نافذة حوار الحذف
   static Future<void> show(
@@ -124,3 +123,4 @@ class DeleteRoleDialog {
     }
   }
 }
+

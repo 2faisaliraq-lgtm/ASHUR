@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
 import '../../domain/entities/permission_entity.dart';
 
 /// ويدجت محدد الصلاحيات
@@ -727,3 +727,4 @@ class _PermissionsSelectorState extends State<PermissionsSelector> {
     widget.onPermissionsChanged(newSelected);
   }
 }
+

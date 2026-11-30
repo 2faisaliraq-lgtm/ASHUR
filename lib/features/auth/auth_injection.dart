@@ -22,7 +22,6 @@ import 'presentation/bloc/auth_bloc.dart';
 final sl = GetIt.instance;
 
 /// حقن التبعيات لقسم المصادقة
-// ignore: avoid_classes_with_only_static_members
 class AuthInjection {
   static Future<void> init() async {
     // Repository

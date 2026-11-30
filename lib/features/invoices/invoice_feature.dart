@@ -7,7 +7,6 @@ import 'presentation/bloc/invoice_bloc.dart';
 import 'presentation/pages/invoice_dashboard_page.dart';
 
 /// نقطة دخول ميزة الفواتير - مع التهيئة الكسولة
-// ignore: avoid_classes_with_only_static_members
 class InvoiceFeature {
   static bool _isInitialized = false;
   static bool _isInitializing = false;

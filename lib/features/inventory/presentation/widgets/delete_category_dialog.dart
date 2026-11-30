@@ -1,13 +1,12 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/widgets/delete_confirmation_dialog.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/delete_confirmation_dialog.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/category_entity.dart';
 import '../bloc/inventory_bloc.dart';
 
 /// نافذة حوار حذف الفئة
-// ignore: avoid_classes_with_only_static_members
 class DeleteCategoryDialog {
   /// عرض نافذة حوار الحذف
   static Future<void> show(
@@ -130,3 +129,4 @@ class DeleteCategoryDialog {
     subscription.cancel();
   }
 }
+

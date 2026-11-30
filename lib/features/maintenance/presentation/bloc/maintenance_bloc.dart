@@ -8,12 +8,13 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:get_it/get_it.dart';
 
 import '../../../../core/error/failures.dart';
-import '../../../../core/services/invoice_numbering_service.dart';
+import '../../../../../core/services/invoice_numbering_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
-import '../../../../core/services/pdf/invoice_pdf_automation_service.dart';
-import '../../../../core/services/push_notification_service.dart';
-import '../../../../core/services/section_notification_service.dart';
-import '../../../../core/services/settings_service.dart';
+import '../../../../../core/services/pdf/invoice_pdf_automation_service.dart';
+import '../../../../../core/services/notifications/push_notification_service.dart';
+import '../../../../../core/services/notifications/section_notification_service.dart';
+import '../../../../../core/services/notifications/sections/maintenance_notification_service.dart';
+import '../../../../../core/services/settings_service.dart';
 import '../../../../core/usecases/usecase.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
@@ -467,14 +468,9 @@ class MaintenanceBloc extends Bloc<MaintenanceEvent, MaintenanceState> {
                   'maintenance_notify_new',
                 );
             if (!isTypeEnabled) return;
-            await PushNotificationService.sendOrganizationNotification(
-              organizationEmail: event.request.organizationEmail,
-              title: '🔧 طلب صيانة جديد',
-              body:
-                  'تم إنشاء طلب صيانة جديد: ${event.request.title} - ${event.request.equipmentName}',
-              type: 'maintenance_created',
+            await MaintenanceNotificationService.notifyMaintenanceCreatedOrg(
+              event.request,
               actorEmail: maintenanceActorEmail,
-              data: {'maintenanceId': event.request.id},
             );
           } on Exception catch (e) {
             final currentUser = FirebaseAuth.instance.currentUser;
@@ -646,14 +642,9 @@ class MaintenanceBloc extends Bloc<MaintenanceEvent, MaintenanceState> {
                           'maintenance_notify_updated',
                         );
                     if (!isTypeEnabled) return;
-                    await PushNotificationService.sendOrganizationNotification(
-                      organizationEmail: event.request.organizationEmail,
-                      title: '✏️ تعديل طلب صيانة (${event.request.title})',
-                      body:
-                          'تم تحديث طلب صيانة الجهاز ${event.request.equipmentName} - الحالة: ${event.request.status}',
-                      type: 'maintenance_updated',
+                    await MaintenanceNotificationService.notifyMaintenanceUpdatedOrg(
+                      event.request,
                       actorEmail: updateMaintenanceActorEmail,
-                      data: {'maintenanceId': event.request.id},
                     );
                   } on Exception catch (e) {
                     final currentUser = FirebaseAuth.instance.currentUser;
@@ -732,13 +723,10 @@ class MaintenanceBloc extends Bloc<MaintenanceEvent, MaintenanceState> {
                           'maintenance_notify_deleted',
                         );
                     if (!isTypeEnabled) return;
-                    await PushNotificationService.sendOrganizationNotification(
+                    await MaintenanceNotificationService.notifyMaintenanceDeletedOrg(
                       organizationEmail: event.organizationEmail,
-                      title: '🗑️ حذف طلب صيانة',
-                      body: 'تم حذف طلب صيانة من النظام',
-                      type: 'maintenance_deleted',
+                      maintenanceId: event.id,
                       actorEmail: deleteMaintenanceActorEmail,
-                      data: {'maintenanceId': event.id},
                     );
                   } on Exception catch (e) {
                     final currentUser = FirebaseAuth.instance.currentUser;
@@ -1420,3 +1408,4 @@ class MaintenanceBloc extends Bloc<MaintenanceEvent, MaintenanceState> {
     return super.close();
   }
 }
+

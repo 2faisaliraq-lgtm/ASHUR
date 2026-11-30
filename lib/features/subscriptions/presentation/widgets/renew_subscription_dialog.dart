@@ -4,10 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
-import '../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/formatting_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/credit_limit_warning_dialog.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/credit_limit_warning_dialog.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../domain/entities/subscription_entity.dart';
@@ -15,7 +15,6 @@ import '../bloc/subscription_bloc.dart';
 import '../bloc/subscription_event.dart';
 import '../bloc/subscription_state.dart';
 
-// ignore: avoid_classes_with_only_static_members
 class RenewSubscriptionDialog {
   static Future<void> show(
     BuildContext context,
@@ -636,3 +635,5 @@ class RenewSubscriptionDialog {
         key.contains('المبلغ');
   }
 }
+
+

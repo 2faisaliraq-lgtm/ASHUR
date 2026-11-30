@@ -102,7 +102,6 @@ class RateLimiterService {
     final requests = _userRequests[userKey]!;
 
     // البحث عن أقدم طلب في الدقيقة الأخيرة
-    // ignore: cascade_invitations
     final recentRequests =
         requests
             .where((request) => now.difference(request).inMinutes < 1)

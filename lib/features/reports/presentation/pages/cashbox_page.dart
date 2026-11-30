@@ -8,11 +8,12 @@ import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
-import '../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/formatting_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/widgets/app_header.dart';
 import '../../../../core/utils/smart_number_formatter.dart';
-import '../../../../core/widgets/empty_state_widget.dart';
-import '../../../../core/widgets/loading_widget.dart';
+import '../../../../../core/widgets/empty_state_widget.dart';
+import '../../../../../core/widgets/loading_widget.dart';
 import '../../domain/entities/cashbox_transaction_entity.dart';
 import '../bloc/cashbox_bloc.dart';
 import '../bloc/cashbox_event.dart';
@@ -88,14 +89,14 @@ class _CashboxPageState extends State<CashboxPage> {
   Widget build(BuildContext context) {
     if (_isLoadingPermissions) {
       return scaffold.ResponsiveScaffold(
-        appBar: AppBar(),
+        appBar: AppHeader(),
         body: LoadingWidget(message: 'جاري التحميل...'),
       );
     }
 
     if (!_canView) {
       return scaffold.ResponsiveScaffold(
-        appBar: AppBar(title: const Text('الصندوق')),
+        appBar: AppHeader(title: ''),
         body: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -113,7 +114,9 @@ class _CashboxPageState extends State<CashboxPage> {
     }
 
     return scaffold.ResponsiveScaffold(
-      appBar: _buildAppBar(),
+      appBar: AppHeader(
+        title: 'الصندوق',
+      ),
       drawer: ReportDrawer(currentRoute: 'cashbox'),
       padding: const EdgeInsets.symmetric(
         horizontal: 4,
@@ -164,72 +167,6 @@ class _CashboxPageState extends State<CashboxPage> {
               child: Icon(Icons.add, size: 28.sp),
             )
           : null,
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar() {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      flexibleSpace: Container(
-        decoration: BoxDecoration(
-          gradient: AssyrianTheme.backgroundGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-      ),
-      title: Row(
-        children: [
-          AssyrianTheme.getLamassuForBackground(
-            isDarkBackground: true,
-            hasCircularBackground: false,
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'إدارة الصندوق',
-                  style: AssyrianTheme.titleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 18,
-                    ),
-                    color: AssyrianTheme.primaryGold,
-                  ),
-                ),
-                Text(
-                  'نظام إدارة المتاجر الآشوري',
-                  style: AssyrianTheme.subtitleStyle.copyWith(
-                    fontSize: ResponsiveHelper.getResponsiveFontSize(
-                      context,
-                      mobile: 10,
-                    ),
-                    color: AssyrianTheme.ivoryWhite,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          onPressed: _loadData,
-          icon: Icon(
-            Icons.refresh,
-            color: AssyrianTheme.primaryGold,
-            size: 24.sp,
-          ),
-          tooltip: 'تحديث',
-        ),
-      ],
     );
   }
 
@@ -952,3 +889,5 @@ class _CashboxTransactionDialogState extends State<CashboxTransactionDialog> {
     }
   }
 }
+
+

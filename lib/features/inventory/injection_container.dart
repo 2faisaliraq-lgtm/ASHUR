@@ -41,47 +41,49 @@ Future<void> initInventoryDependencies() async {
   // Repositories - تسجيل مع التحقق
   if (!sl.isRegistered<ProductRepository>()) {
     sl.registerLazySingleton<ProductRepository>(
-      () => ProductRepositoryImpl(firestore: sl()),
+      () => ProductRepositoryImpl(firestore: sl<FirebaseFirestore>()),
     );
   }
 
   if (!sl.isRegistered<ShelfRepository>()) {
     sl.registerLazySingleton<ShelfRepository>(
-      () => ShelfRepositoryImpl(firestore: sl()),
+      () => ShelfRepositoryImpl(firestore: sl<FirebaseFirestore>()),
     );
   }
 
   if (!sl.isRegistered<InventoryMovementRepository>()) {
     sl.registerLazySingleton<InventoryMovementRepository>(
-      () => InventoryMovementRepositoryImpl(firestore: sl()),
+      () => InventoryMovementRepositoryImpl(firestore: sl<FirebaseFirestore>()),
     );
   }
 
   // Use cases - تسجيل مع التحقق
   if (!sl.isRegistered<GetProducts>()) {
-    sl.registerLazySingleton(() => GetProducts(sl()));
+    sl.registerLazySingleton(() => GetProducts(sl<ProductRepository>()));
   }
   if (!sl.isRegistered<GetProductsPaginated>()) {
-    sl.registerLazySingleton(() => GetProductsPaginated(sl()));
+    sl.registerLazySingleton(() => GetProductsPaginated(sl<ProductRepository>()));
   }
   if (!sl.isRegistered<GetProductsStream>()) {
-    sl.registerLazySingleton(() => GetProductsStream(sl()));
+    sl.registerLazySingleton(() => GetProductsStream(sl<ProductRepository>()));
   }
   if (!sl.isRegistered<GetProductsStatsStream>()) {
-    sl.registerLazySingleton(() => GetProductsStatsStream(sl()));
+    sl.registerLazySingleton(
+      () => GetProductsStatsStream(sl<ProductRepository>()),
+    );
   }
   if (!sl.isRegistered<CreateProduct>()) {
-    sl.registerLazySingleton(() => CreateProduct(sl()));
+    sl.registerLazySingleton(() => CreateProduct(sl<ProductRepository>()));
   }
   if (!sl.isRegistered<DeleteProduct>()) {
-    sl.registerLazySingleton(() => DeleteProduct(sl()));
+    sl.registerLazySingleton(() => DeleteProduct(sl<ProductRepository>()));
   }
 
   // Use cases - تحديث كمية المنتج (ذري)
   if (!sl.isRegistered<UpdateProductQuantity>()) {
     sl.registerLazySingleton(
       () => UpdateProductQuantity(
-        productRepository: sl(),
+        productRepository: sl<ProductRepository>(),
       ),
     );
   }
@@ -89,29 +91,31 @@ Future<void> initInventoryDependencies() async {
   if (!sl.isRegistered<update_product_prices_usecase.UpdateProductPrices>()) {
     sl.registerLazySingleton(
       () => update_product_prices_usecase.UpdateProductPrices(
-        productRepository: sl(),
+        productRepository: sl<ProductRepository>(),
       ),
     );
   }
 
   if (!sl.isRegistered<GetCategoriesSimple>()) {
-    sl.registerLazySingleton(() => GetCategoriesSimple(sl()));
+    sl.registerLazySingleton(() => GetCategoriesSimple(sl<ProductRepository>()));
   }
   if (!sl.isRegistered<GetCategoriesStream>()) {
-    sl.registerLazySingleton(() => GetCategoriesStream(sl()));
+    sl.registerLazySingleton(() => GetCategoriesStream(sl<ProductRepository>()));
   }
   if (!sl.isRegistered<GetShelvesSimple>()) {
-    sl.registerLazySingleton(() => GetShelvesSimple(sl()));
+    sl.registerLazySingleton(() => GetShelvesSimple(sl<ShelfRepository>()));
   }
   if (!sl.isRegistered<GetShelvesStream>()) {
-    sl.registerLazySingleton(() => GetShelvesStream(sl()));
+    sl.registerLazySingleton(() => GetShelvesStream(sl<ShelfRepository>()));
   }
   if (!sl.isRegistered<GetInventoryStatsSimple>()) {
-    sl.registerLazySingleton(() => GetInventoryStatsSimple(sl()));
+    sl.registerLazySingleton(
+      () => GetInventoryStatsSimple(sl<ProductRepository>()),
+    );
   }
   if (!sl.isRegistered<create_category_usecase.CreateCategory>()) {
     sl.registerLazySingleton(
-      () => create_category_usecase.CreateCategory(sl()),
+      () => create_category_usecase.CreateCategory(sl<ProductRepository>()),
     );
   }
 
@@ -119,21 +123,21 @@ Future<void> initInventoryDependencies() async {
   if (!sl.isRegistered<InventoryBloc>()) {
     sl.registerFactory(
       () => InventoryBloc(
-        getProducts: sl(),
-        getProductsPaginated: sl(),
-        getProductsStream: sl(),
-        getProductsStatsStream: sl(),
-        createProduct: sl(),
-        deleteProduct: sl(),
-        updateProductQuantity: sl(),
-        updateProductPrices: sl(),
-        getCategories: sl(),
-        getShelves: sl(),
-        getShelvesStream: sl(),
-        getInventoryStats: sl(),
-        createCategory: sl(),
-        repository: sl(),
-        shelfRepository: sl(),
+        getProducts: sl<GetProducts>(),
+        getProductsPaginated: sl<GetProductsPaginated>(),
+        getProductsStream: sl<GetProductsStream>(),
+        getProductsStatsStream: sl<GetProductsStatsStream>(),
+        createProduct: sl<CreateProduct>(),
+        deleteProduct: sl<DeleteProduct>(),
+        updateProductQuantity: sl<UpdateProductQuantity>(),
+        updateProductPrices: sl<update_product_prices_usecase.UpdateProductPrices>(),
+        getCategories: sl<GetCategoriesSimple>(),
+        getShelves: sl<GetShelvesSimple>(),
+        getShelvesStream: sl<GetShelvesStream>(),
+        getInventoryStats: sl<GetInventoryStatsSimple>(),
+        createCategory: sl<create_category_usecase.CreateCategory>(),
+        repository: sl<ProductRepository>(),
+        shelfRepository: sl<ShelfRepository>(),
       ),
     );
   }

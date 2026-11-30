@@ -1,4 +1,4 @@
-﻿import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -21,51 +21,6 @@ import '../models/activation_recharge_model.dart';
 import '../models/subscription_log_model.dart';
 import '../models/subscription_model.dart';
 import '../models/subscription_type_model.dart';
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ════════════════════════════════════════════════════════════
 // 🔍 التحقق اليدوي الدقيق من الذريّة (تاريخ التحقق: 2026-10-12 — أُعيد التحقق بنفس التاريخ بقراءة كاملة لكل الأسطر التنفيذية في الملفات الثلاثة: لا انحرافات جديدة) — كتلة مدمجة تجمع التحققات السابعة عشر والثامنة عشر والتاسعة عشر والعشرين وإعادة التحقق لتجنب الاطاله
@@ -161,9 +116,6 @@ import '../models/subscription_type_model.dart';
 //    المعاملة — سيرمي خطأ Firestore.
 // 🔒 نهاية التحقق اليدوي المدمج — لا تعدّل المنطق دون مراجعة هذا التحقق 🔒
 // ════════════════════════════════════════════════════════════
-
-
-
 
 /// تنفيذ مستودع الاشتراكات
 /// ⚠️ ملاحظة عامة حول الذرية (Atomicity):
@@ -271,11 +223,11 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
     final invoiceId = invoice.id.isNotEmpty
         ? invoice.id
         : firestore
-            .collection(normalizedEmail)
-            .doc('invoices')
-            .collection('invoices')
-            .doc()
-            .id;
+              .collection(normalizedEmail)
+              .doc('invoices')
+              .collection('invoices')
+              .doc()
+              .id;
     final invoiceDoc = firestore
         .collection(normalizedEmail)
         .doc('invoices')
@@ -308,14 +260,10 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
           .collection('customers')
           .doc(invoice.customerId!);
       if (invoice.remainingAmount != 0) {
-        transaction.set(
-          customerDocRef,
-          {
-            'totalDebt': FieldValue.increment(invoice.remainingAmount),
-            'updatedAt': FieldValue.serverTimestamp(),
-          },
-          SetOptions(merge: true),
-        );
+        transaction.set(customerDocRef, {
+          'totalDebt': FieldValue.increment(invoice.remainingAmount),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
       }
       // ✅ حراسة containsKey (نفس قاعدة addInvoice
       // الذهبية في invoice_repository_impl): لا تُنشئ
@@ -323,14 +271,13 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       // تُربط بالعميل عبر customerId في بياناتها
       // فيُجدها استعلام التوافق الخارجي في
       // deleteCustomer.
-      if ((customerSnapshot.data() as Map<String, dynamic>?)
-              ?.containsKey('invoiceIds') ==
+      if ((customerSnapshot.data() as Map<String, dynamic>?)?.containsKey(
+            'invoiceIds',
+          ) ==
           true) {
-        transaction.set(
-          customerDocRef,
-          {'invoiceIds': FieldValue.arrayUnion([invoiceId])},
-          SetOptions(merge: true),
-        );
+        transaction.set(customerDocRef, {
+          'invoiceIds': FieldValue.arrayUnion([invoiceId]),
+        }, SetOptions(merge: true));
       }
     }
 
@@ -343,7 +290,9 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
           .doc('subscriptions')
           .collection('subscriptions')
           .doc(subscriptionId),
-      {'relatedInvoiceIds': FieldValue.arrayUnion([invoiceId])},
+      {
+        'relatedInvoiceIds': FieldValue.arrayUnion([invoiceId]),
+      },
       SetOptions(merge: true),
     );
 
@@ -487,7 +436,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
   Future<Either<Failure, void>> createSubscription(
     SubscriptionEntity subscription, {
     InvoiceEntity Function(SubscriptionEntity createdSubscription)?
-        invoiceBuilder,
+    invoiceBuilder,
   }) async {
     try {
       // تطبيع البريد الإلكتروني
@@ -578,7 +527,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       }
 
       // استخدام Transaction لضمان الحفظ الذري لجميع العمليات
-      
+
       await firestore.runTransaction((transaction) async {
         final subscriptionDoc = firestore
             .collection(normalizedEmail)
@@ -831,7 +780,6 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
         oldTypeDocRef = null;
       }
 
-      
       await firestore.runTransaction((transaction) async {
         final subscriptionDoc = firestore
             .collection(normalizedEmail)
@@ -924,8 +872,8 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
                 // كان يُنقص العداد بدون تحقق فتصار قيمة سالبة عند
                 // تغيير النوع إلى نوع نفدت تفعيلاته.
                 final newTypeActivationQuantity =
-                    (newTypeCheck.data() as Map<String, dynamic>?)?[
-                        'activationQuantity'] ??
+                    (newTypeCheck.data()
+                        as Map<String, dynamic>?)?['activationQuantity'] ??
                     0;
                 if (newTypeActivationQuantity < 1) {
                   throw Exception('لا توجد تفعيلات كافية في النوع الجديد');
@@ -1062,8 +1010,8 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
         if (subscriptionSnapshotForRef.exists) {
           final subscriptionDataForRef = subscriptionSnapshotForRef.data();
           preReadOk = true;
-          preReadTypeId =
-              subscriptionDataForRef?['subscriptionTypeId']?.toString();
+          preReadTypeId = subscriptionDataForRef?['subscriptionTypeId']
+              ?.toString();
           preReadTypeName = subscriptionDataForRef?['type']?.toString();
           if (preReadTypeId != null && preReadTypeId.isNotEmpty) {
             typeDocRef = firestore
@@ -1097,7 +1045,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       }
 
       // استخدام Transaction لضمان الحذف الذري وإرجاع التفعيلات
-      
+
       await firestore.runTransaction((transaction) async {
         final subscriptionDoc = firestore
             .collection(normalizedEmail)
@@ -1116,9 +1064,13 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
         // قبل السماح بالحذف (منع حذف اشتراك من مؤسسة أخرى).
         final data = docSnapshot.data();
         if (data == null) throw Exception('المستند فارغ');
-        final subscriptionOrgEmail = data['organizationEmail']?.toString() ?? '';
-        if (subscriptionOrgEmail.isNotEmpty && subscriptionOrgEmail != normalizedEmail) {
-          throw Exception('ليس لديك صلاحية لحذف هذا الاشتراك (ينتمي لمؤسسة أخرى)');
+        final subscriptionOrgEmail =
+            data['organizationEmail']?.toString() ?? '';
+        if (subscriptionOrgEmail.isNotEmpty &&
+            subscriptionOrgEmail != normalizedEmail) {
+          throw Exception(
+            'ليس لديك صلاحية لحذف هذا الاشتراك (ينتمي لمؤسسة أخرى)',
+          );
         }
 
         final mapData = Map<String, dynamic>.from(data);
@@ -1141,8 +1093,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
         // ⚠️ لا نستخدم .where().get() هنا أبداً — القراءة
         // الوحيدة هي transaction.get() على المراجع المعروفة.
         if (preReadOk) {
-          final currentTypeId =
-              mapData['subscriptionTypeId']?.toString() ?? '';
+          final currentTypeId = mapData['subscriptionTypeId']?.toString() ?? '';
           final expectedTypeId = preReadTypeId ?? '';
           final expectedTypeName = preReadTypeName ?? '';
           final typeChangedConcurrently = currentTypeId.isNotEmpty
@@ -1177,13 +1128,14 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
         DocumentReference? typeDoc;
         DocumentSnapshot? typeSnapshot;
         final inTxTypeId = mapData['subscriptionTypeId']?.toString() ?? '';
-        final effectiveTypeRef = typeDocRef ??
+        final effectiveTypeRef =
+            typeDocRef ??
             (inTxTypeId.isNotEmpty
                 ? firestore
-                    .collection(normalizedEmail)
-                    .doc('subscriptions')
-                    .collection('types')
-                    .doc(inTxTypeId)
+                      .collection(normalizedEmail)
+                      .doc('subscriptions')
+                      .collection('types')
+                      .doc(inTxTypeId)
                 : null);
         if (effectiveTypeRef != null &&
             (subscription.status == 'active' ||
@@ -1283,7 +1235,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       }
 
       // استخدام Transaction لضمان تحديث الحالة ذرياً
-      
+
       await firestore.runTransaction((transaction) async {
         final subscriptionDoc = firestore
             .collection(normalizedEmail) // ✅ استخدام البريد المطبّع
@@ -1351,7 +1303,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
     bool? isAutoRenew,
     bool? isPaid,
     InvoiceEntity Function(SubscriptionEntity renewedSubscription)?
-        invoiceBuilder,
+    invoiceBuilder,
   }) async {
     try {
       // تطبيع البريد الإلكتروني
@@ -1804,7 +1756,6 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       // تطبيع البريد الإلكتروني
       final normalizedEmail = _emailService.normalize(organizationEmail);
 
-      
       return await firestore.runTransaction((transaction) async {
         final subscriptionDoc = firestore
             .collection(normalizedEmail)
@@ -2070,7 +2021,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
 
   @override
   Stream<Either<Failure, List<SubscriptionTypeEntity>>>
-      getSubscriptionTypesStream(String organizationEmail) {
+  getSubscriptionTypesStream(String organizationEmail) {
     try {
       final normalizedEmail = _emailService.normalize(organizationEmail);
 
@@ -2104,10 +2055,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
                   final data = doc.data() as Map<String, dynamic>?;
                   if (data == null) continue;
                   types.add(
-                    SubscriptionTypeModel.fromJson({
-                      ...data,
-                      'id': doc.id,
-                    }),
+                    SubscriptionTypeModel.fromJson({...data, 'id': doc.id}),
                   );
                 } on Exception catch (_) {
                   continue;
@@ -2144,7 +2092,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       final data = model.toJson();
 
       // استخدام Transaction لضمان الحفظ الذري
-      
+
       await firestore.runTransaction((transaction) async {
         final typeDoc = firestore
             .collection(organizationId)
@@ -2182,7 +2130,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       final model = SubscriptionTypeModel.fromEntity(type);
 
       // استخدام Transaction لضمان الحفظ الذري
-      
+
       await firestore.runTransaction((transaction) async {
         final typeDoc = firestore
             .collection(organizationId)
@@ -2229,7 +2177,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
           .doc(typeId);
 
       // استخدام Transaction لضمان الحذف الذري
-      
+
       await firestore.runTransaction((transaction) async {
         // التحقق من وجود النوع وعدم وجود اشتراكات مرتبطة داخل المعاملة
         // ملاحظة: الحقل linkedSubscriptionsCount قد لا يكون موجوداً في الأنواع القديمة
@@ -2334,7 +2282,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       );
 
       // استخدام Transaction لضمان إضافة السجل ذرياً
-      
+
       final docRef = await firestore.runTransaction<String?>((
         transaction,
       ) async {
@@ -2447,15 +2395,15 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
 
   @override
   Stream<Either<Failure, List<SubscriptionLogEntity>>>
-      getSubscriptionLogsStream({
-        String? userId,
-        String? searchQuery,
-        String? actionFilter,
-        String? dateFilter,
-        DateTime? startDate,
-        DateTime? endDate,
-        int? limit,
-      }) {
+  getSubscriptionLogsStream({
+    String? userId,
+    String? searchQuery,
+    String? actionFilter,
+    String? dateFilter,
+    DateTime? startDate,
+    DateTime? endDate,
+    int? limit,
+  }) {
     try {
       final organizationId = _getCurrentOrganizationId();
       if (organizationId == null) {
@@ -2489,108 +2437,117 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       // موثوق.
       final streamCache = <String, SubscriptionLogEntity>{};
 
-      return query.snapshots().map((snapshot) {
-        try {
-          List<SubscriptionLogEntity> logs;
+      return query
+          .snapshots()
+          .map((snapshot) {
+            try {
+              List<SubscriptionLogEntity> logs;
 
-          if (limit == null) {
-            for (final change in snapshot.docChanges) {
-              final doc = change.doc;
-              if (change.type == DocumentChangeType.removed) {
-                streamCache.remove(doc.id);
-                continue;
+              if (limit == null) {
+                for (final change in snapshot.docChanges) {
+                  final doc = change.doc;
+                  if (change.type == DocumentChangeType.removed) {
+                    streamCache.remove(doc.id);
+                    continue;
+                  }
+                  final data = doc.data();
+                  if (data == null) {
+                    streamCache.remove(doc.id);
+                    continue;
+                  }
+                  final mapData = data as Map<String, dynamic>;
+                  try {
+                    streamCache[doc.id] = SubscriptionLogModel.fromJson({
+                      ...mapData,
+                      'id': doc.id,
+                    });
+                  } on Exception catch (_) {
+                    streamCache.remove(doc.id);
+                  }
+                }
+
+                // الحفاظ على ترتيب الاستعلام
+                // (timestamp تنازلي) عبر المرور
+                // على مستندات اللقطة مرتبة
+                // وأخذ الكيان المحلل من
+                // الكاش — أدق من إعادة
+                // الترتيب في الذاكرة لأن
+                // ترتيب Firestore الحقيقي
+                // (بما في ذلك كسر التعادل)
+                // يُحفظ كما هو
+                logs = <SubscriptionLogEntity>[];
+                for (final doc in snapshot.docs) {
+                  final cachedLog = streamCache[doc.id];
+                  if (cachedLog != null) {
+                    logs.add(cachedLog);
+                  }
+                }
+              } else {
+                // الستريم المحدود: تحليل كامل
+                // (السلوك الأصلي)
+                logs = <SubscriptionLogEntity>[];
+                for (final doc in snapshot.docs) {
+                  try {
+                    final data = doc.data();
+                    if (data == null) continue;
+                    final mapData = data as Map<String, dynamic>;
+                    logs.add(
+                      SubscriptionLogModel.fromJson({...mapData, 'id': doc.id}),
+                    );
+                  } on Exception catch (_) {
+                    continue;
+                  }
+                }
               }
-              final data = doc.data();
-              if (data == null) {
-                streamCache.remove(doc.id);
-                continue;
+
+              // تطبيق الفلاتر محلياً (نفس فلاتر getSubscriptionLogs)
+              if (userId != null && userId.isNotEmpty) {
+                logs = logs.where((log) => log.userId == userId).toList();
               }
-              final mapData = data as Map<String, dynamic>;
-              try {
-                streamCache[doc.id] = SubscriptionLogModel.fromJson({
-                  ...mapData,
-                  'id': doc.id,
-                });
-              } on Exception catch (_) {
-                streamCache.remove(doc.id);
+
+              if (actionFilter != null && actionFilter.isNotEmpty) {
+                logs = logs
+                    .where((log) => log.actionType == actionFilter)
+                    .toList();
               }
+
+              if (searchQuery != null && searchQuery.isNotEmpty) {
+                final lowerQuery = searchQuery.toLowerCase();
+                logs = logs
+                    .where(
+                      (log) =>
+                          (log.details?.toLowerCase().contains(lowerQuery) ??
+                              false) ||
+                          (log.targetId?.toLowerCase().contains(lowerQuery) ??
+                              false),
+                    )
+                    .toList();
+              }
+
+              if (startDate != null) {
+                logs = logs
+                    .where((log) => log.timestamp.isAfter(startDate))
+                    .toList();
+              }
+
+              if (endDate != null) {
+                logs = logs
+                    .where((log) => log.timestamp.isBefore(endDate))
+                    .toList();
+              }
+
+              return Right<Failure, List<SubscriptionLogEntity>>(logs);
+            } on Exception catch (e) {
+              return Left<Failure, List<SubscriptionLogEntity>>(
+                ServerFailure(message: _readableError(e)),
+              );
             }
-
-            // الحفاظ على ترتيب الاستعلام
-            // (timestamp تنازلي) عبر المرور
-            // على مستندات اللقطة مرتبة
-            // وأخذ الكيان المحلل من
-            // الكاش — أدق من إعادة
-            // الترتيب في الذاكرة لأن
-            // ترتيب Firestore الحقيقي
-            // (بما في ذلك كسر التعادل)
-            // يُحفظ كما هو
-            logs = <SubscriptionLogEntity>[];
-            for (final doc in snapshot.docs) {
-              final cachedLog = streamCache[doc.id];
-              if (cachedLog != null) {
-                logs.add(cachedLog);
-              }
-            }
-          } else {
-            // الستريم المحدود: تحليل كامل
-            // (السلوك الأصلي)
-            logs = <SubscriptionLogEntity>[];
-            for (final doc in snapshot.docs) {
-              try {
-                final data = doc.data();
-                if (data == null) continue;
-                final mapData = data as Map<String, dynamic>;
-                logs.add(
-                  SubscriptionLogModel.fromJson({...mapData, 'id': doc.id}),
-                );
-              } on Exception catch (_) {
-                continue;
-              }
-            }
-          }
-
-          // تطبيق الفلاتر محلياً (نفس فلاتر getSubscriptionLogs)
-          if (userId != null && userId.isNotEmpty) {
-            logs = logs.where((log) => log.userId == userId).toList();
-          }
-
-          if (actionFilter != null && actionFilter.isNotEmpty) {
-            logs = logs.where((log) => log.actionType == actionFilter).toList();
-          }
-
-          if (searchQuery != null && searchQuery.isNotEmpty) {
-            final lowerQuery = searchQuery.toLowerCase();
-            logs = logs
-                .where(
-                  (log) =>
-                      (log.details?.toLowerCase().contains(lowerQuery) ??
-                          false) ||
-                      (log.targetId?.toLowerCase().contains(lowerQuery) ??
-                          false),
-                )
-                .toList();
-          }
-
-          if (startDate != null) {
-            logs = logs.where((log) => log.timestamp.isAfter(startDate)).toList();
-          }
-
-          if (endDate != null) {
-            logs = logs.where((log) => log.timestamp.isBefore(endDate)).toList();
-          }
-
-          return Right<Failure, List<SubscriptionLogEntity>>(logs);
-        } on Exception catch (e) {
-          return Left<Failure, List<SubscriptionLogEntity>>(
-            ServerFailure(message: _readableError(e)),
-          );
-        }
-      }).handleError((error) {
-        return Left<Failure, List<SubscriptionLogEntity>>(
-          ServerFailure(message: _readableError(error)),
-        );
-      });
+          })
+          .handleError((error) {
+            return Left<Failure, List<SubscriptionLogEntity>>(
+              ServerFailure(message: _readableError(error)),
+            );
+          });
     } on Exception catch (e) {
       return Stream.value(Left(ServerFailure(message: _readableError(e))));
     }
@@ -2611,7 +2568,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
           .doc(logId);
 
       // استخدام Transaction لضمان الحذف الذري
-      
+
       await firestore.runTransaction((transaction) async {
         // التحقق من وجود السجل قبل الحذف
         final snapshot = await transaction.get(logDoc);
@@ -2695,12 +2652,9 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
         // إذا رفضت الدالة السحابية الوصول فلا يُحذف شيء
         // (منع حذف غير ذري لبيانات لا يملك المستخدم
         // صلاحيتها).
-        if (e.code == 'permission-denied' ||
-            e.code == 'unauthenticated') {
+        if (e.code == 'permission-denied' || e.code == 'unauthenticated') {
           return Left(
-            ServerFailure(
-              message: 'فشل في مسح سجلات الاشتراكات: ${e.message}',
-            ),
+            ServerFailure(message: 'فشل في مسح سجلات الاشتراكات: ${e.message}'),
           );
         }
         // ⚠️ مسار الاحتياط (Write Batch + استعلام خارجها) —
@@ -2832,13 +2786,11 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
                   continue;
                 }
                 final mapData = Map<String, dynamic>.from(data);
-                if (mapData['id'] == null ||
-                    mapData['id'].toString().isEmpty) {
+                if (mapData['id'] == null || mapData['id'].toString().isEmpty) {
                   mapData['id'] = doc.id;
                 }
                 try {
-                  streamCache[doc.id] =
-                      SubscriptionModel.fromJson(mapData);
+                  streamCache[doc.id] = SubscriptionModel.fromJson(mapData);
                 } on Exception catch (_) {
                   streamCache.remove(doc.id);
                 }
@@ -2855,10 +2807,8 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
                 final query = searchQuery.toLowerCase();
                 subscriptions = subscriptions.where((subscription) {
                   final name = subscription.name.toLowerCase();
-                  final description =
-                      subscription.description?.toLowerCase();
-                  final customerName =
-                      subscription.customerName?.toLowerCase();
+                  final description = subscription.description?.toLowerCase();
+                  final customerName = subscription.customerName?.toLowerCase();
                   return name.contains(query) ||
                       (description?.contains(query) ?? false) ||
                       (customerName?.contains(query) ?? false);
@@ -2933,9 +2883,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
                 subscriptions = subscriptions.sublist(0, limit);
               }
 
-              return Right<Failure, List<SubscriptionEntity>>(
-                subscriptions,
-              );
+              return Right<Failure, List<SubscriptionEntity>>(subscriptions);
             } on Exception catch (e) {
               return Left<Failure, List<SubscriptionEntity>>(
                 ServerFailure(message: _readableError(e)),
@@ -3015,9 +2963,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
               for (final doc in snapshot.docs) {
                 final mapData = doc.data();
 
-                final status =
-                    mapData['status']?.toString() ??
-                    'active';
+                final status = mapData['status']?.toString() ?? 'active';
                 final startDate = DateParser.parse(
                   mapData['startDate'] ?? mapData['created_at'],
                 );
@@ -3025,8 +2971,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
                   mapData['endDate'] ??
                       SubscriptionEntity.calculateEndDate(
                         startDate,
-                        mapData['duration'] as String? ??
-                            'monthly',
+                        mapData['duration'] as String? ?? 'monthly',
                         mapData['customDays'] as int?,
                       ),
                 );
@@ -3045,7 +2990,9 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
                   endDate: endDate,
                   organizationEmail: mapData['organizationEmail'] ?? '',
                   createdAt: DateTime.parse(
-                    mapData['createdAt'] ?? mapData['created_at'] ?? DateTime.now().toIso8601String(),
+                    mapData['createdAt'] ??
+                        mapData['created_at'] ??
+                        DateTime.now().toIso8601String(),
                   ),
                   updatedAt: DateTime.parse(
                     mapData['updatedAt'] ?? DateTime.now().toIso8601String(),
@@ -3056,7 +3003,8 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
 
                 totalSubscriptions++;
 
-                if (subscription.status == 'active' && !subscription.isExpired) {
+                if (subscription.status == 'active' &&
+                    !subscription.isExpired) {
                   activeSubscriptions++;
                 }
                 if (subscription.isExpired) {
@@ -3145,7 +3093,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       // التحققين أبداً.
 
       // استخدام Transaction لضمان الحفظ الذري لجميع العمليات
-      
+
       await firestore.runTransaction((transaction) async {
         // 1. زيادة حساب التفعيلات في نوع الاشتراك داخل المعاملة
         final typeDoc = firestore
@@ -3192,9 +3140,8 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
         if (totalPrice > 0) {
           final balanceSnapshot = await transaction.get(balanceDoc);
           final currentBalance =
-              (balanceSnapshot.data()?['currentBalance'] as num?)
-                      ?.toDouble() ??
-                  0;
+              (balanceSnapshot.data()?['currentBalance'] as num?)?.toDouble() ??
+              0;
           if (currentBalance < totalPrice) {
             throw Exception(
               'رصيد الصندوق غير كافٍ. الرصيد الحالي: $currentBalance',
@@ -3323,7 +3270,11 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
 
       return Right(recharges);
     } on Exception catch (e) {
-      return Left(ServerFailure(message: 'فشل في جلب سجل شحن التفعيلات: ${_readableError(e)}'));
+      return Left(
+        ServerFailure(
+          message: 'فشل في جلب سجل شحن التفعيلات: ${_readableError(e)}',
+        ),
+      );
     }
   }
 }

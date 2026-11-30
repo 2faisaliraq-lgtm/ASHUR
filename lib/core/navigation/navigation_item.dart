@@ -32,7 +32,6 @@ class NavigationItem {
 }
 
 /// عناصر التنقل الافتراضية
-// ignore: avoid_classes_with_only_static_members
 class DefaultNavigationItems {
   static const String dashboard = 'dashboard';
   static const String users = 'users';

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/entities/invoice_template_entity.dart';
+import 'invoice_template_utils.dart';
 
 /// القالب البسيط للفواتير - تصميم نظيف وواضح
 class MinimalInvoiceTemplate {
@@ -128,20 +129,13 @@ class MinimalInvoiceTemplate {
   static const bool showInvoiceNumberLarge = false;
   static const bool useCardStyleForSections = false;
 
-  /// تحويل Color إلى hex string
-  static String _colorToHex(Color color) {
-    final argb = color.toARGB32();
-    return '#${argb.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
-  }
-
-  /// إنشاء كيان القالب
   static InvoiceTemplateEntity create() {
     return InvoiceTemplateEntity(
       id: templateId,
       name: templateName,
       type: 'sales',
-      headerColor: _colorToHex(headerColorValue),
-      accentColor: _colorToHex(accentColorValue),
+      headerColor: invoiceTemplateColorToHex(headerColorValue),
+      accentColor: invoiceTemplateColorToHex(accentColorValue),
       showLogo: showLogoValue,
       logoPosition: logoPositionValue,
       showCompanyInfo: showCompanyInfoValue,
@@ -163,8 +157,8 @@ class MinimalInvoiceTemplate {
         'usePortraitOrientation': usePortraitOrientation,
 
         // الألوان
-        'headerTextColor': _colorToHex(headerTextColorValue),
-        'bodyTextColor': _colorToHex(bodyTextColorValue),
+        'headerTextColor': invoiceTemplateColorToHex(headerTextColorValue),
+        'bodyTextColor': invoiceTemplateColorToHex(bodyTextColorValue),
 
         // الخصائص الهيكلية
         'headerLayoutStyle': headerLayoutStyle,
@@ -226,11 +220,10 @@ class MinimalInvoiceTemplate {
         'tableHeaderFontSize': tableHeaderFontSizeValue,
         'tableRowFontSize': tableRowFontSizeValue,
         'alternateRowColors': alternateRowColorsValue,
-        'alternateRowColor': _colorToHex(alternateRowColorValue),
+        'alternateRowColor': invoiceTemplateColorToHex(alternateRowColorValue),
 
         'footerPadding': footerPaddingValue,
         'footerBorderWidth': footerBorderWidthValue,
-        'footerFontSize': footerFontSizeValue,
 
         'useRoundCorners': useRoundCorners,
         'useGradientHeader': useGradientHeader,
@@ -239,6 +232,16 @@ class MinimalInvoiceTemplate {
         'tableStyle': tableStyle,
         'showInvoiceNumberLarge': showInvoiceNumberLarge,
         'useCardStyleForSections': useCardStyleForSections,
+        'titleFontSize': titleFontSizeValue,
+        'subtitleFontSize': subtitleFontSizeValue,
+        'headerFontSize': headerFontSizeValue,
+        'bodyFontSize': bodyFontSizeValue,
+        'smallFontSize': smallFontSizeValue,
+        'footerFontSize': footerFontSizeValue,
+        'headerHeightMM': headerHeightMM,
+        'sectionSpacingMM': sectionSpacingMM,
+        'tableRowHeightMM': tableRowHeightMM,
+        'logoSizeMM': logoSizeMM,
       },
     );
   }

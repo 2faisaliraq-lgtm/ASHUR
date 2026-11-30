@@ -1,14 +1,16 @@
 import 'package:dartz/dartz.dart';
 import '../../../../core/error/failures.dart';
+import '../../../../core/usecases/base_update_usecase.dart';
 import '../entities/invoice_entity.dart';
 import '../repositories/invoice_repository.dart';
 
-class UpdateInvoice {
+/// حالة استخدام تحديث فاتورة - تمتد من BaseUpdateUseCase
+class UpdateInvoice extends BaseUpdateUseCase<InvoiceEntity> {
+  UpdateInvoice(super.repository);
 
-  UpdateInvoice(this.repository);
-  final InvoiceRepository repository;
-
-  Future<Either<Failure, void>> call(InvoiceEntity invoice) async {
-    return repository.updateInvoice(invoice);
-  }
+  @override
+  Future<Either<Failure, void>> call(
+    InvoiceEntity invoice,
+  ) async =>
+      repository.updateInvoice(invoice);
 }

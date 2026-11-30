@@ -1,4 +1,3 @@
-// ignore: avoid_classes_with_only_static_members
 class AppStrings {
   // App Info
   static const String appName = 'اشور';

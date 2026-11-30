@@ -2,7 +2,6 @@ import 'permissions_manager.dart';
 
 /// مهيئ الصلاحيات
 /// يقوم بتهيئة جميع صلاحيات التطبيق عند البدء
-// ignore: avoid_classes_with_only_static_members
 class PermissionsInitializer {
   static bool _initialized = false;
 

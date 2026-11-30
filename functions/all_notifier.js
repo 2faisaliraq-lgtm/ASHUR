@@ -3,6 +3,7 @@ const admin = require("firebase-admin");
 const ONESIGNAL_APP_ID = "e309b00d-2d36-4285-ac55-f7b5831d731d";
 const FIRESTORE_PAGE_SIZE = 10;
 const MAX_WARNING_DAYS = 7;
+const NOTIFICATION_SCHEDULES_COLLECTION = "notificationSchedules";
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -54,14 +55,28 @@ function asBool(value, fallback = false) {
   return value === true || String(value).toLowerCase() === "true";
 }
 
+const notificationPreferenceAliases = {
+  subscription_alert_expired: "subscription_alert_expired",
+  subscription_alert_expiring_soon: "subscription_alert_expiring_soon",
+  customer_alert_high_debt: "customerAlertOverdueCreditEnabled",
+  customer_alert_credit_limit: "customerAlertCreditLimitEnabled",
+  maintenance_alert_overdue: "maintenanceAlertOverdueEnabled",
+  maintenance_alert_urgent: "maintenanceAlertUpcomingEnabled",
+  rental_alert_expired: "rentalAlertOverdueEnabled",
+  rental_alert_expiring_soon: "rentalAlertExpiringEnabled",
+  expenses_alert_pending: "expenses_alert_pending",
+};
+
 function eligiblePlayerIds(users, userSettingsById, typeKey) {
   const ids = new Set();
   for (const user of users) {
     const data = user.data || {};
     if (data.isActive === false || data.notificationEnabled === false) continue;
     const settings = userSettingsById.get(user.id) || {};
-    if (!asBool(settings.enableNotifications, false) || !asBool(settings.enablePushNotifications, false)) continue;
-    if (!asBool(settings[typeKey], false)) continue;
+    if (!asBool(settings.enableNotifications, true) || !asBool(settings.enablePushNotifications, true)) continue;
+    const preferenceKey = notificationPreferenceAliases[typeKey] || typeKey;
+    const preferredValue = settings[preferenceKey] ?? settings[typeKey];
+    if (preferredValue !== undefined && !asBool(preferredValue, true)) continue;
     const single = data.oneSignalPlayerId;
     if (typeof single === "string" && single.trim()) ids.add(single.trim());
     if (Array.isArray(data.oneSignalPlayerIds)) {
@@ -76,13 +91,15 @@ function eligiblePlayerIds(users, userSettingsById, typeKey) {
 async function sendOneSignal(ids, notification, apiKey) {
   const allIds = Array.from(ids);
   if (allIds.length === 0) return;
-  for (let index = 0; index < allIds.length; index += 10) {
+  for (let index = 0; index < allIds.length; index += 2000) {
+    const batch = allIds.slice(index, index + 2000);
     const response = await fetch("https://api.onesignal.com/notifications", {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Key ${apiKey}` },
       body: JSON.stringify({
         app_id: ONESIGNAL_APP_ID,
-        include_player_ids: allIds.slice(index, index + 10),
+        include_subscription_ids: batch,
+        target_channel: "push",
         headings: { en: notification.title, ar: notification.title },
         contents: { en: notification.body, ar: notification.body },
         data: notification.data,
@@ -90,6 +107,12 @@ async function sendOneSignal(ids, notification, apiKey) {
         android_priority: 10,
       }),
     });
+    const responseBody = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(
+        `OneSignal rejected notification: ${response.status} ${JSON.stringify(responseBody).slice(0, 1000)}`,
+      );
+    }
     await sleep(1000);
   }
 }
@@ -122,6 +145,21 @@ async function getPlayerIds(db, orgEmail, typeKey) {
   return eligiblePlayerIds(users, settingsById, typeKey);
 }
 
+async function sendOncePerDay(db, orgEmail, itemId, type, dateKey, send) {
+  const scheduleRef = db.collection(orgEmail)
+    .doc("system")
+    .collection(NOTIFICATION_SCHEDULES_COLLECTION)
+    .doc(`${type}_${itemId}_${dateKey}`);
+  const scheduleSnapshot = await scheduleRef.get();
+  if (scheduleSnapshot.exists) return false;
+  await send();
+  await scheduleRef.set({
+    type,
+    sentAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return true;
+}
+
 async function processSubscriptions(db, orgEmail, users, settingsById, apiKey, totals) {
   let lastDocument = null;
   while (true) {
@@ -138,25 +176,32 @@ async function processSubscriptions(db, orgEmail, users, settingsById, apiKey, t
         const endDate = toDate(item.endDate);
         if (!endDate || ["cancelled", "suspended", "pending"].includes(item.status)) continue;
         const daysRemaining = Math.round((utcDay(endDate) - utcDay(new Date())) / 86400000);
+        const dateKey = utcDay(new Date()).toString();
         if (daysRemaining < 0) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "subscription_alert_expired"),
-            {
-              title: "انتهى الاشتراك",
-              body: `انتهى اشتراك ${item.customerName || "المشترك"} (${item.name || ""}). يرجى مراجعة التجديد.`,
-              data: { type: "subscription_alert_expired", subscription_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
+          const recipients = eligiblePlayerIds(users, settingsById, "subscription_alert_expired");
+          await sendOncePerDay(db, orgEmail, doc.id, "subscription_alert_expired", dateKey, () =>
+            sendOneSignal(
+              recipients,
+              {
+                title: "انتهى الاشتراك",
+                body: `انتهى اشتراك ${item.customerName || "المشترك"} (${item.name || ""}). يرجى مراجعة التجديد.`,
+                data: { type: "subscription_alert_expired", subscription_id: doc.id || "", organization_email: orgEmail },
+              },
+              apiKey,
+            ),
           );
         } else if (item.status === "active" && daysRemaining <= MAX_WARNING_DAYS) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "subscription_alert_expiring_soon"),
-            {
-              title: "تذكير بانتهاء الاشتراك",
-              body: `باقي ${daysRemaining} يوم على انتهاء اشتراك ${item.customerName || "المشترك"} (${item.name || ""}).`,
-              data: { type: "subscription_alert_expiring_soon", subscription_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
+          const recipients = eligiblePlayerIds(users, settingsById, "subscription_alert_expiring_soon");
+          await sendOncePerDay(db, orgEmail, doc.id, "subscription_alert_expiring_soon", dateKey, () =>
+            sendOneSignal(
+              recipients,
+              {
+                title: "تذكير بانتهاء الاشتراك",
+                body: `باقي ${daysRemaining} يوم على انتهاء اشتراك ${item.customerName || "المشترك"} (${item.name || ""}).`,
+                data: { type: "subscription_alert_expiring_soon", subscription_id: doc.id || "", organization_email: orgEmail },
+              },
+              apiKey,
+            ),
           );
         }
         totals.scanned++;
@@ -186,24 +231,30 @@ async function processCustomers(db, orgEmail, users, settingsById, apiKey, total
         const creditLimit = item.creditLimit;
         const totalDebt = item.totalDebt || 0;
         if (totalDebt > 0 && creditLimit != null && creditLimit > 0 && totalDebt > creditLimit) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "customer_alert_high_debt"),
-            {
-              title: "تجاوز حد الائتمان",
-              body: `العميل "${item.name || item.customerName || ""}" تجاوز حد الائتمان (${creditLimit}). إجمالي الدين: ${totalDebt.toFixed(0)} د.ع`,
-              data: { type: "customer_alert_high_debt", customer_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
+          const recipients = eligiblePlayerIds(users, settingsById, "customer_alert_credit_limit");
+          await sendOncePerDay(db, orgEmail, doc.id, "customer_alert_credit_limit", utcDay(new Date()).toString(), () =>
+            sendOneSignal(
+              recipients,
+              {
+                title: "تجاوز حد الائتمان",
+                body: `العميل "${item.name || item.customerName || ""}" تجاوز حد الائتمان (${creditLimit}). إجمالي الدين: ${totalDebt.toFixed(0)} د.ع`,
+                data: { type: "customer_alert_credit_limit", customer_id: doc.id || "", organization_email: orgEmail },
+              },
+              apiKey,
+            ),
           );
         } else if (totalDebt > 0) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "customer_alert_high_debt"),
+          const recipients = eligiblePlayerIds(users, settingsById, "customer_alert_high_debt");
+          await sendOncePerDay(db, orgEmail, doc.id, "customer_alert_high_debt", utcDay(new Date()).toString(), () =>
+            sendOneSignal(
+              recipients,
             {
               title: "ديون عميل مرتفعة",
               body: `العميل "${item.name || item.customerName || ""}" عليه ديون بقيمة ${totalDebt.toFixed(0)} د.ع`,
-              data: { type: "customer_alert_high_debt", customer_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
+                data: { type: "customer_alert_high_debt", customer_id: doc.id || "", organization_email: orgEmail },
+              },
+              apiKey,
+            ),
           );
         }
         totals.scanned++;
@@ -233,25 +284,21 @@ async function processMaintenance(db, orgEmail, users, settingsById, apiKey, tot
         const dueDate = toDate(item.dueDate || item.scheduledDate);
         if (!dueDate) continue;
         const daysRemaining = Math.round((utcDay(dueDate) - utcDay(new Date())) / 86400000);
-        if (daysRemaining < 0) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "maintenance_alert_overdue"),
-            {
-              title: "صيانة متأخرة",
-              body: `طلب الصيانة "${item.title || ""}" للعميل ${item.customerName || ""} متأخر عن موعده المحدد`,
-              data: { type: "maintenance_alert_overdue", maintenance_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
-          );
-        } else if (daysRemaining <= MAX_WARNING_DAYS) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "maintenance_alert_urgent"),
-            {
-              title: "صيانة قادمة",
-              body: `طلب الصيانة "${item.title || ""}" للعميل ${item.customerName || ""} سيستحق خلال ${daysRemaining} يوم`,
-              data: { type: "maintenance_alert_urgent", maintenance_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
+        const type = daysRemaining < 0 ? "maintenance_alert_overdue" : "maintenance_alert_urgent";
+        if (daysRemaining < 0 || daysRemaining <= MAX_WARNING_DAYS) {
+          const recipients = eligiblePlayerIds(users, settingsById, type);
+          await sendOncePerDay(db, orgEmail, doc.id, type, utcDay(new Date()).toString(), () =>
+            sendOneSignal(
+              recipients,
+              {
+                title: daysRemaining < 0 ? "صيانة متأخرة" : "صيانة قادمة",
+                body: daysRemaining < 0
+                  ? `طلب الصيانة "${item.title || ""}" للعميل ${item.customerName || ""} متأخر عن موعده المحدد`
+                  : `طلب الصيانة "${item.title || ""}" للعميل ${item.customerName || ""} سيستحق خلال ${daysRemaining} يوم`,
+                data: { type, maintenance_id: doc.id || "", organization_email: orgEmail },
+              },
+              apiKey,
+            ),
           );
         }
         totals.scanned++;
@@ -281,25 +328,21 @@ async function processRentals(db, orgEmail, users, settingsById, apiKey, totals)
         const endDate = toDate(item.endDate || item.dueDate);
         if (!endDate) continue;
         const daysRemaining = Math.round((utcDay(endDate) - utcDay(new Date())) / 86400000);
-        if (daysRemaining < 0) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "rental_alert_expired"),
-            {
-              title: "تأجير متأخر",
-              body: `عقد تأجير "${item.itemName || ""}" للمستأجر "${item.renterName || item.customerName || ""}" متأخر عن موعد الإرجاع`,
-              data: { type: "rental_alert_expired", rental_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
-          );
-        } else if (daysRemaining <= MAX_WARNING_DAYS) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "rental_alert_expiring_soon"),
-            {
-              title: "قرب انتهاء عقد التأجير",
-              body: `عقد تأجير "${item.itemName || ""}" للمستأجر "${item.renterName || item.customerName || ""}" سينتهي خلال ${daysRemaining} يوم`,
-              data: { type: "rental_alert_expiring_soon", rental_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
+        const type = daysRemaining < 0 ? "rental_alert_expired" : "rental_alert_expiring_soon";
+        if (daysRemaining < 0 || daysRemaining <= MAX_WARNING_DAYS) {
+          const recipients = eligiblePlayerIds(users, settingsById, type);
+          await sendOncePerDay(db, orgEmail, doc.id, type, utcDay(new Date()).toString(), () =>
+            sendOneSignal(
+              recipients,
+              {
+                title: daysRemaining < 0 ? "تأجير متأخر" : "قرب انتهاء عقد التأجير",
+                body: daysRemaining < 0
+                  ? `عقد تأجير "${item.itemName || ""}" للمستأجر "${item.renterName || item.customerName || ""}" متأخر عن موعد الإرجاع`
+                  : `عقد تأجير "${item.itemName || ""}" للمستأجر "${item.renterName || item.customerName || ""}" سينتهي خلال ${daysRemaining} يوم`,
+                data: { type, rental_id: doc.id || "", organization_email: orgEmail },
+              },
+              apiKey,
+            ),
           );
         }
         totals.scanned++;
@@ -329,25 +372,20 @@ async function processExpenses(db, orgEmail, users, settingsById, apiKey, totals
         const dueDate = toDate(item.date || item.dueDate);
         if (!dueDate) continue;
         const daysRemaining = Math.round((utcDay(dueDate) - utcDay(new Date())) / 86400000);
-        if (daysRemaining < 0) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "expenses_alert_pending"),
-            {
-              title: "مصروف متأخر",
-              body: `مصروف "${item.title || item.category || ""}" بقيمة ${(item.amount || 0).toFixed(0)} د.ع متأخر عن موعده`,
-              data: { type: "expenses_alert_pending", expense_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
-          );
-        } else if (daysRemaining <= MAX_WARNING_DAYS) {
-          await sendOneSignal(
-            eligiblePlayerIds(users, settingsById, "expenses_alert_pending"),
-            {
-              title: "مصروف مستحق",
-              body: `مصروف "${item.title || item.category || ""}" بقيمة ${(item.amount || 0).toFixed(0)} د.ع مستحق خلال ${daysRemaining} يوم`,
-              data: { type: "expenses_alert_pending", expense_id: doc.id || "", organization_email: orgEmail },
-            },
-            apiKey
+        if (daysRemaining <= MAX_WARNING_DAYS) {
+          const recipients = eligiblePlayerIds(users, settingsById, "expenses_alert_pending");
+          await sendOncePerDay(db, orgEmail, doc.id, "expenses_alert_pending", utcDay(new Date()).toString(), () =>
+            sendOneSignal(
+              recipients,
+              {
+                title: daysRemaining < 0 ? "مصروف متأخر" : "مصروف مستحق",
+                body: daysRemaining < 0
+                  ? `مصروف "${item.title || item.category || ""}" بقيمة ${(item.amount || 0).toFixed(0)} د.ع متأخر عن موعده`
+                  : `مصروف "${item.title || item.category || ""}" بقيمة ${(item.amount || 0).toFixed(0)} د.ع مستحق خلال ${daysRemaining} يوم`,
+                data: { type: "expenses_alert_pending", expense_id: doc.id || "", organization_email: orgEmail },
+              },
+              apiKey,
+            ),
           );
         }
         totals.scanned++;
@@ -378,7 +416,7 @@ async function run() {
 
   const sectionProcessors = [
     { name: "subscriptions", fn: processSubscriptions, typeKeys: ["subscription_alert_expired", "subscription_alert_expiring_soon"] },
-    { name: "customers", fn: processCustomers, typeKeys: ["customer_alert_high_debt"] },
+    { name: "customers", fn: processCustomers, typeKeys: ["customer_alert_high_debt", "customer_alert_credit_limit"] },
     { name: "maintenance", fn: processMaintenance, typeKeys: ["maintenance_alert_overdue", "maintenance_alert_urgent"] },
     { name: "rentals", fn: processRentals, typeKeys: ["rental_alert_expired", "rental_alert_expiring_soon"] },
     { name: "expenses", fn: processExpenses, typeKeys: ["expenses_alert_pending"] },
@@ -434,4 +472,5 @@ module.exports = {
   utcDay,
   asBool,
   eligiblePlayerIds,
+  notificationPreferenceAliases,
 };

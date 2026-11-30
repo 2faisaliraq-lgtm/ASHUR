@@ -36,13 +36,13 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
 
   // تكرار التذكير الدوري لكل قسم (none, daily, weekly, monthly)
   final Map<String, String> _reminderFrequencies = {
-    'customer_debt_reminder': 'daily',
-    'subscription_reminder': 'daily',
-    'invoice_overdue_reminder': 'daily',
-    'maintenance_overdue_reminder': 'daily',
-    'rental_expired_reminder': 'daily',
-    'inventory_low_stock_reminder': 'daily',
-    'expenses_pending_reminder': 'daily',
+    'customer_debt_reminder': 'disabled',
+    'subscription_reminder': 'disabled',
+    'invoice_overdue_reminder': 'disabled',
+    'maintenance_overdue_reminder': 'disabled',
+    'rental_expired_reminder': 'disabled',
+    'inventory_low_stock_reminder': 'disabled',
+    'expenses_pending_reminder': 'disabled',
   };
 
   // خريطة مفاتيح الإشعارات التفصيلية لكل قسم (معطلة افتراضياً: false)
@@ -829,12 +829,13 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   }
 
   Widget _buildReminderFrequencyTile(String sectionKey, String title, String subtitle) {
-    final current = _reminderFrequencies[sectionKey] ?? 'daily';
+    final current = _reminderFrequencies[sectionKey] ?? 'disabled';
     final items = const [
+      {'label': 'معطل', 'value': 'disabled'},
+      {'label': 'مرة واحدة فقط', 'value': 'once'},
       {'label': 'يومياً', 'value': 'daily'},
       {'label': 'أسبوعياً', 'value': 'weekly'},
       {'label': 'شهراً', 'value': 'monthly'},
-      {'label': 'لا شيء', 'value': 'none'},
     ];
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
@@ -855,7 +856,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
           value: e['value'],
           child: Text(e['label'] as String, style: const TextStyle(fontSize: 13)),
         )).toList(),
-        onChanged: (val) => setState(() => _reminderFrequencies[sectionKey] = val ?? 'daily'),
+        onChanged: (val) => setState(() => _reminderFrequencies[sectionKey] = val ?? 'disabled'),
       ),
     );
   }

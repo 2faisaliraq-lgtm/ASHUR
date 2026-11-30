@@ -1,10 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:onesignal_flutter/onesignal_flutter.dart';
 
 import '../../email/email_normalization_service.dart';
@@ -14,9 +13,7 @@ import '../settings_service.dart';
 class OneSignalNotificationService {
   static const String _appId = 'e309b00d-2d36-4285-ac55-f7b5831d731d';
 
-  /// مفتاح REST خاص بـ OneSignal—يُحفظ في الخادم وليس داخل تطبيق Flutter.
-  /// ألغِ/دوّر المفتاح الذي كان موجوداً هنا لأنه أصبح مكشوفاً ضمن مصدر التطبيق.
-  static const String _restApiKey = '';
+
 
   static bool _isInitialized = false;
   static bool _hasSubscriptionObserver = false;
@@ -45,9 +42,9 @@ class OneSignalNotificationService {
       case 'invoice_notify_cash':
         return 'invoice_notify_cash';
       case 'invoice_alert_overdue':
-        return 'invoice_alert_overdue';
+        return 'invoiceAlertOverdueEnabled';
       case 'invoice_alert_unpaid':
-        return 'invoice_alert_unpaid';
+        return 'invoiceAlertUnpaidEnabled';
 
       // العملاء
       case 'customer_notify_new':
@@ -62,9 +59,9 @@ class OneSignalNotificationService {
       case 'customer_notify_cash_invoice':
         return 'customer_notify_cash_invoice';
       case 'customer_alert_credit_limit':
-        return 'customer_alert_credit_limit';
+        return 'customerAlertCreditLimitEnabled';
       case 'customer_alert_high_debt':
-        return 'customer_alert_high_debt';
+        return 'customerAlertHighDebtEnabled';
 
       // المخزون
       case 'inventory_notify_new':
@@ -75,9 +72,9 @@ class OneSignalNotificationService {
       case 'inventory_notify_quantity_update':
         return 'inventory_notify_quantity_update';
       case 'inventory_alert_out_of_stock':
-        return 'inventory_alert_out_of_stock';
+        return 'inventoryAlertOutOfStockEnabled';
       case 'inventory_alert_low_stock':
-        return 'inventory_alert_low_stock';
+        return 'inventoryAlertLowStockEnabled';
 
       // الاشتراكات
       case 'subscription_notify_new':
@@ -105,9 +102,9 @@ class OneSignalNotificationService {
       case 'maintenance_notify_completed':
         return 'maintenance_notify_completed';
       case 'maintenance_alert_urgent':
-        return 'maintenance_alert_urgent';
+        return 'maintenanceAlertUpcomingEnabled';
       case 'maintenance_alert_overdue':
-        return 'maintenance_alert_overdue';
+        return 'maintenanceAlertOverdueEnabled';
 
       // التأجير
       case 'rental_notify_new':
@@ -120,9 +117,9 @@ class OneSignalNotificationService {
       case 'rental_notify_returned':
         return 'rental_notify_returned';
       case 'rental_alert_expired':
-        return 'rental_alert_expired';
+        return 'rentalAlertOverdueEnabled';
       case 'rental_alert_expiring_soon':
-        return 'rental_alert_expiring_soon';
+        return 'rentalAlertExpiringEnabled';
 
       // المصروفات
       case 'expenses_notify_new':
@@ -164,37 +161,40 @@ class OneSignalNotificationService {
       });
       if (!_hasSubscriptionObserver) {
         OneSignal.User.pushSubscription.addObserver((stateChanges) {
-          final user = FirebaseAuth.instance.currentUser;
           final playerId = stateChanges.current.id;
           _currentPlayerId = playerId;
-          if (user != null && playerId != null && playerId.isNotEmpty) {
+          if (FirebaseAuth.instance.currentUser != null &&
+              playerId != null &&
+              playerId.isNotEmpty) {
             unawaited(
-              _registerWithRetry(
-                () => _doRegisterCurrentUserPlayerId(
-                  user: user,
-                  playerId: playerId,
-                ),
-              ).catchError((Object _) {}),
+              _registerWithRetry(() => registerCurrentUserPlayerId())
+                  .catchError((Object _) {}),
             );
-            unawaited(OneSignal.login(user.uid));
           }
         });
         _hasSubscriptionObserver = true;
+      }
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        await OneSignal.login(user.uid);
+        await _registerWithRetry(() => registerCurrentUserPlayerId());
       }
       _isInitialized = true;
       completer.complete();
 
       FirebaseAuth.instance.authStateChanges().listen((user) async {
-        if (user != null) {
-          unawaited(() async {
-            try {
-              await _registerWithRetry(() => registerCurrentUserPlayerId());
-              await OneSignal.login(user.uid);
-            } on Exception catch (_) {
-              // إعادة التسجيل تحاول مجدداً عند تغير حالة المصادقة.
-            }
-          }());
+        if (user == null) {
+          await OneSignal.logout();
+          return;
         }
+        unawaited(() async {
+          try {
+            await OneSignal.login(user.uid);
+            await _registerWithRetry(() => registerCurrentUserPlayerId());
+          } on Exception catch (_) {
+            // إعادة التسجيل تحاول مجدداً عند تغير حالة المصادقة.
+          }
+        }());
       });
     } on Exception catch (e) {
       final message = e.toString();
@@ -221,113 +221,25 @@ class OneSignalNotificationService {
     DateTime? scheduledDate,
     bool ignoreUserSettings = false,
   }) async {
-    if (_restApiKey.isEmpty) {
-      return;
-    }
-
     final normalizedEmail = _normalizeOrganizationEmail(organizationEmail);
-
-    // جلب جميع المستخدمين(Player IDs) مع فحص إعدادات الإشعارات الشخصية لكل مستخدم
-    final usersSnapshot = await FirebaseFirestore.instance
-        .collection(normalizedEmail)
-        .doc('users')
-        .collection('users')
-        .get();
-
-    final playerIds = <String>{};
-
-    for (final doc in usersSnapshot.docs) {
-      final uid = doc.id;
-      final data = doc.data();
-
-      // ⚠️ فحص إعدادات الإشعارات الشخصية للمستخدم قبل إدراجه في قائمة الإرسال
-      // (تُتخطى هذه الفحوصات إذا كان ignoreUserSettings مفعلاً للإشعارات التجريبية)
-      if (!ignoreUserSettings) {
-        final userSettings = await SettingsService.getUserNotificationSettings(
-          uid,
-        );
-        final notificationsEnabled =
-            userSettings['enableNotifications'] as bool? ?? true;
-        if (!notificationsEnabled) continue;
-
-        // ✅ فحص نوع الإشعار المحدد للمستخدم
-        final typeKey = _mapTypeToNotificationKey(type);
-        final typeEnabled = userSettings[typeKey] as bool?;
-        if (typeEnabled != null && !typeEnabled) continue;
-      }
-
-      // قراءة الحقل المفرد oneSignalPlayerId
-      final singlePlayerId = data['oneSignalPlayerId'] as String?;
-      if (singlePlayerId != null && singlePlayerId.isNotEmpty) {
-        playerIds.add(singlePlayerId);
-      }
-
-      // قراءة المصفوفة oneSignalPlayerIds
-      final playerIdsArray = data['oneSignalPlayerIds'] as List<dynamic>?;
-      if (playerIdsArray != null) {
-        for (final id in playerIdsArray) {
-          if (id is String && id.isNotEmpty) {
-            playerIds.add(id);
-          }
-        }
-      }
-    }
-
-    // أضف Player ID device الحالي إذا كان موجوداً (مع فحص إعداداته الشخصية أيضاً)
-    if (_currentPlayerId != null && _currentPlayerId!.isNotEmpty) {
-      if (!ignoreUserSettings) {
-        final currentUid = FirebaseAuth.instance.currentUser?.uid;
-        if (currentUid != null) {
-          final currentSettings =
-              await SettingsService.getUserNotificationSettings(currentUid);
-          final currentNotificationsEnabled =
-              currentSettings['enableNotifications'] as bool? ?? true;
-          final currentTypeKey = _mapTypeToNotificationKey(type);
-          final currentTypeEnabled = currentSettings[currentTypeKey] as bool?;
-          if (currentNotificationsEnabled &&
-              (currentTypeEnabled == null || currentTypeEnabled)) {
-            playerIds.add(_currentPlayerId!);
-          }
-        }
-      } else {
-        playerIds.add(_currentPlayerId!);
-      }
-    }
-
-    if (playerIds.isEmpty) {
-      return;
-    }
-
-    final requestBody = jsonEncode({
-      'app_id': _appId,
-      'include_player_ids': playerIds.toList(),
-      'headings': {'en': title, 'ar': title},
-      'contents': {'en': body, 'ar': body},
-      'data': {
-        'type': type,
-        'actor_email': actorEmail,
-        ...?data,
-      },
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUid = switchedUser?['id']?.toString();
+    final callable = FirebaseFunctions.instance.httpsCallable(
+      'sendOrganizationNotification',
+    );
+    await callable.call({
+      'organizationEmail': normalizedEmail,
+      'title': title,
+      'body': body,
+      'type': type,
+      'actorEmail': actorEmail,
+      'actorUid': switchedUid?.isNotEmpty == true
+          ? switchedUid
+          : FirebaseAuth.instance.currentUser?.uid,
+      'data': data ?? <String, String>{},
       if (scheduledDate != null)
-        'send_after': scheduledDate.toUtc().toIso8601String(),
+        'scheduledAt': scheduledDate.toUtc().toIso8601String(),
     });
-
-    try {
-      final response = await http.post(
-        Uri.parse('https://onesignal.com/api/v1/notifications'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Basic $_restApiKey',
-        },
-        body: requestBody,
-      );
-
-      if (response.statusCode != 200) {
-        return;
-      }
-    } on Exception catch (_) {
-      // الإشعارات غير حرجة ولا توقف مسار التطبيق.
-    }
   }
 
   static Future<String?> getCurrentUserPlayerId(String uid) async {
@@ -346,13 +258,18 @@ class OneSignalNotificationService {
     if (user == null || user.email == null) return null;
 
     final normalizedEmail = _normalizeOrganizationEmail(user.email!);
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUid = switchedUser?['id']?.toString();
+    final effectiveUid = switchedUid?.isNotEmpty == true
+        ? switchedUid!
+        : user.uid;
 
-    // جلب Player ID للمستخدم الحالي من Firestore
+    // جلب اشتراك الجهاز المسجل للمستخدم الفعلي.
     final userDoc = await FirebaseFirestore.instance
         .collection(normalizedEmail)
         .doc('users')
         .collection('users')
-        .doc(user.uid)
+        .doc(effectiveUid)
         .get();
 
     final playerId = userDoc.data()?['oneSignalPlayerId'] as String?;
@@ -362,11 +279,13 @@ class OneSignalNotificationService {
 
     // ⚠️ فحص إعدادات الإشعارات الشخصية للمستخدم الحالي قبل الإرسال
     final currentSettings = await SettingsService.getUserNotificationSettings(
-      user.uid,
+      effectiveUid,
     );
     final notificationsEnabled =
         currentSettings['enableNotifications'] as bool? ?? true;
-    if (!notificationsEnabled) {
+    final pushEnabled =
+        currentSettings['enablePushNotifications'] as bool? ?? true;
+    if (!notificationsEnabled || !pushEnabled) {
       return null;
     }
     final typeKey = _mapTypeToNotificationKey('subscription_notify_new');
@@ -375,55 +294,28 @@ class OneSignalNotificationService {
       return null;
     }
 
-    final requestBody = jsonEncode({
-      'app_id': _appId,
-      'include_player_ids': [playerId],
-      'headings': {'en': title, 'ar': title},
-      'contents': {'en': body, 'ar': body},
-      'data': {
-        'subscription_id': subscriptionId,
-        'notification_id': notificationId?.toString(),
-      },
-      if (scheduledDate != null)
-        'send_after': scheduledDate.toUtc().toIso8601String(),
-    });
-
     try {
-      final response = await http.post(
-        Uri.parse('https://onesignal.com/api/v1/notifications'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Basic $_restApiKey',
-        },
-        body: requestBody,
-      );
-
-      if (response.statusCode != 200) {
-        return null;
-      }
-
-      final responseData = jsonDecode(response.body) as Map<String, dynamic>;
-      final ids = responseData['ids'] as List<dynamic>?;
-      final messageId = ids?.firstOrNull?.toString();
-      return messageId;
-    } on Exception catch (_) {
-      return null;
+      final result = await FirebaseFunctions.instance
+          .httpsCallable('sendSelfOneSignalNotification')
+          .call({
+            'title': title,
+            'body': body,
+            'subscriptionId': playerId,
+            'notificationId': notificationId,
+            if (scheduledDate != null)
+              'sendAfter': scheduledDate.toUtc().toIso8601String(),
+          });
+      final responseData = Map<String, dynamic>.from(result.data as Map);
+      return responseData['messageId']?.toString();
+    } on FirebaseFunctionsException {
+      rethrow;
     }
   }
 
   static Future<void> cancelScheduledNotification(String messageId) async {
-    try {
-      final response = await http.delete(
-        Uri.parse('https://onesignal.com/api/v1/notifications/$messageId'),
-        headers: {'Authorization': 'Basic $_restApiKey'},
-      );
-
-      if (response.statusCode != 200 && response.statusCode != 204) {
-        return;
-      }
-    } on Exception catch (_) {
-      // تجاهل فشل إلغاء الإشعار غير الحرج.
-    }
+    await FirebaseFunctions.instance
+        .httpsCallable('cancelSelfOneSignalNotification')
+        .call({'messageId': messageId});
   }
 
   static Future<String?> getUserPlayerIdByEmail(

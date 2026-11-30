@@ -24,18 +24,14 @@ class NotificationDeliveryService {
       data: data,
     );
 
-    try {
-      await OneSignalNotificationService.sendOrganizationNotification(
-        organizationEmail: orgEmail,
-        title: title,
-        body: body,
-        type: type,
-        actorEmail: actorEmail,
-        data: data,
-      );
-    } on Exception catch (_) {
-      // فشل الإرسال عبر OneSignal REST API، يتم تجاهله تاركاً السجل في الطابور فقط
-    }
+    await OneSignalNotificationService.sendOrganizationNotification(
+      organizationEmail: orgEmail,
+      title: title,
+      body: body,
+      type: type,
+      actorEmail: actorEmail,
+      data: data,
+    );
     return {'notificationId': notificationId, 'sent': 0, 'skipped': 0};
   }
 }

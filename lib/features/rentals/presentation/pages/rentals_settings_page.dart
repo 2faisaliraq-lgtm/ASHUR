@@ -12,7 +12,6 @@ import '../../../../core/theme/assyrian_theme.dart';
 import '../../../../../core/widgets/app_header.dart';
 import '../../../../../core/widgets/loading_widget.dart';
 import '../../../../../core/widgets/module_enable_toggle.dart';
-import '../../../../../core/widgets/reminder_frequency_tile.dart';
 
 /// صفحة إعدادات قسم الإيجارات
 class RentalsSettingsPage extends StatefulWidget {
@@ -67,9 +66,10 @@ class _RentalsSettingsPageState extends State<RentalsSettingsPage> {
   // إشعارات وتنبيهات قسم التأجير (معطلة افتراضياً: false)
   bool _notifyNewRental = false;
   bool _notifyReturnedRental = false;
-  bool _alertExpiredRental = false;
   bool _alertExpiringSoonRental = false;
-  String _rentalReminderFrequency = 'daily';
+
+  // حالة تنبيه الإيجار المنتهي: disabled, once, daily, weekly, monthly
+  String _rentalAlertMode = 'disabled';
 
   @override
   void initState() {
@@ -117,12 +117,12 @@ class _RentalsSettingsPageState extends State<RentalsSettingsPage> {
                 userSettings['rental_notify_new'] as bool? ?? false;
             _notifyReturnedRental =
                 userSettings['rental_notify_returned'] as bool? ?? false;
-            _alertExpiredRental =
-                userSettings['rental_alert_expired'] as bool? ?? false;
             _alertExpiringSoonRental =
                 userSettings['rental_alert_expiring_soon'] as bool? ?? false;
-            _rentalReminderFrequency =
-                userSettings['rental_expired_reminder'] as String? ?? 'daily';
+
+            // تحميل حالة تنبيه الإيجار المنتهي
+            _rentalAlertMode =
+                userSettings['rental_alert_expired_mode'] as String? ?? 'disabled';
 
             // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
             final personalReminderDays =
@@ -207,21 +207,23 @@ class _RentalsSettingsPageState extends State<RentalsSettingsPage> {
         _notifyReturnedRental,
       );
       await SettingsService.setNotificationTypeEnabled(
-        'rental_alert_expired',
-        _alertExpiredRental,
-      );
-      await SettingsService.setNotificationTypeEnabled(
         'rental_alert_expiring_soon',
         _alertExpiringSoonRental,
       );
 
-      // ✅ حفظ أيام التنبيه والتذكير في الإعدادات الشخصية لكل مستخدم
+      // حفظ حالة تنبيه الإيجار المنتهي في الإعدادات الشخصية
       final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null) {
+        await SettingsService.saveUserNotificationSettings(uid, {
+          'rental_alert_expired_mode': _rentalAlertMode,
+        });
+      }
+
+      // ✅ حفظ أيام التنبيه والتذكير في الإعدادات الشخصية لكل مستخدم
       if (uid != null) {
         await SettingsService.saveUserNotificationSettings(uid, {
           'reminderDaysBefore': _reminderDaysBefore,
           'warningDays': _rentalWarningDays,
-          'rental_expired_reminder': _rentalReminderFrequency,
         });
       }
 
@@ -483,6 +485,7 @@ class _RentalsSettingsPageState extends State<RentalsSettingsPage> {
       _sendExpiryNotifications = true;
       _renewalReminderDays = 7;
       _paymentReminderDays = 3;
+      _rentalAlertMode = 'disabled';
     });
   }
 
@@ -709,26 +712,10 @@ class _RentalsSettingsPageState extends State<RentalsSettingsPage> {
                 (value) => setState(() => _notifyReturnedRental = value),
                 Icons.assignment_turned_in,
               ),
-              _buildSwitchTile(
-                'تنبيه عقود التأجير المتأخرة',
-                'تنبيه بالعقود التي تجاوزت موعد الإرجاع المحدد',
-                _alertExpiredRental,
-                (value) => setState(() => _alertExpiredRental = value),
-                Icons.history_toggle_off,
-              ),
-              _buildSwitchTile(
-                'تنبيه قرب انتهاء عقد التأجير',
-                'تنبيه استباقي قبل انتهاء العقد',
-                _alertExpiringSoonRental,
-                (value) => setState(() => _alertExpiringSoonRental = value),
-                Icons.access_time,
-              ),
-              ReminderFrequencyTile(
-                value: _rentalReminderFrequency,
-                title: 'تكرار تذكير التأجير المتأخر',
-                subtitle: 'اختر مدة التذكير بعقود التأجير المتأخرة',
-                onChanged: (value) =>
-                    setState(() => _rentalReminderFrequency = value),
+              // تكرار تذكير عقود التأجير المتأخرة (معطل = غير مفعل، أي قيمة أخرى = مفعل تلقائياً)
+              _buildExpiryAlertModeTile(
+                'تذكير عقود التأجير المتأخرة',
+                'اختر مدة التذكير بعقود التأجير المتأخرة',
               ),
             ],
           ),
@@ -877,6 +864,38 @@ class _RentalsSettingsPageState extends State<RentalsSettingsPage> {
     );
   }
 
+  Widget _buildExpiryAlertModeTile(String title, String subtitle) {
+    final current = _rentalAlertMode;
+    final items = const [
+      {'label': 'معطل', 'value': 'disabled'},
+      {'label': 'مرة واحدة فقط', 'value': 'once'},
+      {'label': 'يومياً', 'value': 'daily'},
+      {'label': 'أسبوعياً', 'value': 'weekly'},
+      {'label': 'شهراً', 'value': 'monthly'},
+    ];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      decoration: BoxDecoration(
+        color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
+        border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonFormField<String>(
+        initialValue: current,
+        decoration: InputDecoration(
+          labelText: title,
+          hintText: subtitle,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+        ),
+        items: items.map((e) => DropdownMenuItem<String>(
+          value: e['value'],
+          child: Text(e['label'] as String, style: const TextStyle(fontSize: 13)),
+        )).toList(),
+        onChanged: (val) => setState(() => _rentalAlertMode = val ?? 'disabled'),
+      ),
+    );
+  }
 }
 
 

@@ -56,7 +56,6 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
   bool _sendWelcomeEmails = true;
   bool _sendCancellationEmails = true;
   bool _sendUpgradeNotifications = true;
-  bool _subscriptionAlertRenewalEnabled = false;
   bool _subscriptionAlertNewEnabled = false;
   bool _subscriptionAlertLocalEnabled = true;
   bool _subscriptionAlertPushEnabled = true;
@@ -119,8 +118,6 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
         final userSettings = await SettingsService.getUserNotificationSettings(uid);
         if (mounted) {
           setState(() {
-            _subscriptionAlertRenewalEnabled =
-                userSettings['subscription_notify_new'] as bool? ?? false;
             _subscriptionAlertNewEnabled =
                 userSettings['subscription_notify_new'] as bool? ?? false;
             _subscriptionExpiryAlertMode =
@@ -199,7 +196,6 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
         'lateFeePercentage': _lateFeePercentage,
         'subscriptionAlertsEnabled': _subscriptionAlertsEnabled,
         'subscriptionWarningDays': _warningDays,
-        'subscriptionAlertRenewalEnabled': _subscriptionAlertRenewalEnabled,
         'subscriptionAlertNewEnabled': _subscriptionAlertNewEnabled,
         'subscriptionAlertLocalEnabled': _subscriptionAlertLocalEnabled,
         'subscriptionAlertPushEnabled': _subscriptionAlertPushEnabled,
@@ -220,9 +216,6 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       // (subscription_notify_new، subscription_alert_expired،
       // subscription_alert_expiring_soon). يُنصح بتوحيد المصدر لتجنب الخلط.
       // [إعدادات] عند الحفظ: المفتاح 'subscription_alert_expiring_soon' يُحفظ بقيمة
-      // _subscriptionAlertRenewalEnabled (تبديل "تنبيه قرب انتهاء الاشتراك") وليس
-      // بمفتاح منفصل. ورغم أن هذا يعمل وظيفياً، فإن التسمية مربكة. يُنصح بفصل
-      // المفتاحين أو توثيق هذا الربط بوضوح.
       await SettingsService.saveSubscriptionSettings(settings);
       await SettingsService.setNotificationTypeEnabled(
         'subscription_notify_new',
@@ -488,7 +481,6 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       _sendWelcomeEmails = true;
       _sendCancellationEmails = true;
       _sendUpgradeNotifications = true;
-      _subscriptionAlertRenewalEnabled = true;
       _subscriptionAlertNewEnabled = true;
       _subscriptionAlertLocalEnabled = true;
       _subscriptionAlertPushEnabled = true;
@@ -730,88 +722,31 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
                         ],
                       ),
                       SizedBox(height: 14.h),
-                      // تفعيل التنبيه الاستباقي
-                      _buildSwitchTile(
-                        'تنبيه قرب انتهاء الاشتراك',
-                        'تنبيه استباقي قبل انتهاء الاشتراك بأيام محددة',
-                        _subscriptionAlertRenewalEnabled,
-                        (value) => setState(() => _subscriptionAlertRenewalEnabled = value),
-                        Icons.schedule,
-                      ),
-                      SizedBox(height: 12.h),
                       // تكرار التنبيه (معطل / مرة واحدة / يومي / أسبوعي / شهري)
                       _buildExpiryAlertModeTile(
                         'تنبيه انتهاء الاشتراك',
                         'اختر كيفية إرسال تنبيه انتهاء الاشتراك',
                       ),
-                      SizedBox(height: 12.h),
-                      // أيام التنبيه قبل الانتهاء (يظهر فقط إذا كان التكرار مفعّلاً)
-                      if (_subscriptionExpiryAlertMode != 'disabled' &&
-                          _subscriptionExpiryAlertMode != 'once') ...[
-                        Text(
-                          'أيام التنبيه والتذكير قبل الانتهاء',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13.sp,
-                            color: AssyrianTheme.deepBlue,
-                          ),
+                      SizedBox(height: 24.h),
+                      // أيام التنبيه والتذكير قبل الانتهاء - يظهر دائماً
+                      Text(
+                        'تنبيه قريب من الانتهاء',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14.sp,
+                          color: AssyrianTheme.deepBlue,
                         ),
-                        SizedBox(height: 4.h),
-                        Text(
-                          'حدد الأيام التي ترغب في إرسال تنبيهات فيها قبل تاريخ انتهاء الاشتراك',
-                          style: TextStyle(
-                            fontSize: 11.sp,
-                            color: Colors.grey[600],
-                          ),
+                      ),
+                      SizedBox(height: 4.h),
+                      Text(
+                        'حدد الأيام التي ترغب في إرسال تنبيهات فيها قبل تاريخ انتهاء الاشتراك',
+                        style: TextStyle(
+                          fontSize: 11.sp,
+                          color: Colors.grey[600],
                         ),
-                        SizedBox(height: 10.h),
-                        Wrap(
-                          spacing: 8.w,
-                          runSpacing: 8.h,
-                          children: [1, 2, 3, 5, 7, 14, 30].map((day) {
-                            final selected = _warningDays.contains(day);
-                            return FilterChip(
-                              label: Text(
-                                '$day ${day == 1 ? 'يوم' : (day == 2 ? 'يومان' : (day <= 10 ? 'أيام' : 'يوم'))}',
-                              ),
-                              selected: selected,
-                              onSelected: (value) {
-                                setState(() {
-                                  if (value) {
-                                    if (!_warningDays.contains(day)) {
-                                      _warningDays.add(day);
-                                      _warningDays.sort();
-                                    }
-                                  } else {
-                                    if (_warningDays.length > 1) {
-                                      _warningDays.remove(day);
-                                    }
-                                  }
-                                  if (_warningDays.isNotEmpty) {
-                                    _reminderDaysBefore = _warningDays.last;
-                                  }
-                                });
-                              },
-                              selectedColor: AssyrianTheme.primaryGold,
-                              backgroundColor: Colors.white,
-                              checkmarkColor: Colors.white,
-                              labelStyle: TextStyle(
-                                color: selected ? Colors.white : AssyrianTheme.deepBlue,
-                                fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                                fontSize: 11.sp,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8.r),
-                                side: BorderSide(
-                                  color: selected
-                                      ? AssyrianTheme.primaryGold
-                                      : Colors.grey.withValues(alpha: 0.3),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
+                      ),
+                      SizedBox(height: 10.h),
+                      _buildDaysDropdownTile(),
                     ],
                   ),
                 ),
@@ -819,6 +754,47 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildDaysDropdownTile() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      decoration: BoxDecoration(
+        color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
+        border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonFormField<List<int>>(
+        initialValue: _warningDays,
+        decoration: InputDecoration(
+          labelText: 'اختر أيام التنبيه',
+          hintText: 'حدد أيام التذكير قبل انتهاء الاشتراك',
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+        ),
+        items: [1, 2, 3, 5, 7, 14, 30].map((day) {
+          return DropdownMenuItem<List<int>>(
+            value: [day],
+            child: Text(
+              '$day ${day == 1 ? 'يوم' : (day == 2 ? 'يومان' : 'أيام')}',
+              style: const TextStyle(fontSize: 13),
+            ),
+          );
+        }).toList(),
+        onChanged: (val) {
+          if (val != null) {
+            setState(() {
+              _warningDays.clear();
+              _warningDays.addAll(val);
+              _warningDays.sort();
+              if (_warningDays.isNotEmpty) {
+                _reminderDaysBefore = _warningDays.last;
+              }
+            });
+          }
+        },
       ),
     );
   }

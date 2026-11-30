@@ -41,14 +41,47 @@ function asBool(value, fallback = false) {
   return value === true || String(value).toLowerCase() === "true";
 }
 
+const notificationPreferenceAliases = {
+  invoice_notify_new: "invoice_created",
+  invoice_notify_paid: "invoice_paid",
+  invoice_notify_updated: "invoice_updated",
+  invoice_notify_deleted: "invoice_deleted",
+  invoice_notify_cash: "invoice_cash",
+  customer_notify_new: "customer_created",
+  customer_notify_zero_balance: "customer_zero_balance",
+  customer_notify_updated: "customer_updated",
+  customer_notify_deleted: "customer_deleted",
+  customer_notify_cash_invoice: "customer_cash_invoice",
+  inventory_notify_new: "inventory_product_created",
+  inventory_notify_deleted: "inventory_product_deleted",
+  inventory_notify_quantity_update: "inventory_quantity_updated",
+  subscription_notify_new: "subscription_created",
+  subscription_notify_renewed: "subscription_renewed",
+  subscription_notify_updated: "subscription_updated",
+  subscription_notify_deleted: "subscription_deleted",
+  maintenance_notify_new: "maintenance_created",
+  maintenance_notify_updated: "maintenance_updated",
+  maintenance_notify_deleted: "maintenance_deleted",
+  maintenance_notify_completed: "maintenance_completed",
+  rental_notify_new: "rental_created",
+  rental_notify_updated: "rental_updated",
+  rental_notify_deleted: "rental_deleted",
+  rental_notify_returned: "rental_returned",
+  expenses_notify_new: "expense_created",
+  expenses_notify_updated: "expense_updated",
+  expenses_notify_deleted: "expense_deleted",
+};
+
 function eligiblePlayerIds(users, userSettingsById, typeKey) {
   const ids = new Set();
   for (const user of users) {
     const data = user.data || {};
     if (data.isActive === false || data.notificationEnabled === false) continue;
     const settings = userSettingsById.get(user.id) || {};
-    if (!asBool(settings.enableNotifications, false) || !asBool(settings.enablePushNotifications, false)) continue;
-    if (!asBool(settings[typeKey], false)) continue;
+    if (!asBool(settings.enableNotifications, true) || !asBool(settings.enablePushNotifications, true)) continue;
+    const preferenceKey = notificationPreferenceAliases[typeKey] || typeKey;
+    const preferredValue = settings[typeKey] ?? settings[preferenceKey];
+    if (preferredValue !== undefined && !asBool(preferredValue, true)) continue;
     const single = data.oneSignalPlayerId;
     if (typeof single === "string" && single.trim()) ids.add(single.trim());
     if (Array.isArray(data.oneSignalPlayerIds)) {
@@ -64,13 +97,15 @@ async function sendOneSignal(ids, notification, apiKey) {
   const allIds = Array.from(ids);
   if (allIds.length === 0) return { sent: 0, skipped: 0 };
   let sent = 0;
-  for (let index = 0; index < allIds.length; index += 10) {
+  for (let index = 0; index < allIds.length; index += 2000) {
+    const batch = allIds.slice(index, index + 2000);
     const response = await fetch("https://api.onesignal.com/notifications", {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Key ${apiKey}` },
       body: JSON.stringify({
         app_id: ONESIGNAL_APP_ID,
-        include_player_ids: allIds.slice(index, index + 10),
+        include_subscription_ids: batch,
+        target_channel: "push",
         headings: { en: notification.title, ar: notification.title },
         contents: { en: notification.body, ar: notification.body },
         data: notification.data,
@@ -78,9 +113,13 @@ async function sendOneSignal(ids, notification, apiKey) {
         android_priority: 10,
       }),
     });
-    if (response.ok) {
-      sent += allIds.slice(index, index + 10).length;
+    const responseBody = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(
+        `OneSignal rejected queued notification: ${response.status} ${JSON.stringify(responseBody).slice(0, 1000)}`,
+      );
     }
+    sent += batch.length;
     await sleep(1000);
   }
   return { sent, skipped: allIds.length - sent };
@@ -129,11 +168,27 @@ async function processQueue(db, orgEmail, apiKey, totals) {
       try {
         const scheduledAt = toDate(item.scheduledAt);
         const now = new Date();
-        if (scheduledAt && scheduledAt > now) continue;
+        if (scheduledAt && scheduledAt > now) {
+          processed++;
+          continue;
+        }
 
         const { users, settingsById } = await readUsersAndSettings(db, orgEmail);
+        const recipientType = notificationPreferenceAliases[item.type] || item.type;
+        const recipients = eligiblePlayerIds(
+          users,
+          settingsById,
+          recipientType || "test_notification",
+        );
+        if (recipients.size === 0) {
+          totals.no_recipients++;
+          processed++;
+          batch.delete(doc.reference);
+          batchCount++;
+          continue;
+        }
         const result = await sendOneSignal(
-          eligiblePlayerIds(users, settingsById, item.type || "test_notification"),
+          recipients,
           {
             title: item.title || "إشعار",
             body: item.body || "",
@@ -189,9 +244,9 @@ async function run() {
 
     for (const doc of page.docs) {
       const item = doc.data();
-      const oe = normalizeOrganizationEmail(item.organizationEmail || "");
-      if (!oe.includes("@")) continue;
-      orgEmails.add(oe);
+      const orgEmail = normalizeOrganizationEmail(item.organizationEmail || "");
+      if (!orgEmail.includes("@")) continue;
+      orgEmails.add(orgEmail);
     }
 
     await sleep(1000);
@@ -218,4 +273,5 @@ module.exports = {
   toDate,
   asBool,
   eligiblePlayerIds,
+  notificationPreferenceAliases,
 };

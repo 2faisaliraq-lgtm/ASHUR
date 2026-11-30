@@ -20,10 +20,11 @@ class ReminderFrequencyTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const options = [
+      ('معطل', 'disabled'),
+      ('مرة واحدة فقط', 'once'),
       ('يومياً', 'daily'),
       ('أسبوعياً', 'weekly'),
-      ('شهرياً', 'monthly'),
-      ('لا شيء', 'none'),
+      ('شهراً', 'monthly'),
     ];
 
     return Container(

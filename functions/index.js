@@ -4714,6 +4714,20 @@ exports.sendSelfOneSignalNotification = functions
       );
     }
     const userData = userSnapshot.data();
+    const userSettingsSnapshot = await userRef
+      .collection("notification_settings")
+      .doc("settings")
+      .get();
+    const userSettings = userSettingsSnapshot.exists
+      ? userSettingsSnapshot.data() || {}
+      : {};
+    if (
+      !isSettingEnabled(userSettings, "enableNotifications", true) ||
+      !isSettingEnabled(userSettings, "enablePushNotifications", true) ||
+      !isSettingEnabled(userSettings, "subscription_notify_new", true)
+    ) {
+      return { sent: 0, message: "إشعارات هذا المستخدم متوقفة" };
+    }
     const ownedIds = new Set([
       ...(typeof userData.oneSignalPlayerId === "string"
         ? [userData.oneSignalPlayerId]
@@ -4778,19 +4792,18 @@ exports.sendSelfOneSignalNotification = functions
     }
 
     if (sendAfter && typeof responseBody.id === "string") {
+      const scheduleKey = notificationId === null ? "" : `local_${notificationId}`;
       await userRef
         .collection("oneSignalScheduledNotifications")
         .doc(responseBody.id)
         .set({
           subscriptionId,
           notificationId,
-          scheduleKey: notificationId === null ? "" : `local_${notificationId}`,
+          scheduleKey,
           sendAfter: admin.firestore.Timestamp.fromDate(new Date(sendAfter)),
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
-      if (notificationId !== null && callerEmail) {
-        const organizationEmail = normalizeOrganizationEmail(callerEmail);
-        const scheduleKey = `local_${notificationId}`;
+      if (scheduleKey) {
         await db
           .collection(organizationEmail)
           .doc("system")
@@ -4844,10 +4857,18 @@ exports.cancelSelfOneSignalNotification = functions
         "حساب المستخدم غير نشط",
       );
     }
-    const scheduleRef = userRef
-      .collection("oneSignalScheduledNotifications")
-      .doc(messageId);
-    const scheduleSnapshot = await scheduleRef.get();
+    const schedulesRef = userRef.collection("oneSignalScheduledNotifications");
+    let scheduleRef = schedulesRef.doc(messageId);
+    let scheduleSnapshot = await scheduleRef.get();
+    if (!scheduleSnapshot.exists) {
+      const scheduleQuery = await schedulesRef
+        .where("notificationId", "==", Number.parseInt(messageId, 10))
+        .get();
+      if (!scheduleQuery.empty) {
+        scheduleSnapshot = scheduleQuery.docs[0];
+        scheduleRef = scheduleSnapshot.ref;
+      }
+    }
     if (!scheduleSnapshot.exists) return { canceled: false };
     const scheduleData = scheduleSnapshot.data();
     if (scheduleData?.scheduleKey) {
@@ -4908,11 +4929,67 @@ exports.sendOrganizationNotification = functions
         : "";
     const title = typeof data?.title === "string" ? data.title.trim() : "";
     const body = typeof data?.body === "string" ? data.body.trim() : "";
-    const type = typeof data?.type === "string" ? data.type.trim() : "";
+    const requestedType = typeof data?.type === "string" ? data.type.trim() : "";
+    const typeAliases = {
+      invoice_notify_new: "invoice_created",
+      invoice_notify_paid: "invoice_paid",
+      invoice_notify_updated: "invoice_updated",
+      invoice_notify_deleted: "invoice_deleted",
+      invoice_notify_cash: "invoice_cash",
+      invoice_alert_overdue: "invoice_overdue",
+      invoice_alert_unpaid: "invoice_unpaid",
+      customer_notify_new: "customer_created",
+      customer_notify_updated: "customer_updated",
+      customer_notify_deleted: "customer_deleted",
+      customer_notify_zero_balance: "customer_zero_balance",
+      customer_notify_cash_invoice: "customer_cash_invoice",
+      customer_alert_credit_limit: "customer_credit_limit",
+      customer_alert_high_debt: "customer_high_debt",
+      inventory_notify_new: "inventory_product_created",
+      inventory_notify_deleted: "inventory_product_deleted",
+      inventory_notify_quantity_update: "inventory_quantity_updated",
+      inventory_alert_out_of_stock: "inventory_out_of_stock",
+      inventory_alert_low_stock: "inventory_low_stock",
+      maintenance_alert_urgent: "maintenance_urgent",
+      maintenance_alert_overdue: "maintenance_overdue",
+      rental_alert_expired: "rental_expired",
+      rental_alert_expiring_soon: "rental_expiring_soon",
+      expenses_alert_pending: "expense_pending",
+      maintenance_notify_new: "maintenance_created",
+      maintenance_notify_updated: "maintenance_updated",
+      maintenance_notify_deleted: "maintenance_deleted",
+      maintenance_notify_completed: "maintenance_completed",
+      rental_notify_new: "rental_created",
+      rental_notify_updated: "rental_updated",
+      rental_notify_deleted: "rental_deleted",
+      rental_notify_returned: "rental_returned",
+      expenses_notify_new: "expense_created",
+      expenses_notify_updated: "expense_updated",
+      expenses_notify_deleted: "expense_deleted",
+      subscription_notify_new: "subscription_created",
+      subscription_notify_updated: "subscription_updated",
+      subscription_notify_deleted: "subscription_deleted",
+      subscription_notify_renewed: "subscription_renewed",
+    };
+    const type = typeAliases[requestedType] || requestedType;
     const isSystemSubscriptionAlert =
       type === "subscription_expiring" || type === "subscription_expired";
+    const systemGeneratedAlertTypes = new Set([
+      "invoice_overdue",
+      "invoice_unpaid",
+      "customer_credit_limit",
+      "customer_high_debt",
+      "inventory_out_of_stock",
+      "inventory_low_stock",
+      "maintenance_urgent",
+      "maintenance_overdue",
+      "rental_expired",
+      "rental_expiring_soon",
+      "expense_pending",
+    ]);
+    const isSystemGeneratedAlert = systemGeneratedAlertTypes.has(type);
     if (
-      isSystemSubscriptionAlert &&
+      (isSystemSubscriptionAlert || isSystemGeneratedAlert) &&
       normalizeOrganizationEmail(callerEmail) !== organizationEmail
     ) {
       throw new functions.https.HttpsError(
@@ -4923,6 +5000,17 @@ exports.sendOrganizationNotification = functions
     const allowedTypes = new Set([
       "subscription_expiring",
       "subscription_expired",
+      "invoice_overdue",
+      "invoice_unpaid",
+      "customer_credit_limit",
+      "customer_high_debt",
+      "inventory_out_of_stock",
+      "inventory_low_stock",
+      "maintenance_urgent",
+      "maintenance_overdue",
+      "rental_expired",
+      "rental_expiring_soon",
+      "expense_pending",
       "invoice_created",
       "invoice_updated",
       "invoice_deleted",
@@ -5039,6 +5127,17 @@ exports.sendOrganizationNotification = functions
     const requiredPermissions = {
       subscription_expiring: [],
       subscription_expired: [],
+      invoice_overdue: [],
+      invoice_unpaid: [],
+      customer_credit_limit: [],
+      customer_high_debt: [],
+      inventory_out_of_stock: [],
+      inventory_low_stock: [],
+      maintenance_urgent: [],
+      maintenance_overdue: [],
+      rental_expired: [],
+      rental_expiring_soon: [],
+      expense_pending: [],
       invoice_created: [
         "invoices_sales_manage",
         "invoices_purchase_manage",
@@ -5097,9 +5196,11 @@ exports.sendOrganizationNotification = functions
       subscription_expiring: [],
       subscription_expired: [],
     };
+    const isSystemAlert =
+      isSystemSubscriptionAlert || isSystemGeneratedAlert;
     const allowedPermissions = requiredPermissions[type];
     if (
-      !isSystemSubscriptionAlert &&
+      !isSystemAlert &&
       !canPerformActingNotificationAction(
         actorDoc.data(),
         authenticatedUserDoc.data(),
@@ -5141,6 +5242,17 @@ exports.sendOrganizationNotification = functions
       ],
     };
     const typePreferenceKey = {
+      invoice_overdue: "invoiceAlertOverdueEnabled",
+      invoice_unpaid: "invoiceAlertUnpaidEnabled",
+      customer_credit_limit: "customerAlertCreditLimitEnabled",
+      customer_high_debt: "customerAlertOverdueCreditEnabled",
+      inventory_out_of_stock: "inventoryAlertOutOfStockEnabled",
+      inventory_low_stock: "inventoryAlertLowStockEnabled",
+      maintenance_urgent: "maintenanceAlertUpcomingEnabled",
+      maintenance_overdue: "maintenanceAlertOverdueEnabled",
+      rental_expired: "rentalAlertOverdueEnabled",
+      rental_expiring_soon: "rentalAlertExpiringEnabled",
+      expense_pending: "expenses_alert_pending",
       invoice_created: "invoice_notify_new",
       invoice_updated: "invoice_notify_updated",
       invoice_deleted: "invoice_notify_deleted",
@@ -5196,7 +5308,7 @@ exports.sendOrganizationNotification = functions
       if (!isEnabled) return { sent: 0, message: "تنبيهات الاشتراك متوقفة" };
     }
     if (
-      !isSystemSubscriptionAlert &&
+      !isSystemAlert &&
       (!isSettingEnabled(notificationSettings, "enableNotifications", true) ||
         !isSettingEnabled(
           notificationSettings,
@@ -5207,6 +5319,17 @@ exports.sendOrganizationNotification = functions
       return { sent: 0, message: "إشعارات المؤسسة متوقفة" };
     }
     const sectionForType = {
+      invoice_overdue: "invoices",
+      invoice_unpaid: "invoices",
+      customer_credit_limit: "customers",
+      customer_high_debt: "customers",
+      inventory_out_of_stock: "inventory",
+      inventory_low_stock: "inventory",
+      maintenance_urgent: "maintenance",
+      maintenance_overdue: "maintenance",
+      rental_expired: "rentals",
+      rental_expiring_soon: "rentals",
+      expense_pending: "expenses",
       invoice_created: "invoices",
       invoice_updated: "invoices",
       invoice_deleted: "invoices",
@@ -5237,7 +5360,7 @@ exports.sendOrganizationNotification = functions
       subscription_renewed: "subscriptions",
     };
     const section = sectionForType[type];
-    if (!isSystemSubscriptionAlert) {
+    if (!isSystemAlert) {
       const sectionSettings = settingsByCategory[section] || {};
       const [masterKey, pushKey] = sectionKeys[section];
       const sectionMasterDefaults = {
@@ -5260,7 +5383,34 @@ exports.sendOrganizationNotification = functions
         return { sent: 0, message: "إشعارات هذا القسم متوقفة" };
       }
       const preferenceKey = typePreferenceKey[type];
+      const alertPreferenceTypes = new Set([
+        "invoice_overdue",
+        "invoice_unpaid",
+        "customer_credit_limit",
+        "customer_high_debt",
+        "inventory_out_of_stock",
+        "inventory_low_stock",
+        "maintenance_urgent",
+        "maintenance_overdue",
+        "rental_expired",
+        "rental_expiring_soon",
+        "expense_pending",
+      ]);
+      const preferenceSettings = alertPreferenceTypes.has(type)
+        ? sectionSettings
+        : notificationSettings;
       const preferenceDefaults = {
+        invoice_overdue: true,
+        invoice_unpaid: true,
+        customer_credit_limit: true,
+        customer_high_debt: true,
+        inventory_out_of_stock: true,
+        inventory_low_stock: true,
+        maintenance_urgent: true,
+        maintenance_overdue: true,
+        rental_expired: true,
+        rental_expiring_soon: true,
+        expense_pending: true,
         invoice_created: false,
         invoice_updated: false,
         invoice_deleted: false,
@@ -5293,7 +5443,7 @@ exports.sendOrganizationNotification = functions
       if (
         preferenceKey &&
         !isSettingEnabled(
-          notificationSettings,
+          preferenceSettings,
           preferenceKey,
           preferenceDefaults[type] ?? false,
         )
@@ -5310,14 +5460,40 @@ exports.sendOrganizationNotification = functions
       data: doc.data(),
     }));
     const excludedActorIds = new Set([authenticatedUserDoc.id]);
+    const userSettingsSnapshots = await Promise.all(
+      allUsers.map((user) =>
+        usersRef
+          .doc(user.id)
+          .collection("notification_settings")
+          .doc("settings")
+          .get(),
+      ),
+    );
+    const notificationPreferenceKey = typePreferenceKey[type];
+    const isPersonalizableSystemAlert =
+      isSystemAlert && !isSystemSubscriptionAlert;
     const optedOutUserIds = new Set(
       allUsers
-        .filter((user) => user.data.notificationEnabled === false)
+        .filter((user, index) => {
+          const userSettings = userSettingsSnapshots[index].exists
+            ? userSettingsSnapshots[index].data() || {}
+            : {};
+          return (
+            (!isSystemAlert && user.id === authenticatedUserDoc.id) ||
+            user.data.notificationEnabled === false ||
+            !isSettingEnabled(userSettings, "enableNotifications", true) ||
+            !isSettingEnabled(userSettings, "enablePushNotifications", true) ||
+            (notificationPreferenceKey &&
+              isPersonalizableSystemAlert &&
+              !isSettingEnabled(userSettings, notificationPreferenceKey, true))
+          );
+        })
         .map((user) => user.id),
     );
+    if (!isSystemAlert) optedOutUserIds.add(authenticatedUserDoc.id);
     const recipientPlayerIds = getRecipientPlayerIds(
       allUsers,
-      excludedActorIds,
+      isSystemAlert ? new Set() : excludedActorIds,
       optedOutUserIds,
     );
 
@@ -5359,7 +5535,16 @@ exports.sendOrganizationNotification = functions
     const scheduleAt =
       data?.scheduledAt instanceof admin.firestore.Timestamp
         ? data.scheduledAt.toDate()
-        : null;
+        : typeof data?.scheduledAt === "string" &&
+            Number.isFinite(Date.parse(data.scheduledAt))
+          ? new Date(data.scheduledAt)
+          : null;
+    if (scheduleAt && scheduleAt <= new Date()) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "وقت جدولة الإشعار يجب أن يكون في المستقبل",
+      );
+    }
     const scheduleKey =
       typeof data?.scheduleKey === "string"
         ? data.scheduleKey.slice(0, 180)

@@ -94,7 +94,8 @@ class SubscriptionSectionNotificationService {
     final settings = await SettingsService.getSubscriptionSettings();
     if (!(settings['subscriptionAlertsEnabled'] as bool? ?? false) ||
         !(settings['subscriptionAlertLocalEnabled'] as bool? ?? true) ||
-        !(userSettings['enableNotifications'] as bool? ?? true)) {
+        !(userSettings['enableNotifications'] as bool? ?? true) ||
+        !(userSettings['enablePushNotifications'] as bool? ?? true)) {
       await _cancelAllForSubscriptions(subscriptions);
       return;
     }
@@ -133,6 +134,7 @@ class SubscriptionSectionNotificationService {
       final daysRemaining = endDate.difference(today).inDays;
       if (subscription.status == 'expired' || daysRemaining < 0) {
         if (!(settings['subscriptionAlertExpiredEnabled'] as bool? ?? false) ||
+            !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
             ((userSettings['subscription_alert_expired'] as bool?) == false)) {
           continue;
         }
@@ -152,6 +154,7 @@ class SubscriptionSectionNotificationService {
 
       if (subscription.status != 'active' ||
           !(settings['subscriptionAlertRenewalEnabled'] as bool? ?? false) ||
+          !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
           ((userSettings['subscription_alert_expiring_soon'] as bool?) ==
               false)) {
         continue;

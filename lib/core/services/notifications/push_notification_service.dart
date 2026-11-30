@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../email/email_normalization_service.dart';
+import '../session_service.dart';
 import 'notification_delivery_service.dart';
 import 'notification_queue_service.dart';
 import 'one_signal_notification_service.dart';
@@ -31,8 +32,18 @@ class PushNotificationService {
     await OneSignalNotificationService.initialize();
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return false;
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUid = switchedUser?['id']?.toString();
+    final effectiveUid = switchedUid?.isNotEmpty == true
+        ? switchedUid!
+        : user.uid;
+    final notificationSettings = await SettingsService.getNotificationSettings();
+    if (!(notificationSettings['enableNotifications'] as bool? ?? false) ||
+        !(notificationSettings['enablePushNotifications'] as bool? ?? false)) {
+      return false;
+    }
     final subscriptionId =
-        await OneSignalNotificationService.getCurrentUserPlayerId(user.uid);
+        await OneSignalNotificationService.getCurrentUserPlayerId(effectiveUid);
     if (subscriptionId == null || subscriptionId.isEmpty) {
       throw StateError('لم يتم تسجيل اشتراك الجهاز في OneSignal');
     }
@@ -60,6 +71,12 @@ class PushNotificationService {
     String section, {
     String? uid,
   }) async {
+    final globalSettings = await SettingsService.getNotificationSettings();
+    if (!(globalSettings['enableNotifications'] as bool? ?? false) ||
+        !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
+      return false;
+    }
+
     // ✅ فحص إعدادات الإشعارات الشخصية للمستخدم الحالي أولاً
     if (uid != null) {
       final userSettings = await SettingsService.getUserNotificationSettings(
@@ -67,7 +84,9 @@ class PushNotificationService {
       );
       final notificationsEnabled =
           userSettings['enableNotifications'] as bool? ?? true;
-      if (!notificationsEnabled) return false;
+      final pushEnabled =
+          userSettings['enablePushNotifications'] as bool? ?? true;
+      if (!notificationsEnabled || !pushEnabled) return false;
 
       final typeKey = switch (section) {
         'invoices' => 'invoice_notify_new',
@@ -84,9 +103,6 @@ class PushNotificationService {
         if (typeEnabled != null && !typeEnabled) return false;
       }
     }
-
-    final notificationSettings =
-        await SettingsService.getNotificationSettings();
 
     final sectionSettings = switch (section) {
       'invoices' => await SettingsService.getInvoiceSettings(),
@@ -135,6 +151,12 @@ class PushNotificationService {
     String type, {
     String? uid,
   }) async {
+    final globalSettings = await SettingsService.getNotificationSettings();
+    if (!(globalSettings['enableNotifications'] as bool? ?? false) ||
+        !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
+      return false;
+    }
+
     // ✅ فحص إعدادات الإشعارات الشخصية للمستخدم الحالي أولاً
     if (uid != null) {
       final userSettings = await SettingsService.getUserNotificationSettings(
@@ -142,37 +164,50 @@ class PushNotificationService {
       );
       final notificationsEnabled =
           userSettings['enableNotifications'] as bool? ?? true;
-      if (!notificationsEnabled) return false;
+      final pushEnabled =
+          userSettings['enablePushNotifications'] as bool? ?? true;
+      if (!notificationsEnabled || !pushEnabled) return false;
 
       final typeKey = switch (type) {
-        'invoice_created' ||
-        'invoice_updated' ||
-        'invoice_deleted' ||
-        'invoice_paid' ||
-        'invoice_cash' => 'invoice_notify_new',
-        'inventory_product_created' ||
-        'inventory_product_deleted' ||
-        'inventory_quantity_updated' => 'inventory_notify_new',
-        'customer_created' ||
-        'customer_updated' ||
-        'customer_deleted' ||
-        'customer_zero_balance' ||
-        'customer_cash_invoice' => 'customer_notify_new',
-        'maintenance_created' ||
-        'maintenance_updated' ||
-        'maintenance_deleted' ||
-        'maintenance_completed' => 'maintenance_notify_new',
-        'rental_created' ||
-        'rental_updated' ||
-        'rental_deleted' ||
-        'rental_returned' => 'rental_notify_new',
-        'expense_created' ||
-        'expense_updated' ||
-        'expense_deleted' => 'expenses_notify_new',
-        'subscription_created' ||
-        'subscription_updated' ||
-        'subscription_deleted' ||
-        'subscription_renewed' => 'subscription_notify_new',
+        'invoice_overdue' => 'invoiceAlertOverdueEnabled',
+        'invoice_unpaid' => 'invoiceAlertUnpaidEnabled',
+        'customer_credit_limit' => 'customerAlertCreditLimitEnabled',
+        'customer_high_debt' => 'customerAlertHighDebtEnabled',
+        'inventory_out_of_stock' => 'inventoryAlertOutOfStockEnabled',
+        'inventory_low_stock' => 'inventoryAlertLowStockEnabled',
+        'maintenance_urgent' => 'maintenanceAlertUpcomingEnabled',
+        'maintenance_overdue' => 'maintenanceAlertOverdueEnabled',
+        'rental_expired' => 'rentalAlertOverdueEnabled',
+        'rental_expiring_soon' => 'rentalAlertExpiringEnabled',
+        'expense_pending' => 'expenses_alert_pending',
+        'invoice_created' => 'invoice_notify_new',
+        'invoice_updated' => 'invoice_notify_updated',
+        'invoice_deleted' => 'invoice_notify_deleted',
+        'invoice_paid' => 'invoice_notify_paid',
+        'invoice_cash' => 'invoice_notify_cash',
+        'inventory_product_created' => 'inventory_notify_new',
+        'inventory_product_deleted' => 'inventory_notify_deleted',
+        'inventory_quantity_updated' => 'inventory_notify_quantity_update',
+        'customer_created' => 'customer_notify_new',
+        'customer_updated' => 'customer_notify_updated',
+        'customer_deleted' => 'customer_notify_deleted',
+        'customer_zero_balance' => 'customer_notify_zero_balance',
+        'customer_cash_invoice' => 'customer_notify_cash_invoice',
+        'maintenance_created' => 'maintenance_notify_new',
+        'maintenance_updated' => 'maintenance_notify_updated',
+        'maintenance_deleted' => 'maintenance_notify_deleted',
+        'maintenance_completed' => 'maintenance_notify_completed',
+        'rental_created' => 'rental_notify_new',
+        'rental_updated' => 'rental_notify_updated',
+        'rental_deleted' => 'rental_notify_deleted',
+        'rental_returned' => 'rental_notify_returned',
+        'expense_created' => 'expenses_notify_new',
+        'expense_updated' => 'expenses_notify_updated',
+        'expense_deleted' => 'expenses_notify_deleted',
+        'subscription_created' => 'subscription_notify_new',
+        'subscription_updated' => 'subscription_notify_updated',
+        'subscription_deleted' => 'subscription_notify_deleted',
+        'subscription_renewed' => 'subscription_notify_renewed',
         _ => null,
       };
       if (typeKey != null) {
@@ -182,28 +217,41 @@ class PushNotificationService {
     }
 
     final sectionKey = switch (type) {
+      'invoice_overdue' ||
+      'invoice_unpaid' ||
       'invoice_created' ||
       'invoice_updated' ||
       'invoice_deleted' ||
       'invoice_paid' ||
       'invoice_cash' => 'invoices',
+      'inventory_out_of_stock' ||
+      'inventory_low_stock' ||
       'inventory_product_created' ||
       'inventory_product_deleted' ||
       'inventory_quantity_updated' => 'inventory',
+      'customer_credit_limit' ||
+      'customer_high_debt' ||
       'customer_created' ||
       'customer_updated' ||
       'customer_deleted' ||
       'customer_zero_balance' ||
       'customer_cash_invoice' => 'customers',
+      'maintenance_urgent' ||
+      'maintenance_overdue' ||
       'maintenance_created' ||
       'maintenance_updated' ||
       'maintenance_deleted' ||
       'maintenance_completed' => 'maintenance',
+      'rental_expired' ||
+      'rental_expiring_soon' ||
       'rental_created' ||
       'rental_updated' ||
       'rental_deleted' ||
       'rental_returned' => 'rentals',
-      'expense_created' || 'expense_updated' || 'expense_deleted' => 'expenses',
+      'expense_pending' ||
+      'expense_created' ||
+      'expense_updated' ||
+      'expense_deleted' => 'expenses',
       'subscription_created' ||
       'subscription_updated' ||
       'subscription_deleted' ||
@@ -245,6 +293,17 @@ class PushNotificationService {
       _ => '',
     };
     final typeKey = switch (type) {
+      'invoice_overdue' => 'invoiceAlertOverdueEnabled',
+      'invoice_unpaid' => 'invoiceAlertUnpaidEnabled',
+      'customer_credit_limit' => 'customerAlertCreditLimitEnabled',
+      'customer_high_debt' => 'customerAlertOverdueCreditEnabled',
+      'inventory_out_of_stock' => 'inventoryAlertOutOfStockEnabled',
+      'inventory_low_stock' => 'inventoryAlertLowStockEnabled',
+      'maintenance_urgent' => 'maintenanceAlertUpcomingEnabled',
+      'maintenance_overdue' => 'maintenanceAlertOverdueEnabled',
+      'rental_expired' => 'rentalAlertOverdueEnabled',
+      'rental_expiring_soon' => 'rentalAlertExpiringEnabled',
+      'expense_pending' => 'expenses_alert_pending',
       'invoice_created' => 'invoice_notify_new',
       'invoice_updated' => 'invoice_notify_updated',
       'invoice_deleted' => 'invoice_notify_deleted',
@@ -316,6 +375,11 @@ class PushNotificationService {
     }
     final user = FirebaseAuth.instance.currentUser;
     if (user == null || user.email == null) return;
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUid = switchedUser?['id']?.toString();
+    final effectiveUid = switchedUid?.isNotEmpty == true
+        ? switchedUid!
+        : user.uid;
     final deviceId = await _getCurrentDeviceId();
     final orgEmail = user.email!;
     final notifId = notificationId?.toString() ?? '$title:$message';
@@ -330,7 +394,7 @@ class PushNotificationService {
           await NotificationQueueService.hasUserReceived(
             orgEmail: orgEmail,
             notificationId: notifId,
-            userId: user.uid,
+            userId: effectiveUid,
           );
     } on FirebaseException catch (error) {
       if (error.code != 'not-found') rethrow;
@@ -349,12 +413,12 @@ class PushNotificationService {
       orgEmail: orgEmail,
       notificationId: notifId,
       deviceId: deviceId,
-      userId: user.uid,
+      userId: effectiveUid,
     );
     await NotificationQueueService.recordUserReceipt(
       orgEmail: orgEmail,
       notificationId: notifId,
-      userId: user.uid,
+      userId: effectiveUid,
       deviceId: deviceId,
     );
   }
@@ -374,6 +438,11 @@ class PushNotificationService {
     }
     final user = FirebaseAuth.instance.currentUser;
     if (user == null || user.email == null) return false;
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUid = switchedUser?['id']?.toString();
+    final effectiveUid = switchedUid?.isNotEmpty == true
+        ? switchedUid!
+        : user.uid;
     final deviceId = await _getCurrentDeviceId();
     final orgEmail = user.email!;
     final id =
@@ -391,7 +460,7 @@ class PushNotificationService {
           await NotificationQueueService.hasUserReceived(
             orgEmail: orgEmail,
             notificationId: notifId,
-            userId: user.uid,
+            userId: effectiveUid,
           );
     } on FirebaseException catch (error) {
       if (error.code != 'not-found') rethrow;
@@ -413,12 +482,12 @@ class PushNotificationService {
       orgEmail: orgEmail,
       notificationId: notifId,
       deviceId: deviceId,
-      userId: user.uid,
+      userId: effectiveUid,
     );
     await NotificationQueueService.recordUserReceipt(
       orgEmail: orgEmail,
       notificationId: notifId,
-      userId: user.uid,
+      userId: effectiveUid,
       deviceId: deviceId,
     );
     return true;
@@ -526,22 +595,26 @@ class PushNotificationService {
     if (user == null || user.email == null) return;
     final emailService = EmailNormalizationService();
     final normalizedEmail = emailService.normalize(user.email!);
+    final effectiveUid = uid ?? user.uid;
+    final notificationData = <String, String>{
+      for (final entry in (data ?? const <String, String>{}).entries)
+        entry.key: entry.value,
+      'organization_email': normalizedEmail,
+    };
 
-    await FirebaseFirestore.instance
-        .collection(normalizedEmail)
-        .doc('notifications')
-        .collection('queue')
-        .add({
-          'title': title,
-          'body': body,
-          'type': type,
-          'scheduledAt': scheduledAt,
-          'organizationEmail': normalizedEmail,
-          'data': data ?? {},
-          'createdAt': DateTime.now().toUtc(),
-          'status': 'pending',
-          if (uid != null) ...{'uid': uid},
-        });
+    // Deliver via the authenticated server callable. The old Firestore queue
+    // had no deployed worker, so these reminders stayed pending indefinitely.
+    await OneSignalNotificationService.sendOrganizationNotification(
+      organizationEmail: normalizedEmail,
+      title: title,
+      body: body,
+      type: type,
+      actorEmail: user.email!,
+      data: notificationData,
+      scheduledDate: scheduledAt.isAfter(DateTime.now()) ? scheduledAt : null,
+      ignoreUserSettings: false,
+    );
+    if (effectiveUid.isEmpty) return;
   }
 
   static Future<String> _getCurrentDeviceId() async {

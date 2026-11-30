@@ -66,10 +66,9 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
   bool _notifyCashInvoiceAndClearance = false;
   bool _notifyCustomerUpdated = false;
   bool _alertCreditLimit = false;
-  bool _alertHighDebt = false;
 
-  // تكرار تذكير ديون العملاء (يومي، أسبوعي، شهري، لا شيء)
-  String _customerDebtReminderFrequency = 'daily';
+  // حالة تنبيه ديون العملاء: disabled, once, daily, weekly, monthly
+  String _customerDebtAlertMode = 'disabled';
 
   @override
   void initState() {
@@ -139,11 +138,10 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
                 (userSettings['customer_notify_zero_balance'] as bool? ?? false);
             _notifyCustomerUpdated = userSettings['customer_notify_updated'] as bool? ?? false;
             _alertCreditLimit = userSettings['customer_alert_credit_limit'] as bool? ?? false;
-            _alertHighDebt = userSettings['customer_alert_high_debt'] as bool? ?? false;
 
-            // تحميل تكرار تذكير ديون العملاء
-            _customerDebtReminderFrequency =
-                userSettings['customer_debt_reminder'] as String? ?? 'daily';
+            // تحميل حالة تنبيه ديون العملاء
+            _customerDebtAlertMode =
+                userSettings['customer_debt_alert_mode'] as String? ?? 'disabled';
 
             // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
             final personalReminderDays =
@@ -239,16 +237,12 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
         'customer_alert_credit_limit',
         _alertCreditLimit,
       );
-      await SettingsService.setNotificationTypeEnabled(
-        'customer_alert_high_debt',
-        _alertHighDebt,
-      );
 
-      // حفظ تكرار تذكير ديون العملاء في الإعدادات الشخصية
+      // حفظ حالة تنبيه ديون العملاء في الإعدادات الشخصية
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null) {
         await SettingsService.saveUserNotificationSettings(uid, {
-          'customer_debt_reminder': _customerDebtReminderFrequency,
+          'customer_debt_alert_mode': _customerDebtAlertMode,
         });
       }
 
@@ -522,6 +516,7 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
       _sendBirthdayGreetings = true;
       _sendPromotionalOffers = true;
       _maxPromotionsPerMonth = 4;
+      _customerDebtAlertMode = 'disabled';
     });
   }
 
@@ -806,17 +801,11 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
                 (value) => setState(() => _alertCreditLimit = value),
                 Icons.warning_amber_rounded,
               ),
-              _buildSwitchTile(
-                'تنبيه الديون المرتفعة',
-                'تذكير دوري بالعملاء الذين لديهم ديون متراكمة',
-                _alertHighDebt,
-                (value) => setState(() => _alertHighDebt = value),
-                Icons.account_balance,
-              ),
-              _buildReminderFrequencyTile(
-                'customer_debt_reminder',
-                'تكرار تذكير ديون العملاء',
-                'اختر مدة التذكير بالعملاء الذين لديهم ديون',
+              SizedBox(height: 14.h),
+              // تكرار تذكير ديون العملاء (معطل = غير مفعل، أي قيمة أخرى = مفعل تلقائياً)
+              _buildExpiryAlertModeTile(
+                'تذكير ديون العملاء',
+                'اختر كيفية إرسال تذكير ديون العملاء',
               ),
             ],
           ),
@@ -1030,13 +1019,14 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
     );
   }
 
-  Widget _buildReminderFrequencyTile(String sectionKey, String title, String subtitle) {
-    final current = _customerDebtReminderFrequency;
+  Widget _buildExpiryAlertModeTile(String title, String subtitle) {
+    final current = _customerDebtAlertMode;
     final items = const [
+      {'label': 'معطل', 'value': 'disabled'},
+      {'label': 'مرة واحدة فقط', 'value': 'once'},
       {'label': 'يومياً', 'value': 'daily'},
       {'label': 'أسبوعياً', 'value': 'weekly'},
       {'label': 'شهراً', 'value': 'monthly'},
-      {'label': 'لا شيء', 'value': 'none'},
     ];
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
@@ -1057,7 +1047,7 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
           value: e['value'],
           child: Text(e['label'] as String, style: const TextStyle(fontSize: 13)),
         )).toList(),
-        onChanged: (val) => setState(() => _customerDebtReminderFrequency = val ?? 'daily'),
+        onChanged: (val) => setState(() => _customerDebtAlertMode = val ?? 'disabled'),
       ),
     );
   }

@@ -12,7 +12,6 @@ import '../../../../core/theme/assyrian_theme.dart';
 import '../../../../../core/widgets/app_header.dart';
 import '../../../../../core/widgets/loading_widget.dart';
 import '../../../../../core/widgets/module_enable_toggle.dart';
-import '../../../../../core/widgets/reminder_frequency_tile.dart';
 
 /// صفحة إعدادات قسم المصروفات
 class ExpensesSettingsPage extends StatefulWidget {
@@ -64,12 +63,13 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
   bool _enableCostCenterReporting = true;
   bool _enableVendorAnalysis = true;
 
-  // إشعارات وتنبيهات قسم المصروفات (معطلة افتراضياً: false)
+// إشعارات وتنبيهات قسم المصروفات (معطلة افتراضياً: false)
   bool _notifyNewExpense = false;
   bool _notifyUpdatedExpense = false;
   bool _notifyDeletedExpense = false;
-  bool _alertPendingExpense = false;
-  String _expensesReminderFrequency = 'daily';
+
+  // حالة تذكير المصروفات المعلقة: disabled, once, daily, weekly, monthly
+  String _expensesReminderMode = 'disabled';
 
   @override
   void initState() {
@@ -160,10 +160,10 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
                 userSettings['expenses_notify_updated'] as bool? ?? false;
             _notifyDeletedExpense =
                 userSettings['expenses_notify_deleted'] as bool? ?? false;
-            _alertPendingExpense =
-                userSettings['expenses_alert_pending'] as bool? ?? false;
-            _expensesReminderFrequency =
-                userSettings['expenses_pending_reminder'] as String? ?? 'daily';
+
+            // تحميل حالة تذكير المصروفات المعلقة
+            _expensesReminderMode =
+                userSettings['expenses_alert_pending_mode'] as String? ?? 'disabled';
 
             // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
             final personalReminderDays =
@@ -253,18 +253,20 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
         'expenses_notify_deleted',
         _notifyDeletedExpense,
       );
-      await SettingsService.setNotificationTypeEnabled(
-        'expenses_alert_pending',
-        _alertPendingExpense,
-      );
+
+      // حفظ حالة تذكير المصروفات المعلقة في الإعدادات الشخصية
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null) {
+        await SettingsService.saveUserNotificationSettings(uid, {
+          'expenses_alert_pending_mode': _expensesReminderMode,
+        });
+      }
 
       // ✅ حفظ أيام التنبيه والتذكير في الإعدادات الشخصية لكل مستخدم
-      final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null) {
         await SettingsService.saveUserNotificationSettings(uid, {
           'reminderDaysBefore': _reminderDaysBefore,
           'warningDays': _expensesWarningDays,
-          'expenses_pending_reminder': _expensesReminderFrequency,
         });
       }
 
@@ -540,7 +542,7 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
       _notifyNewExpense = false;
       _notifyUpdatedExpense = false;
       _notifyDeletedExpense = false;
-      _alertPendingExpense = false;
+      _expensesReminderMode = 'disabled';
     });
   }
 
@@ -680,19 +682,9 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
                 (value) => setState(() => _notifyDeletedExpense = value),
                 Icons.delete,
               ),
-              _buildSwitchTile(
-                'تنبيه المصروفات المعلقة',
-                'تنبيه بالمصروفات التي بانتظار المراجعة والاعتماد',
-                _alertPendingExpense,
-                (value) => setState(() => _alertPendingExpense = value),
-                Icons.hourglass_top,
-              ),
-              ReminderFrequencyTile(
-                value: _expensesReminderFrequency,
-                title: 'تكرار تذكير المصروفات المعلقة',
-                subtitle: 'اختر مدة التذكير بالمصروفات بانتظار المراجعة',
-                onChanged: (value) =>
-                    setState(() => _expensesReminderFrequency = value),
+              _buildExpiryAlertModeTile(
+                'تذكير المصروفات المعلقة',
+                'اختر كيفية إرسال تذكير المصروفات بانتظار المراجعة',
               ),
             ],
           ),
@@ -1127,6 +1119,39 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildExpiryAlertModeTile(String title, String subtitle) {
+    final current = _expensesReminderMode;
+    final items = const [
+      {'label': 'معطل', 'value': 'disabled'},
+      {'label': 'مرة واحدة فقط', 'value': 'once'},
+      {'label': 'يومياً', 'value': 'daily'},
+      {'label': 'أسبوعياً', 'value': 'weekly'},
+      {'label': 'شهراً', 'value': 'monthly'},
+    ];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      decoration: BoxDecoration(
+        color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
+        border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: DropdownButtonFormField<String>(
+        initialValue: current,
+        decoration: InputDecoration(
+          labelText: title,
+          hintText: subtitle,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+        ),
+        items: items.map((e) => DropdownMenuItem<String>(
+          value: e['value'],
+          child: Text(e['label'] as String, style: const TextStyle(fontSize: 13)),
+        )).toList(),
+        onChanged: (val) => setState(() => _expensesReminderMode = val ?? 'disabled'),
       ),
     );
   }

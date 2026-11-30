@@ -109,6 +109,7 @@ class SectionNotificationSupport {
     String notificationKey,
     Map<String, int> shown,
   ) async {
+    if (!await _isOrganizationPushEnabled()) return false;
     final lastShown = shown[notificationKey];
     if (lastShown == null) return true;
 
@@ -150,6 +151,8 @@ class SectionNotificationSupport {
       final notificationsEnabled =
           settings['enableNotifications'] as bool? ?? true;
       if (checkUserMaster && !notificationsEnabled) return false;
+      final pushEnabled = settings['enablePushNotifications'] as bool? ?? true;
+      if (checkUserMaster && !pushEnabled) return false;
       final typeEnabled = settings[notificationType] as bool?;
       if (typeEnabled == false) return false;
     }
@@ -167,10 +170,12 @@ class SectionNotificationSupport {
         final userSettings = await SettingsService.getUserNotificationSettings(
           user.uid,
         );
-        if (!(userSettings['enableNotifications'] as bool? ?? true)) {
+        if (!(userSettings['enableNotifications'] as bool? ?? true) ||
+            !(userSettings['enablePushNotifications'] as bool? ?? true)) {
           return false;
         }
       }
+ if (!await _isOrganizationPushEnabled()) return false;
       final settings = switch (sectionKey) {
         'invoices' => await SettingsService.getInvoiceSettings(),
         'inventory' => await SettingsService.getInventorySettings(),
@@ -195,6 +200,14 @@ class SectionNotificationSupport {
     } on Exception {
       return false;
     }
+  }
+
+
+
+  static Future<bool> _isOrganizationPushEnabled() async {
+    final settings = await SettingsService.getNotificationSettings();
+    return (settings['enableNotifications'] as bool? ?? false) &&
+        (settings['enablePushNotifications'] as bool? ?? false);
   }
 
   static Future<void> clearSectionNotifications(String sectionKey) async {

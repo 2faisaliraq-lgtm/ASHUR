@@ -6,8 +6,8 @@ import '../section_notification_service.dart';
 import '../../settings_service.dart';
 import 'section_notification_support.dart';
 
-class ExpenseSectionNotificationService {
-  ExpenseSectionNotificationService._();
+class ExpenseNotificationService {
+  ExpenseNotificationService._();
 
   static Future<void> checkAndNotify(List<ExpenseEntity> expenses) async {
     if (!await SectionNotificationSupport.isSectionEnabled('expenses')) return;
@@ -32,6 +32,7 @@ class ExpenseSectionNotificationService {
         continue;
       }
       await PushNotificationService.showLocalExpenseAlert(
+        type: 'expenses_alert_pending',
         title: '💰 تنبيه مصروفات معلقة',
         message:
             'المصروف "${expense.title}" بمبلغ ${expense.amount.toStringAsFixed(0)} د.ع بانتظار المراجعة والاعتماد',
@@ -56,6 +57,7 @@ class ExpenseSectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalExpenseAlert(
+      type: 'expenses_notify_new',
       title: '💵 تسجيل سند صرف',
       message:
           'تم تسجيل مصروف جديد "${expense.title}" بمبلغ ${expense.amount.toStringAsFixed(0)} د.ع',
@@ -65,17 +67,6 @@ class ExpenseSectionNotificationService {
       ),
     );
   }
-}
-
-/// جذر توافق backward للمصروفات — يُعادل ExpenseSectionNotificationService.
-class ExpenseNotificationService {
-  ExpenseNotificationService._();
-
-  static Future<void> checkAndNotify(List<ExpenseEntity> expenses) =>
-      ExpenseSectionNotificationService.checkAndNotify(expenses);
-
-  static Future<void> notifyNew(ExpenseEntity expense) =>
-      ExpenseSectionNotificationService.notifyNew(expense);
 
   static Future<void> _sendOrgNotification({
     required String organizationEmail,
@@ -90,8 +81,7 @@ class ExpenseNotificationService {
           'expenses',
         );
     if (!isSectionEnabled) return;
-    final isTypeEnabled =
-        await SettingsService.isNotificationTypeEnabled(type);
+    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
     if (!isTypeEnabled) return;
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,

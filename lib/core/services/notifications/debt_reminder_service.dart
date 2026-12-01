@@ -51,7 +51,7 @@ class DebtReminderService {
         return; // التذكير معطل
       }
 
-      final minimumDebt = (reminderSettings['minimumDebt'] ?? 100.0) as double;
+      final minimumDebt = (reminderSettings['minimumDebt'] ?? 100.0).toDouble();
 
       // جلب جميع العملاء المدينين
       final customersSnapshot = await _firestore
@@ -186,8 +186,8 @@ class DebtReminderService {
       totalPurchases: (mapData['totalPurchases'] ?? 0).toDouble(),
       totalDebt: (mapData['totalDebt'] ?? 0).toDouble(),
       status: mapData['status'] ?? 'active',
-      createdAt: (mapData['createdAt'] as Timestamp).toDate(),
-      updatedAt: (mapData['updatedAt'] as Timestamp).toDate(),
+      createdAt: _toDate(mapData['createdAt']),
+      updatedAt: _toDate(mapData['updatedAt']),
       invoiceIds:
           (mapData['invoiceIds'] as List<dynamic>?)
               ?.map((e) => e.toString())
@@ -211,7 +211,7 @@ class DebtReminderService {
       customerName: data['customerName'] ?? '',
       customerPhone: data['customerPhone'] ?? '',
       customerId: data['customerId'] ?? '',
-      invoiceDate: (data['invoiceDate'] as Timestamp).toDate(),
+      invoiceDate: _toDate(data['invoiceDate']),
       totalAmount: (data['totalAmount'] ?? 0).toDouble(),
       paidAmount: (data['paidAmount'] ?? 0).toDouble(),
       remainingAmount: (data['remainingAmount'] ?? 0).toDouble(),
@@ -219,9 +219,22 @@ class DebtReminderService {
       type: data['type'] ?? 'sales',
       items: const [],
       organizationEmail: data['organizationEmail'] ?? '',
-      createdAt: (data['createdAt'] as Timestamp).toDate(),
-      updatedAt: (data['updatedAt'] as Timestamp).toDate(),
+      createdAt: _toDate(data['createdAt']),
+      updatedAt: _toDate(data['updatedAt']),
       createdBy: data['createdBy'] ?? '',
     );
+  }
+
+  /// تحويل قيمة Firestore إلى DateTime بشكل آمن
+  static DateTime _toDate(dynamic value) {
+    if (value == null) return DateTime.now();
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) {
+      final parsed = DateTime.tryParse(value);
+      if (parsed != null) return parsed;
+    }
+    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
+    return DateTime.now();
   }
 }

@@ -6,8 +6,8 @@ import '../section_badge_service.dart';
 import '../section_notification_service.dart';
 import 'section_notification_support.dart';
 
-class CustomerSectionNotificationService {
-  CustomerSectionNotificationService._();
+class CustomerNotificationService {
+  CustomerNotificationService._();
 
   static Future<void> checkAndNotify(List<CustomerEntity> customers) async {
     if (!await SectionNotificationSupport.isSectionEnabled('customers')) return;
@@ -48,6 +48,9 @@ class CustomerSectionNotificationService {
           true;
       if (!enabled || !sectionEnabled) continue;
       await PushNotificationService.showLocalCustomerAlert(
+        type: exceeded
+            ? 'customer_alert_credit_limit'
+            : 'customer_alert_high_debt',
         title: exceeded ? '⚠️ تجاوز حد الائتمان' : '👤 تنبيه ديون عميل',
         message: exceeded
             ? 'العميل "${customer.name}" تجاوز حد الائتمان (${limit.toStringAsFixed(0)}). إجمالي الدين: ${customer.totalDebt.toStringAsFixed(0)} د.ع'
@@ -77,6 +80,7 @@ class CustomerSectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalCustomerAlert(
+      type: 'customer_notify_new',
       title: '👤 تسجيل عميل جديد',
       message: 'تمت إضافة العميل "${customer.name}" بنجاح إلى سجل العملاء',
       notificationId: SectionNotificationSupport.generateId(
@@ -98,6 +102,7 @@ class CustomerSectionNotificationService {
     }
     if (SectionNotificationSupport.isCurrentUserCreator(createdBy)) return;
     await PushNotificationService.showLocalCustomerAlert(
+      type: 'customer_notify_zero_balance',
       title: '🎉 تصفير حساب عميل',
       message:
           'تم تسديد كامل ديون العميل "${customer.name}" وأصبح رصيد حسابه 0.00 د.ع',
@@ -121,6 +126,7 @@ class CustomerSectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalCustomerAlert(
+      type: 'customer_notify_updated',
       title: '✏️ تعديل بيانات عميل',
       message:
           'تم تحديث بيانات العميل "${customer.name}" (الدين الحالي: ${customer.totalDebt.toStringAsFixed(0)} د.ع)',
@@ -145,6 +151,7 @@ class CustomerSectionNotificationService {
     }
     final limit = customer.creditLimit ?? 0;
     await PushNotificationService.showLocalCustomerAlert(
+      type: 'customer_alert_credit_limit',
       title: '🚨 تجاوز حد الائتمان',
       message:
           'العميل "${customer.name}" تجاوز سقف الائتمان المسموح (${limit.toStringAsFixed(0)} د.ع). الدين الحالي: ${customer.totalDebt.toStringAsFixed(0)} د.ع',
@@ -154,50 +161,6 @@ class CustomerSectionNotificationService {
       ),
     );
   }
-}
-
-/// جذر توافق backward للعميل — يُعادل CustomerSectionNotificationService.
-class CustomerNotificationService {
-  CustomerNotificationService._();
-
-  static Future<void> checkAndNotify(List<CustomerEntity> customers) =>
-      CustomerSectionNotificationService.checkAndNotify(customers);
-
-  static Future<void> notifyNew(
-    CustomerEntity customer, {
-    String? createdBy,
-  }) =>
-      CustomerSectionNotificationService.notifyNew(
-        customer,
-        createdBy: createdBy,
-      );
-
-  static Future<void> notifyZeroBalance(
-    CustomerEntity customer, {
-    String? createdBy,
-  }) =>
-      CustomerSectionNotificationService.notifyZeroBalance(
-        customer,
-        createdBy: createdBy,
-      );
-
-  static Future<void> notifyUpdated(
-    CustomerEntity customer, {
-    String? createdBy,
-  }) =>
-      CustomerSectionNotificationService.notifyUpdated(
-        customer,
-        createdBy: createdBy,
-      );
-
-  static Future<void> notifyCreditLimitExceeded(
-    CustomerEntity customer, {
-    String? createdBy,
-  }) =>
-      CustomerSectionNotificationService.notifyCreditLimitExceeded(
-        customer,
-        createdBy: createdBy,
-      );
 
   static Future<void> _sendOrgNotification({
     required String organizationEmail,
@@ -212,8 +175,7 @@ class CustomerNotificationService {
           'customers',
         );
     if (!isSectionEnabled) return;
-    final isTypeEnabled =
-        await SettingsService.isNotificationTypeEnabled(type);
+    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
     if (!isTypeEnabled) return;
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,

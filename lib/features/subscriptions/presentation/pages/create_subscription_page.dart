@@ -683,6 +683,8 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
         calculatedEndDate = _addMonths(_startDate!, 1);
     }
 
+    calculatedEndDate = calculatedEndDate.subtract(const Duration(days: 1));
+
     if (!_isEndDateManual) {
       _endDate = calculatedEndDate;
     }

@@ -79,9 +79,7 @@ class NotificationForegroundService with WidgetsBindingObserver {
       _checkSection(orgEmail, _checkExpenses),
       _checkSection(orgEmail, _checkSubscriptions),
     ]);
-    if (results.every((success) => success)) {
-      _lastCheck = DateTime.now();
-    }
+    _lastCheck = DateTime.now();
   }
 
   static Future<bool> _checkSection(

@@ -5,8 +5,8 @@ import '../push_notification_service.dart';
 import '../section_notification_service.dart';
 import 'section_notification_support.dart';
 
-class InvoiceSectionNotificationService {
-  InvoiceSectionNotificationService._();
+class InvoiceNotificationService {
+  InvoiceNotificationService._();
 
   static Future<void> notifyNew(InvoiceEntity invoice) async {
     if (!await SectionNotificationSupport.isNotificationEnabled(
@@ -16,6 +16,7 @@ class InvoiceSectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalInvoiceAlert(
+      type: 'invoice_notify_new',
       title: '📄 فاتورة جديدة',
       message:
           'تم إصدار فاتورة جديدة للعميل ${invoice.customerName} بمبلغ ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
@@ -34,6 +35,7 @@ class InvoiceSectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalInvoiceAlert(
+      type: 'invoice_notify_paid',
       title: '✅ تم سداد الفاتورة بالكامل',
       message:
           'تم سداد فاتورة العميل ${invoice.customerName} بالكامل. المبلغ الإجمالي: ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
@@ -52,6 +54,7 @@ class InvoiceSectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalInvoiceAlert(
+      type: 'invoice_notify_updated',
       title: '✏️ تعديل فاتورة',
       message:
           'تم تحديث بيانات فاتورة العميل ${invoice.customerName}. المتبقي الحالي: ${invoice.remainingAmount.toStringAsFixed(0)} د.ع',
@@ -68,7 +71,6 @@ class InvoiceSectionNotificationService {
     required String transactionType,
     String? createdBy,
   }) async {
-    if (!await SectionNotificationSupport.isSectionEnabled('invoices')) return;
     final customerEnabled =
         await SectionNotificationSupport.isNotificationEnabled(
           'customers',
@@ -81,7 +83,22 @@ class InvoiceSectionNotificationService {
         );
     if (!customerEnabled && !invoiceEnabled) return;
 
+    if (!invoiceEnabled && customerEnabled) {
+      await PushNotificationService.showLocalCustomerAlert(
+        type: 'customer_notify_cash_invoice',
+        title: '💵 فاتورة نقدية',
+        message:
+            'تم إنشاء فاتورة نقدية للعميل $customerName بقيمة ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
+        notificationId: SectionNotificationSupport.generateId(
+          invoice.id,
+          'cash_inv',
+        ),
+      );
+      return;
+    }
+
     await PushNotificationService.showLocalInvoiceAlert(
+      type: 'invoice_notify_cash',
       title: '💵 فاتورة نقدية',
       message:
           'تم إنشاء فاتورة نقدية للعميل $customerName بقيمة ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
@@ -91,33 +108,6 @@ class InvoiceSectionNotificationService {
       ),
     );
   }
-}
-
-/// جذر توافق backward للفواتير — يُعادل InvoiceSectionNotificationService.
-class InvoiceNotificationService {
-  InvoiceNotificationService._();
-
-  static Future<void> notifyNew(InvoiceEntity invoice) =>
-      InvoiceSectionNotificationService.notifyNew(invoice);
-
-  static Future<void> notifyFullyPaid(InvoiceEntity invoice) =>
-      InvoiceSectionNotificationService.notifyFullyPaid(invoice);
-
-  static Future<void> notifyUpdated(InvoiceEntity invoice) =>
-      InvoiceSectionNotificationService.notifyUpdated(invoice);
-
-  static Future<void> notifyCash(
-    InvoiceEntity invoice, {
-    required String customerName,
-    required String transactionType,
-    String? createdBy,
-  }) =>
-      InvoiceSectionNotificationService.notifyCash(
-        invoice,
-        customerName: customerName,
-        transactionType: transactionType,
-        createdBy: createdBy,
-      );
 
   static Future<void> _sendOrgNotification({
     required String organizationEmail,
@@ -132,8 +122,7 @@ class InvoiceNotificationService {
           'invoices',
         );
     if (!isSectionEnabled) return;
-    final isTypeEnabled =
-        await SettingsService.isNotificationTypeEnabled(type);
+    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
     if (!isTypeEnabled) return;
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
@@ -156,10 +145,7 @@ class InvoiceNotificationService {
           'تم إصدار فاتورة جديدة للعميل ${invoice.customerName} بمبلغ إجمالي ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
       type: 'invoice_created',
       actorEmail: actorEmail,
-      data: {
-        'invoiceId': invoice.id,
-        'invoiceNumber': invoice.invoiceNumber,
-      },
+      data: {'invoiceId': invoice.id, 'invoiceNumber': invoice.invoiceNumber},
     );
   }
 
@@ -174,10 +160,7 @@ class InvoiceNotificationService {
           'تم تسجيل فاتورة نقدية للعميل ${invoice.customerName} بمبلغ ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
       type: 'invoice_cash',
       actorEmail: actorEmail,
-      data: {
-        'invoiceId': invoice.id,
-        'invoiceNumber': invoice.invoiceNumber,
-      },
+      data: {'invoiceId': invoice.id, 'invoiceNumber': invoice.invoiceNumber},
     );
   }
 
@@ -207,10 +190,7 @@ class InvoiceNotificationService {
           'تم سداد فاتورة العميل ${invoice.customerName} بالكامل. المبلغ الإجمالي: ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
       type: 'invoice_paid',
       actorEmail: actorEmail,
-      data: {
-        'invoiceId': invoice.id,
-        'invoiceNumber': invoice.invoiceNumber,
-      },
+      data: {'invoiceId': invoice.id, 'invoiceNumber': invoice.invoiceNumber},
     );
   }
 

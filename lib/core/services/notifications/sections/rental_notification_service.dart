@@ -6,26 +6,6 @@ import '../section_notification_service.dart';
 import '../../settings_service.dart';
 import 'section_notification_support.dart';
 
-class RentalSectionNotificationService {
-  RentalSectionNotificationService._();
-
-  static Future<void> checkAndNotify(List<RentalEntity> rentals) async {
-    await RentalNotificationService.checkAndNotify(rentals);
-  }
-
-  static Future<void> notifyNew(RentalEntity rental) async {
-    await RentalNotificationService.notifyNew(rental);
-  }
-
-  static Future<void> notifyReturned(RentalEntity rental) async {
-    await RentalNotificationService.notifyReturned(rental);
-  }
-
-  static Future<void> checkAndNotifyExpiringSoon(List<RentalEntity> rentals) =>
-      RentalNotificationService.checkAndNotify(rentals);
-}
-
-/// Backwards-compatible rental notification service (merged from lib root).
 class RentalNotificationService {
   RentalNotificationService._();
 
@@ -42,8 +22,7 @@ class RentalNotificationService {
           'rentals',
         );
     if (!isSectionEnabled) return;
-    final isTypeEnabled =
-        await SettingsService.isNotificationTypeEnabled(type);
+    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
     if (!isTypeEnabled) return;
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
@@ -61,6 +40,7 @@ class RentalNotificationService {
 
   static Future<void> notifyNew(RentalEntity rental) async {
     await PushNotificationService.showLocalRentalAlert(
+      type: 'rental_notify_new',
       title: '🔑 عقد تأجير جديد',
       message:
           'تم إبرام عقد تأجير جديد للمستأجر "${rental.renterName}" للمادة "${rental.itemName}"',
@@ -70,6 +50,7 @@ class RentalNotificationService {
 
   static Future<void> notifyReturned(RentalEntity rental) async {
     await PushNotificationService.showLocalRentalAlert(
+      type: 'rental_notify_returned',
       title: '✅ إرجاع تأجير',
       message:
           'تم تأكيد إرجاع المادة "${rental.itemName}" للمستأجر "${rental.renterName}" بنجاح',
@@ -105,13 +86,14 @@ class RentalNotificationService {
                   ? 'rentalAlertOverdueEnabled'
                   : 'rentalAlertExpiringEnabled']
               as bool? ??
-              true;
+          true;
       if (!enabled || !sectionEnabled) continue;
 
       final customer = rental.customerName?.trim().isNotEmpty == true
           ? rental.customerName!.trim()
           : 'المستأجر';
       await PushNotificationService.showLocalRentalAlert(
+        type: expired ? 'rental_alert_expired' : 'rental_alert_expiring_soon',
         title: expired ? '⚠️ تأجير متأخر' : '🔑 تنبيه انتهاء تأجير',
         message: expired
             ? 'عقد تأجير $customer متأخر عن موعد الإرجاع (${SectionNotificationSupport.formatDate(rental.endDate)})'

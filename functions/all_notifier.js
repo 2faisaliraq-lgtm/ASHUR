@@ -150,14 +150,29 @@ async function sendOncePerDay(db, orgEmail, itemId, type, dateKey, send) {
     .doc("system")
     .collection(NOTIFICATION_SCHEDULES_COLLECTION)
     .doc(`${type}_${itemId}_${dateKey}`);
-  const scheduleSnapshot = await scheduleRef.get();
-  if (scheduleSnapshot.exists) return false;
+  const claimed = await db.runTransaction(async (transaction) => {
+  const snapshot = await transaction.get(scheduleRef);
+  if (snapshot.exists) return false;
+  transaction.create(scheduleRef, {
+    type,
+    status: "sending",
+    startedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return true;
+  });
+  if (!claimed) return false;
+  try {
   await send();
   await scheduleRef.set({
     type,
+    status: "sent",
     sentAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
+  }, { merge: true });
   return true;
+  } catch (error) {
+  await scheduleRef.delete();
+  throw error;
+  }
 }
 
 async function processSubscriptions(db, orgEmail, users, settingsById, apiKey, totals) {

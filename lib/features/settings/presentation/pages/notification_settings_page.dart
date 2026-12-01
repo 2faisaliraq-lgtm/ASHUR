@@ -26,6 +26,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   bool _canManageSettings = false;
   bool _isSaving = false;
   String? _currentUserId;
+  String? _currentOrganizationEmail;
 
   // إعدادات الإشعارات العامة
   bool _enableNotifications = true;
@@ -101,6 +102,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   void initState() {
     super.initState();
     _currentUserId = FirebaseAuth.instance.currentUser?.uid;
+    _currentOrganizationEmail = FirebaseAuth.instance.currentUser?.email;
     _loadSettings();
     _loadPermissions();
   }
@@ -123,6 +125,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
 
       final settings = await SettingsService.getUserNotificationSettings(
         _currentUserId!,
+        organizationEmail: _currentOrganizationEmail,
       );
 
       if (mounted) {
@@ -137,7 +140,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
           // تحميل تكرار التذكير الدوري لكل قسم
           for (final key in _reminderFrequencies.keys) {
             _reminderFrequencies[key] =
-                settings[key] as String? ?? _reminderFrequencies[key] ?? 'daily';
+                settings[key] as String? ??
+                _reminderFrequencies[key] ??
+                'daily';
           }
 
           // تحميل حالة كل نوع إشعار مع احترام القيمة الافتراضية المحددة للخيار.
@@ -195,6 +200,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       await SettingsService.saveUserNotificationSettings(
         _currentUserId!,
         settings,
+        organizationEmail: _currentOrganizationEmail,
       );
 
       if (mounted) {
@@ -805,30 +811,37 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         child: SwitchListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-        title: Text(
-          title,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 13.sp,
-            color: AssyrianTheme.deepBlue,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 2,
           ),
-        ),
-        subtitle: Text(
-          subtitle,
-          style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
-        ),
-        value: value,
-        onChanged: onChanged,
-        activeThumbColor: AssyrianTheme.primaryGold,
-        activeTrackColor: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
+          title: Text(
+            title,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13.sp,
+              color: AssyrianTheme.deepBlue,
+            ),
+          ),
+          subtitle: Text(
+            subtitle,
+            style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
+          ),
+          value: value,
+          onChanged: onChanged,
+          activeThumbColor: AssyrianTheme.primaryGold,
+          activeTrackColor: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
           secondary: Icon(icon, color: AssyrianTheme.deepBlue, size: 20.sp),
         ),
       ),
     );
   }
 
-  Widget _buildReminderFrequencyTile(String sectionKey, String title, String subtitle) {
+  Widget _buildReminderFrequencyTile(
+    String sectionKey,
+    String title,
+    String subtitle,
+  ) {
     final current = _reminderFrequencies[sectionKey] ?? 'disabled';
     final items = const [
       {'label': 'معطل', 'value': 'disabled'},
@@ -841,7 +854,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
-        border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+        border: Border.all(
+          color: AssyrianTheme.primaryGold.withValues(alpha: 0.15),
+        ),
         borderRadius: BorderRadius.circular(6),
       ),
       child: DropdownButtonFormField<String>(
@@ -849,16 +864,27 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         decoration: InputDecoration(
           labelText: title,
           hintText: subtitle,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 8,
+          ),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
         ),
-        items: items.map((e) => DropdownMenuItem<String>(
-          value: e['value'],
-          child: Text(e['label'] as String, style: const TextStyle(fontSize: 13)),
-        )).toList(),
-        onChanged: (val) => setState(() => _reminderFrequencies[sectionKey] = val ?? 'disabled'),
+        items: items
+            .map(
+              (e) => DropdownMenuItem<String>(
+                value: e['value'],
+                child: Text(
+                  e['label'] as String,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+            )
+            .toList(),
+        onChanged: (val) => setState(
+          () => _reminderFrequencies[sectionKey] = val ?? 'disabled',
+        ),
       ),
     );
   }
-
 }

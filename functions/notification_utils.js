@@ -38,22 +38,34 @@ function playerIdsFor(userData) {
   return ids;
 }
 
-function getRecipientPlayerIds(users, excludedUserIds, optedOutUserIds = new Set()) {
+function getRecipientPlayerIds(
+  users,
+  excludedUserIds = new Set(),
+  optedOutUserIds = new Set(),
+) {
   const excludedPlayerIds = new Set();
-  const suppressedUserIds = new Set([...excludedUserIds, ...optedOutUserIds]);
   for (const user of users) {
-    if (suppressedUserIds.has(user.id)) {
-      for (const playerId of playerIdsFor(user.data)) {
-        excludedPlayerIds.add(playerId);
-      }
+    const data = user.data || {};
+    if (
+      excludedUserIds.has(user.id) ||
+      optedOutUserIds.has(user.id) ||
+      data.notificationEnabled === false ||
+      data.isActive === false
+    ) {
+      for (const playerId of playerIdsFor(data)) excludedPlayerIds.add(playerId);
     }
   }
 
   const recipients = new Set();
   for (const user of users) {
-    if (optedOutUserIds.has(user.id) || user.data.notificationEnabled === false ||
-        user.data.isActive === false) continue;
-    for (const playerId of playerIdsFor(user.data)) {
+    const data = user.data || {};
+    if (
+      excludedUserIds.has(user.id) ||
+      optedOutUserIds.has(user.id) ||
+      data.notificationEnabled === false ||
+      data.isActive === false
+    ) continue;
+    for (const playerId of playerIdsFor(data)) {
       if (!excludedPlayerIds.has(playerId)) recipients.add(playerId);
     }
   }

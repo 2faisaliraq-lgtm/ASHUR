@@ -1520,14 +1520,23 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
     final invoiceNumber =
         'SUB-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${now.millisecondsSinceEpoch.toString().substring(8)}';
 
-    // إنشاء عنصر الفاتورة للاشتراك
+    // السعر المخزن في الاشتراك هو النهائي بعد الخصم والضريبة.
+    final originalPrice =
+        subscription.price +
+        subscription.discountAmount -
+        subscription.taxAmount;
+
+    // إنشاء عنصر الفاتورة للاشتراك بالقيمة الأساسية، ثم يطبق الخصم
+    // والضريبة كحقول مستقلة على إجمالي الفاتورة.
     final subscriptionItem = InvoiceItemEntity(
       productName: 'اشتراك - ${subscription.name}',
       quantity: 1,
-      unitPrice: subscription.price,
-      totalPrice: subscription.price,
+      unitPrice: originalPrice,
+      totalPrice: originalPrice,
       unit: _getDurationLabel(subscription.duration),
     );
+
+    final invoiceTotal = subscription.price;
 
     // إنشاء ملاحظات الفاتورة مع معلومات الاشتراك والميزات
     String featuresNotes = '';
@@ -1543,15 +1552,12 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
       }
     }
 
-    // إضافة معلومات الضرائب والخصم
+    // الضرائب والخصم محفوظة كحقول مستقلة، وتُعرضها رسالة الفاتورة مرة واحدة.
     String taxAndDiscountNotes = '';
+    if (subscription.taxAmount > 0) {
+      taxAndDiscountNotes += '\nالضريبة: ${subscription.taxAmount}';
+    }
     if (subscription.discountAmount > 0 || subscription.taxAmount > 0) {
-      if (subscription.discountAmount > 0) {
-        taxAndDiscountNotes += '\nالخصم: ${subscription.discountAmount}';
-      }
-      if (subscription.taxAmount > 0) {
-        taxAndDiscountNotes += '\nالضريبة: ${subscription.taxAmount}';
-      }
       // إضافة تفاصيل الضرائب المتعددة
       if (subscription.taxes != null && subscription.taxes!.isNotEmpty) {
         for (var tax in subscription.taxes!) {
@@ -1574,9 +1580,9 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
       customerId: subscription.customerId,
       subscriptionId: subscription.id,
       invoiceDate: DateTime.now(),
-      totalAmount: subscription.price,
+      totalAmount: invoiceTotal,
       paidAmount: 0,
-      remainingAmount: subscription.price,
+      remainingAmount: invoiceTotal,
       status: 'unpaid',
       type: 'subscription',
       items: [subscriptionItem],
@@ -1586,7 +1592,7 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
       updatedAt: DateTime.now(),
       createdBy: 'النظام',
       balanceBeforeInvoice: data.currentBalance,
-      balanceAfterInvoice: data.currentBalance + subscription.price,
+      balanceAfterInvoice: data.currentBalance + invoiceTotal,
       discountAmount: subscription.discountAmount,
       taxAmount: subscription.taxAmount,
       taxes: subscription.taxes,

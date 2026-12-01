@@ -235,8 +235,10 @@ class SubscriptionEntity extends Equatable {
     final now = DateTime.now().toUtc();
     final endUtc = DateTime.utc(endDate.year, endDate.month, endDate.day);
     final baseDate = now.isAfter(endUtc) ? now : endUtc;
+    final nextStartDate = baseDate.add(const Duration(days: 1));
 
-    return _calculateEndDateFromStart(baseDate, duration, customDays);
+    return _calculateEndDateFromStart(nextStartDate, duration, customDays)
+        .subtract(const Duration(days: 1));
   }
 
   /// حساب تاريخ النهاية من تاريخ البداية

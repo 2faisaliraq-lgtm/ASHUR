@@ -412,6 +412,10 @@ $currentBalanceLabel ${_formatNumber(balanceAfterInvoice.abs())} دينار
 ''';
     }
 
+    // استخدم السعر الأساسي المحسوب إن كان متاحاً، وإلا احسبه من الإجمالي.
+    final originalPrice =
+        basePrice > 0 ? basePrice : finalPrice - taxAmount + discountAmount;
+
     // نص تنبيه التعديل
     var updateAlert = '';
     String? updateDate;
@@ -442,7 +446,7 @@ $updateAlert────────────────────
 المدة: $duration
 تاريخ البداية: ${_formatDateTime(startDate)}
 تاريخ النهاية: ${_formatDateTime(endDate)}
-${discountAmount > 0 || taxAmount > 0 ? 'السعر الأساسي: ${_formatNumber(basePrice)} دينار' : 'السعر: ${_formatNumber(finalPrice)} دينار'}$taxesInfo$discountInfo
+${discountAmount > 0 || taxAmount > 0 ? 'السعر الأساسي: ${_formatNumber(originalPrice)} دينار' : 'السعر: ${_formatNumber(finalPrice)} دينار'}$taxesInfo$discountInfo
 ────────────────────
 السعر النهائي: ${_formatNumber(finalPrice)} دينار
 رقم الفاتورة: $invoiceNumber${isUpdated ? ' (معدلة)' : ''}${isUpdated ? '\nتاريخ التعديل: $updateDate' : ''}

@@ -52,6 +52,22 @@ class SectionNotificationSupport {
         : user?.uid ?? user?.email ?? 'default';
   }
 
+  static Future<String?> _effectiveUserId() async {
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUserId = switchedUser?['id']?.toString();
+    return switchedUserId?.isNotEmpty == true
+        ? switchedUserId
+        : FirebaseAuth.instance.currentUser?.uid;
+  }
+
+  static Future<Map<String, dynamic>> _effectiveUserSettings(String uid) async {
+    final user = FirebaseAuth.instance.currentUser;
+    return SettingsService.getUserNotificationSettings(
+      uid,
+      organizationEmail: user?.email,
+    );
+  }
+
   static Future<String> _deviceKey(String sectionKey) async =>
       '$_shownNotificationsPrefix${await SettingsService.getDeviceId()}_$sectionKey';
 
@@ -109,6 +125,17 @@ class SectionNotificationSupport {
     String notificationKey,
     Map<String, int> shown,
   ) async {
+    final user = FirebaseAuth.instance.currentUser;
+    final effectiveUid = await _effectiveUserId();
+    if (effectiveUid != null) {
+      final userSettings = await _effectiveUserSettings(effectiveUid);
+      // ⚠️ الإشعارات الشخصية معطلة افتراضياً للمستخدم الجديد.
+      // إذا احتاج المستخدم تفعيل أي إشعار يقوم بتفعيله بنفسه من الإعدادات.
+      if (!(userSettings['enableNotifications'] as bool? ?? false) ||
+          !(userSettings['enablePushNotifications'] as bool? ?? false)) {
+        return false;
+      }
+    }
     if (!await _isOrganizationPushEnabled()) return false;
     final lastShown = shown[notificationKey];
     if (lastShown == null) return true;
@@ -121,9 +148,8 @@ class SectionNotificationSupport {
       'expenses' => 'expenses_pending_reminder',
       _ => sectionKey,
     };
-    final user = FirebaseAuth.instance.currentUser;
     final frequency = await SettingsService.getReminderFrequency(
-      user?.uid ?? user?.email ?? 'default',
+      effectiveUid ?? user?.email ?? 'default',
       frequencyKey,
     );
     if (frequency == 'none') return false;
@@ -144,14 +170,13 @@ class SectionNotificationSupport {
     bool checkUserMaster = true,
   }) async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user != null) {
-      final settings = await SettingsService.getUserNotificationSettings(
-        user.uid,
-      );
+    final effectiveUid = await _effectiveUserId();
+    if (effectiveUid != null) {
+      final settings = await _effectiveUserSettings(effectiveUid);
       final notificationsEnabled =
-          settings['enableNotifications'] as bool? ?? true;
+          settings['enableNotifications'] as bool? ?? false;
       if (checkUserMaster && !notificationsEnabled) return false;
-      final pushEnabled = settings['enablePushNotifications'] as bool? ?? true;
+      final pushEnabled = settings['enablePushNotifications'] as bool? ?? false;
       if (checkUserMaster && !pushEnabled) return false;
       final typeEnabled = settings[notificationType] as bool?;
       if (typeEnabled == false) return false;
@@ -166,16 +191,15 @@ class SectionNotificationSupport {
   }) async {
     try {
       final user = FirebaseAuth.instance.currentUser;
-      if (checkUserMaster && user != null) {
-        final userSettings = await SettingsService.getUserNotificationSettings(
-          user.uid,
-        );
-        if (!(userSettings['enableNotifications'] as bool? ?? true) ||
-            !(userSettings['enablePushNotifications'] as bool? ?? true)) {
+      final effectiveUid = await _effectiveUserId();
+      if (checkUserMaster && effectiveUid != null) {
+        final userSettings = await _effectiveUserSettings(effectiveUid);
+        // ⚠️ الإشعارات الشخصية معطلة افتراضياً للمستخدم الجديد.
+        if (!(userSettings['enableNotifications'] as bool? ?? false) ||
+            !(userSettings['enablePushNotifications'] as bool? ?? false)) {
           return false;
         }
       }
- if (!await _isOrganizationPushEnabled()) return false;
       final settings = switch (sectionKey) {
         'invoices' => await SettingsService.getInvoiceSettings(),
         'inventory' => await SettingsService.getInventorySettings(),
@@ -202,12 +226,23 @@ class SectionNotificationSupport {
     }
   }
 
-
-
   static Future<bool> _isOrganizationPushEnabled() async {
     final settings = await SettingsService.getNotificationSettings();
-    return (settings['enableNotifications'] as bool? ?? false) &&
+    final organizationPushEnabled =
+        (settings['enableNotifications'] as bool? ?? false) &&
         (settings['enablePushNotifications'] as bool? ?? false);
+    if (!organizationPushEnabled) return false;
+
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUid = switchedUser?['id']?.toString();
+    final userId = switchedUid?.isNotEmpty == true
+        ? switchedUid
+        : FirebaseAuth.instance.currentUser?.uid;
+    if (userId == null) return false;
+
+    final userSettings = await _effectiveUserSettings(userId);
+    return (userSettings['enableNotifications'] as bool? ?? false) &&
+        (userSettings['enablePushNotifications'] as bool? ?? false);
   }
 
   static Future<void> clearSectionNotifications(String sectionKey) async {

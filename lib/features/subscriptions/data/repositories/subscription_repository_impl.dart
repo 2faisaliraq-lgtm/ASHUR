@@ -1422,10 +1422,10 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
               );
 
         final endDate = SubscriptionEntity.calculateEndDate(
-          startDate,
+          startDate.add(const Duration(days: 1)),
           subscription.duration,
           subscription.customDays,
-        );
+        ).subtract(const Duration(days: 1));
 
         final renewedSubscription = subscription.copyWith(
           status: 'active',

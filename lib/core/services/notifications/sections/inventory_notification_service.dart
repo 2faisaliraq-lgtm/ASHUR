@@ -7,8 +7,8 @@ import '../section_badge_service.dart';
 import '../section_notification_service.dart';
 import 'section_notification_support.dart';
 
-class InventorySectionNotificationService {
-  InventorySectionNotificationService._();
+class InventoryNotificationService {
+  InventoryNotificationService._();
 
   static Future<void> checkAndNotify(List<ProductEntity> products) async {
     if (!await SectionNotificationSupport.isSectionEnabled('inventory')) return;
@@ -44,6 +44,9 @@ class InventorySectionNotificationService {
       if (!typeEnabled || !sectionTypeEnabled) continue;
 
       await PushNotificationService.showLocalInventoryAlert(
+        type: isOut
+            ? 'inventory_alert_out_of_stock'
+            : 'inventory_alert_low_stock',
         title: isOut ? '🚨 نفاد كمية مادة' : '⚠️ تنبيه مخزون منخفض',
         message: isOut
             ? 'المادة "${product.name}" نفدت تماماً من المخزون!'
@@ -76,6 +79,7 @@ class InventorySectionNotificationService {
       if (currentUser != null && currentUser.uid == createdBy) return;
     }
     await PushNotificationService.showLocalInventoryAlert(
+      type: 'inventory_notify_new',
       title: '📦 إضافة مادة جديدة',
       message:
           'تمت إضافة المادة "${product.name}" بكمية (${product.quantity}) إلى المخزون',
@@ -102,6 +106,7 @@ class InventorySectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalInventoryAlert(
+      type: 'inventory_alert_out_of_stock',
       title: '🚨 نفاد كمية مادة',
       message: 'المادة "${product.name}" نفدت تماماً من المستودع!',
       notificationId: SectionNotificationSupport.generateId(
@@ -119,6 +124,7 @@ class InventorySectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalInventoryAlert(
+      type: 'inventory_alert_low_stock',
       title: '⚠️ تنبيه مخزون منخفض',
       message:
           'المادة "${product.name}" متبقي منها ${product.quantity} فقط (الحد الأدنى: ${product.minQuantity.toStringAsFixed(0)})',
@@ -128,32 +134,6 @@ class InventorySectionNotificationService {
       ),
     );
   }
-}
-
-/// جذر توافق backward للمخزون — يُعادل InventorySectionNotificationService.
-class InventoryNotificationService {
-  InventoryNotificationService._();
-
-  static Future<void> checkAndNotify(List<ProductEntity> products) =>
-      InventorySectionNotificationService.checkAndNotify(products);
-
-  static Future<void> notifyNew(
-    ProductEntity product, {
-    String? createdBy,
-  }) =>
-      InventorySectionNotificationService.notifyNew(
-        product,
-        createdBy: createdBy,
-      );
-
-  static Future<void> notifyQuantityStatus(ProductEntity product) =>
-      InventorySectionNotificationService.notifyQuantityStatus(product);
-
-  static Future<void> notifyOutOfStock(ProductEntity product) =>
-      InventorySectionNotificationService.notifyOutOfStock(product);
-
-  static Future<void> notifyLowStock(ProductEntity product) =>
-      InventorySectionNotificationService.notifyLowStock(product);
 
   static Future<void> _sendOrgNotification({
     required String organizationEmail,
@@ -168,8 +148,7 @@ class InventoryNotificationService {
           'inventory',
         );
     if (!isSectionEnabled) return;
-    final isTypeEnabled =
-        await SettingsService.isNotificationTypeEnabled(type);
+    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
     if (!isTypeEnabled) return;
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
@@ -233,8 +212,7 @@ class InventoryNotificationService {
     await _sendOrgNotification(
       organizationEmail: product.organizationEmail,
       title: '📦 تحديث كمية مادة',
-      body:
-          'تم تعديل كمية "${product.name}" إلى (${product.quantity})',
+      body: 'تم تعديل كمية "${product.name}" إلى (${product.quantity})',
       type: 'inventory_quantity_updated',
       actorEmail: actorEmail,
       data: {'productId': product.id},

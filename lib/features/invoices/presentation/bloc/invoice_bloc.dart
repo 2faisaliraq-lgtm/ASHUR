@@ -664,60 +664,9 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
           // داخل transaction Firestore. الحل الأمثل هو استخدام
           // Cloud Functions أو queues لضمان التنفيذ الموثوق.
 
-          // إرسال إشعار تنظيمي لبقية المستخدمين في نفس المؤسسة
-          final actorEmail = event.invoice.createdBy;
-
-          if (actorEmail.isNotEmpty) {
-            try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'invoices',
-                  );
-              if (isSectionEnabled) {
-                if (event.invoice.type == 'cash') {
-                  final invoiceCashEnabled =
-                      await SettingsService.isNotificationTypeEnabled(
-                        'invoice_notify_cash',
-                      );
-                  final customerCashEnabled =
-                      await SettingsService.isNotificationTypeEnabled(
-                        'customer_notify_cash_invoice',
-                      );
-                  if (invoiceCashEnabled || customerCashEnabled) {
-                    await InvoiceNotificationService.notifyInvoiceCash(
-                      event.invoice,
-                      actorEmail: actorEmail,
-                    );
-                  }
-                } else {
-                  final isTypeEnabled =
-                      await SettingsService.isNotificationTypeEnabled(
-                        'invoice_notify_new',
-                      );
-                  if (isTypeEnabled) {
-                    await InvoiceNotificationService.notifyInvoiceCreated(
-                      event.invoice,
-                      actorEmail: actorEmail,
-                    );
-                  }
-                }
-              }
-            } on Exception catch (_) {
-              // فشل الإشعار لا يمنع حفظ الفاتورة.
-            }
-          }
-          // توليد وإرسال PDF تلقائياً للفاتورة
-          if (event.invoice.customerPhone.isNotEmpty) {
-            try {
-              final pdfAutomationService = InvoicePdfAutomationService();
-              await pdfAutomationService.generateAndSendInvoicePdf(
-                invoice: event.invoice,
-                organizationEmail: event.invoice.organizationEmail,
-              );
-            } on Exception catch (_) {
-              // تجاهل أخطاء توليد PDF
-            }
-          }
+          // الإشعارات وPDF عمليات جانبية قد تستغرق وقتاً طويلاً، ولا
+          // ينبغي أن تؤخر تأكيد نجاح الحفظ بعد اكتمال معاملة Firestore.
+          unawaited(_runPostAddInvoiceTasks(event.invoice));
 
           // ✅ ملاحظة للمبرمجين المستقبليين:
           // لا نعيد تحميل الفواتير والإحصائيات يدوياً بعد كل عملية.
@@ -738,6 +687,61 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
       );
     } finally {
       _isOperating = false;
+    }
+  }
+
+  Future<void> _runPostAddInvoiceTasks(InvoiceEntity invoice) async {
+    final actorEmail = invoice.createdBy;
+    if (actorEmail.isNotEmpty) {
+      try {
+        final isSectionEnabled =
+            await SectionNotificationService.isSectionNotificationsEnabled(
+              'invoices',
+            );
+        if (isSectionEnabled) {
+          if (invoice.type == 'cash') {
+            final invoiceCashEnabled =
+                await SettingsService.isNotificationTypeEnabled(
+                  'invoice_notify_cash',
+                );
+            final customerCashEnabled =
+                await SettingsService.isNotificationTypeEnabled(
+                  'customer_notify_cash_invoice',
+                );
+            if (invoiceCashEnabled || customerCashEnabled) {
+              await InvoiceNotificationService.notifyInvoiceCash(
+                invoice,
+                actorEmail: actorEmail,
+              );
+            }
+          } else {
+            final isTypeEnabled =
+                await SettingsService.isNotificationTypeEnabled(
+                  'invoice_notify_new',
+                );
+            if (isTypeEnabled) {
+              await InvoiceNotificationService.notifyInvoiceCreated(
+                invoice,
+                actorEmail: actorEmail,
+              );
+            }
+          }
+        }
+      } on Exception catch (_) {
+        // فشل الإشعار لا يؤثر في نجاح حفظ الفاتورة.
+      }
+    }
+
+    if (invoice.customerPhone.isNotEmpty) {
+      try {
+        final pdfAutomationService = InvoicePdfAutomationService();
+        await pdfAutomationService.generateAndSendInvoicePdf(
+          invoice: invoice,
+          organizationEmail: invoice.organizationEmail,
+        );
+      } on Exception catch (_) {
+        // تجاهل أخطاء توليد أو إرسال PDF.
+      }
     }
   }
 

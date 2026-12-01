@@ -9,10 +9,33 @@ const {
 admin.initializeApp();
 
 const db = admin.firestore();
+const ONESIGNAL_APP_ID = "e309b00d-2d36-4285-ac55-f7b5831d731d";
 const notificationSettingsCache = new Map();
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 دقائق
+
+function getCachedSettings(organizationEmail) {
+  const entry = notificationSettingsCache.get(organizationEmail);
+  if (!entry) return null;
+  if (Date.now() - entry.timestamp > CACHE_TTL_MS) {
+    notificationSettingsCache.delete(organizationEmail);
+    return null;
+  }
+  return entry.data;
+}
+
+function setCachedSettings(organizationEmail, data) {
+  notificationSettingsCache.set(organizationEmail, {
+    data,
+    timestamp: Date.now(),
+  });
+}
+
+function clearNotificationSettingsCache(organizationEmail) {
+  notificationSettingsCache.delete(organizationEmail);
+}
 
 async function getOrganizationNotificationSettings(organizationEmail) {
-  const cached = notificationSettingsCache.get(organizationEmail);
+  const cached = getCachedSettings(organizationEmail);
   if (cached) return cached;
   const snapshot = await db
     .collection(organizationEmail)
@@ -26,7 +49,7 @@ async function getOrganizationNotificationSettings(organizationEmail) {
     byCategory[setting.category] = byCategory[setting.category] || {};
     byCategory[setting.category][setting.key] = setting.value;
   }
-  notificationSettingsCache.set(organizationEmail, byCategory);
+  setCachedSettings(organizationEmail, byCategory);
   return byCategory;
 }
 
@@ -40,6 +63,7 @@ async function sendScheduledOrganizationPush({
   const restApiKey = process.env.ONESIGNAL_REST_API_KEY;
   if (!restApiKey) throw new Error("ONESIGNAL_REST_API_KEY is not configured");
   const ids = Array.from(recipients);
+  const errors = [];
   for (let index = 0; index < ids.length; index += 2000) {
     const response = await fetch("https://api.onesignal.com/notifications", {
       method: "POST",
@@ -48,7 +72,7 @@ async function sendScheduledOrganizationPush({
         Authorization: `Key ${restApiKey}`,
       },
       body: JSON.stringify({
-        app_id: "e309b00d-2d36-4285-ac55-f7b5831d731d",
+        app_id: ONESIGNAL_APP_ID,
         include_subscription_ids: ids.slice(index, index + 2000),
         target_channel: "push",
         headings: { en: title, ar: title },
@@ -60,10 +84,16 @@ async function sendScheduledOrganizationPush({
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(
-        `OneSignal request failed ${response.status}: ${JSON.stringify(result).slice(0, 500)}`,
+      errors.push(
+        `OneSignal batch ${Math.floor(index / 2000) + 1} failed ${response.status}: ${JSON.stringify(result).slice(0, 500)}`,
       );
+      continue;
     }
+  }
+  if (errors.length > 0) {
+    throw new Error(
+      `OneSignal partial failures: ${errors.join("; ")}`,
+    );
   }
   await db
     .collection(organizationEmail)
@@ -99,10 +129,10 @@ const onSubscriptionWrittenSendPush = functions
     const globalSettings = settings.notifications || {};
     const subSettings = settings.subscriptions || {};
     if (
-      !isSettingEnabled(globalSettings, "enableNotifications", true) ||
-      !isSettingEnabled(globalSettings, "enablePushNotifications", true) ||
-      !isSettingEnabled(subSettings, "subscriptionAlertsEnabled", true) ||
-      !isSettingEnabled(subSettings, "subscriptionAlertPushEnabled", true)
+      !isSettingEnabled(globalSettings, "enableNotifications", false) ||
+      !isSettingEnabled(globalSettings, "enablePushNotifications", false) ||
+      !isSettingEnabled(subSettings, "subscriptionAlertsEnabled", false) ||
+      !isSettingEnabled(subSettings, "subscriptionAlertPushEnabled", false)
     )
       return null;
     const enabled = isCreated
@@ -127,23 +157,25 @@ const onSubscriptionWrittenSendPush = functions
       : `تم تجديد اشتراك العميل ${customerName} بخطة ${after.name || ""}.`;
     const eventKey = isCreated
       ? "created"
-      : String(after.updatedAt?.toMillis?.() || Date.now());
+      : String(after.updatedAt?.toMillis?.() || after.createdAt?.toMillis?.() || 0);
     const dedupeRef = db
       .collection(organizationEmail)
       .doc("system")
       .collection("notificationSchedules")
       .doc(`subscription_${eventKey}_${context.params.subscriptionId}`);
-    const existing = await dedupeRef.get();
-    if (existing.exists) return null;
-    await sendScheduledOrganizationPush({
-      organizationEmail,
-      recipients,
-      title,
-      body,
-      type: isCreated ? "subscription_created" : "subscription_renewed",
-    });
-    await dedupeRef.set({
-      sentAt: admin.firestore.FieldValue.serverTimestamp(),
+    await db.runTransaction(async (transaction) => {
+      const dedupeSnapshot = await transaction.get(dedupeRef);
+      if (dedupeSnapshot.exists) return;
+      await sendScheduledOrganizationPush({
+        organizationEmail,
+        recipients,
+        title,
+        body,
+        type: isCreated ? "subscription_created" : "subscription_renewed",
+      });
+      transaction.set(dedupeRef, {
+        sentAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
     });
     return null;
   });
@@ -169,10 +201,10 @@ const onInvoiceWrittenSendPush = functions
         ? "invoice_notify_new"
         : "invoice_notify_updated";
     if (
-      !isSettingEnabled(globalSettings, "enableNotifications", true) ||
-      !isSettingEnabled(globalSettings, "enablePushNotifications", true) ||
-      !isSettingEnabled(invoiceSettings, "invoiceAlertsEnabled", true) ||
-      !isSettingEnabled(invoiceSettings, "invoiceAlertPushEnabled", true) ||
+      !isSettingEnabled(globalSettings, "enableNotifications", false) ||
+      !isSettingEnabled(globalSettings, "enablePushNotifications", false) ||
+      !isSettingEnabled(invoiceSettings, "invoiceAlertsEnabled", false) ||
+      !isSettingEnabled(invoiceSettings, "invoiceAlertPushEnabled", false) ||
       !isSettingEnabled(globalSettings, preference, false)
     )
       return null;
@@ -199,17 +231,19 @@ const onInvoiceWrittenSendPush = functions
       .doc(
         `invoice_${context.params.invoiceId}_${type}_${after.updatedAt?.toMillis?.() || "created"}`,
       );
-    const existing = await dedupeRef.get();
-    if (existing.exists) return null;
-    await sendScheduledOrganizationPush({
-      organizationEmail,
-      recipients,
-      title,
-      body,
-      type,
-    });
-    await dedupeRef.set({
-      sentAt: admin.firestore.FieldValue.serverTimestamp(),
+    await db.runTransaction(async (transaction) => {
+      const dedupeSnapshot = await transaction.get(dedupeRef);
+      if (dedupeSnapshot.exists) return;
+      await sendScheduledOrganizationPush({
+        organizationEmail,
+        recipients,
+        title,
+        body,
+        type,
+      });
+      transaction.set(dedupeRef, {
+        sentAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
     });
     return null;
   });
@@ -4667,6 +4701,12 @@ exports.sendSelfOneSignalNotification = functions
         ? data.subscriptionId.trim()
         : "";
     const sendAfter = typeof data?.sendAfter === "string" ? data.sendAfter : "";
+    const notificationType =
+      typeof data?.type === "string" ? data.type.trim() : "";
+    const notificationKey =
+      typeof data?.notificationKey === "string"
+        ? data.notificationKey.trim()
+        : "";
     const notificationId = Number.isInteger(data?.notificationId)
       ? data.notificationId
       : null;
@@ -4675,7 +4715,11 @@ exports.sendSelfOneSignalNotification = functions
       title.length > 120 ||
       !body ||
       body.length > 2000 ||
-      !subscriptionId
+      !notificationType ||
+      !notificationKey ||
+      !subscriptionId ||
+      notificationKey.length > 100 ||
+      !/^[a-zA-Z0-9_]+$/.test(notificationKey)
     ) {
       throw new functions.https.HttpsError(
         "invalid-argument",
@@ -4722,9 +4766,9 @@ exports.sendSelfOneSignalNotification = functions
       ? userSettingsSnapshot.data() || {}
       : {};
     if (
-      !isSettingEnabled(userSettings, "enableNotifications", true) ||
-      !isSettingEnabled(userSettings, "enablePushNotifications", true) ||
-      !isSettingEnabled(userSettings, "subscription_notify_new", true)
+      !isSettingEnabled(userSettings, "enableNotifications", false) ||
+      !isSettingEnabled(userSettings, "enablePushNotifications", false) ||
+      !isSettingEnabled(userSettings, notificationKey, false)
     ) {
       return { sent: 0, message: "إشعارات هذا المستخدم متوقفة" };
     }
@@ -4754,13 +4798,13 @@ exports.sendSelfOneSignalNotification = functions
       );
     }
     const message = {
-      app_id: "e309b00d-2d36-4285-ac55-f7b5831d731d",
+      app_id: ONESIGNAL_APP_ID,
       include_subscription_ids: [subscriptionId],
       target_channel: "push",
       headings: { en: title, ar: title },
       contents: { en: body, ar: body },
       data: {
-        type: sendAfter ? "scheduled_local_alert" : "local_alert",
+        type: notificationType,
         ...(notificationId === null
           ? {}
           : { notificationId: String(notificationId) }),
@@ -4974,6 +5018,10 @@ exports.sendOrganizationNotification = functions
     const type = typeAliases[requestedType] || requestedType;
     const isSystemSubscriptionAlert =
       type === "subscription_expiring" || type === "subscription_expired";
+    const isScheduledSystemAlert = Boolean(data?.scheduleKey) &&
+      typeof data.scheduleKey === "string" &&
+      data.scheduleKey.startsWith("system_");
+    const respectUserSettings = data?.respectUserSettings !== false;
     const systemGeneratedAlertTypes = new Set([
       "invoice_overdue",
       "invoice_unpaid",
@@ -5197,7 +5245,9 @@ exports.sendOrganizationNotification = functions
       subscription_expired: [],
     };
     const isSystemAlert =
-      isSystemSubscriptionAlert || isSystemGeneratedAlert;
+      isSystemSubscriptionAlert ||
+      isScheduledSystemAlert ||
+      (isSystemGeneratedAlert && !respectUserSettings);
     const allowedPermissions = requiredPermissions[type];
     if (
       !isSystemAlert &&
@@ -5281,6 +5331,8 @@ exports.sendOrganizationNotification = functions
       subscription_updated: "subscription_notify_updated",
       subscription_deleted: "subscription_notify_deleted",
       subscription_renewed: "subscription_notify_renewed",
+      subscription_alert_expired: "subscription_alert_expired",
+      subscription_alert_expiring_soon: "subscription_alert_expiring_soon",
     };
     const notificationSettings = settingsByCategory.notifications || {};
     if (isSystemSubscriptionAlert) {
@@ -5303,17 +5355,17 @@ exports.sendOrganizationNotification = functions
             : "subscriptionAlertExpiredEnabled",
           true,
         ) &&
-        isSettingEnabled(notificationSettings, "enableNotifications", true) &&
-        isSettingEnabled(notificationSettings, "enablePushNotifications", true);
+        isSettingEnabled(notificationSettings, "enableNotifications", false) &&
+        isSettingEnabled(notificationSettings, "enablePushNotifications", false);
       if (!isEnabled) return { sent: 0, message: "تنبيهات الاشتراك متوقفة" };
     }
     if (
       !isSystemAlert &&
-      (!isSettingEnabled(notificationSettings, "enableNotifications", true) ||
+      (!isSettingEnabled(notificationSettings, "enableNotifications", false) ||
         !isSettingEnabled(
           notificationSettings,
           "enablePushNotifications",
-          true,
+          false,
         ))
     ) {
       return { sent: 0, message: "إشعارات المؤسسة متوقفة" };
@@ -5471,7 +5523,9 @@ exports.sendOrganizationNotification = functions
     );
     const notificationPreferenceKey = typePreferenceKey[type];
     const isPersonalizableSystemAlert =
-      isSystemAlert && !isSystemSubscriptionAlert;
+      isSystemAlert &&
+      !isSystemSubscriptionAlert &&
+      !isScheduledSystemAlert;
     const optedOutUserIds = new Set(
       allUsers
         .filter((user, index) => {
@@ -5481,8 +5535,8 @@ exports.sendOrganizationNotification = functions
           return (
             (!isSystemAlert && user.id === authenticatedUserDoc.id) ||
             user.data.notificationEnabled === false ||
-            !isSettingEnabled(userSettings, "enableNotifications", true) ||
-            !isSettingEnabled(userSettings, "enablePushNotifications", true) ||
+            !isSettingEnabled(userSettings, "enableNotifications", false) ||
+            !isSettingEnabled(userSettings, "enablePushNotifications", false) ||
             (notificationPreferenceKey &&
               isPersonalizableSystemAlert &&
               !isSettingEnabled(userSettings, notificationPreferenceKey, true))
@@ -5550,6 +5604,7 @@ exports.sendOrganizationNotification = functions
         ? data.scheduleKey.slice(0, 180)
         : "";
 
+    const errors = [];
     for (const playerIdChunk of chunks) {
       const response = await fetch("https://api.onesignal.com/notifications", {
         method: "POST",
@@ -5558,7 +5613,7 @@ exports.sendOrganizationNotification = functions
           Authorization: `Key ${restApiKey}`,
         },
         body: JSON.stringify({
-          app_id: "e309b00d-2d36-4285-ac55-f7b5831d731d",
+          app_id: ONESIGNAL_APP_ID,
           include_subscription_ids: playerIdChunk,
           target_channel: "push",
           contents: { en: body, ar: body },
@@ -5572,13 +5627,10 @@ exports.sendOrganizationNotification = functions
 
       const responseBody = await response.json().catch(() => ({}));
       if (!response.ok) {
-        console.error(
-          `OneSignal rejected ${type}: ${response.status} ${JSON.stringify(responseBody).slice(0, 1000)}`,
+        errors.push(
+          `OneSignal batch failed ${response.status}: ${JSON.stringify(responseBody).slice(0, 1000)}`,
         );
-        throw new functions.https.HttpsError(
-          "internal",
-          "تعذر إرسال إشعار المؤسسة",
-        );
+        continue;
       }
       if (scheduleAt && scheduleKey && typeof responseBody.id === "string") {
         await db
@@ -5592,6 +5644,13 @@ exports.sendOrganizationNotification = functions
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
           });
       }
+    }
+
+    if (errors.length > 0) {
+      throw new functions.https.HttpsError(
+        "internal",
+        `تعذر إرسال إشعار المؤسسة: ${errors.join("; ")}`,
+      );
     }
 
     return { sent: recipientPlayerIds.size };
@@ -5638,8 +5697,8 @@ exports.sendDailySubscriptionExpiryNotifications = functions
       const notifications = settingsByCategory.notifications || {};
       const subscriptionSettings = settingsByCategory.subscriptions || {};
       if (
-        !isSettingEnabled(notifications, "enableNotifications", true) ||
-        !isSettingEnabled(notifications, "enablePushNotifications", true) ||
+        !isSettingEnabled(notifications, "enableNotifications", false) ||
+        !isSettingEnabled(notifications, "enablePushNotifications", false) ||
         !isSettingEnabled(
           subscriptionSettings,
           "subscriptionAlertsEnabled",
@@ -5861,9 +5920,9 @@ exports.sendTestNotification = functions
         : {};
 
       const notificationsEnabled =
-        userSettings.enableNotifications !== false;
+        userSettings.enableNotifications === true;
       const pushEnabled =
-        userSettings.enablePushNotifications !== false;
+        userSettings.enablePushNotifications === true;
 
       if (!notificationsEnabled || !pushEnabled) continue;
 

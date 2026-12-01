@@ -99,13 +99,13 @@ class SectionNotificationService {
   ) => MaintenanceNotificationService.notifyCompleted(request);
 
   static Future<void> checkAndNotifyRentals(List<RentalEntity> rentals) =>
-      RentalSectionNotificationService.checkAndNotify(rentals);
+      RentalNotificationService.checkAndNotify(rentals);
 
   static Future<void> notifyNewRental(RentalEntity rental) =>
-      RentalSectionNotificationService.notifyNew(rental);
+      RentalNotificationService.notifyNew(rental);
 
   static Future<void> notifyRentalReturned(RentalEntity rental) =>
-      RentalSectionNotificationService.notifyReturned(rental);
+      RentalNotificationService.notifyReturned(rental);
 
   static Future<void> checkAndNotifyExpenses(List<ExpenseEntity> expenses) =>
       ExpenseNotificationService.checkAndNotify(expenses);

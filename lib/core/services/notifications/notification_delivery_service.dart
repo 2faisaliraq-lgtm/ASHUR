@@ -31,7 +31,9 @@ class NotificationDeliveryService {
       type: type,
       actorEmail: actorEmail,
       data: data,
+      respectUserSettings: respectUserSettings,
+      currentUserId: currentUserId,
     );
-    return {'notificationId': notificationId, 'sent': 0, 'skipped': 0};
+    return {'notificationId': notificationId, 'sent': 1, 'skipped': 0};
   }
 }

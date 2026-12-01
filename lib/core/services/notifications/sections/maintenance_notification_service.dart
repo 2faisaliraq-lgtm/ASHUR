@@ -6,8 +6,8 @@ import '../section_notification_service.dart';
 import '../../settings_service.dart';
 import 'section_notification_support.dart';
 
-class MaintenanceSectionNotificationService {
-  MaintenanceSectionNotificationService._();
+class MaintenanceNotificationService {
+  MaintenanceNotificationService._();
 
   static Future<void> checkAndNotify(
     List<MaintenanceRequestEntity> requests,
@@ -46,6 +46,9 @@ class MaintenanceSectionNotificationService {
       if (!enabled || !sectionEnabled) continue;
 
       await PushNotificationService.showLocalMaintenanceAlert(
+        type: overdue
+            ? 'maintenance_alert_overdue'
+            : 'maintenance_alert_urgent',
         title: overdue ? '⚠️ صيانة متأخرة' : '🛠️ طلب صيانة عاجل',
         message: overdue
             ? 'طلب الصيانة "${request.title}" للعميل ${request.customerName} متأخر عن موعده المجدول'
@@ -72,6 +75,7 @@ class MaintenanceSectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalMaintenanceAlert(
+      type: 'maintenance_notify_new',
       title: '🛠️ طلب صيانة جديد',
       message:
           'تم تسجيل طلب صيانة جديد "${request.title}" للعميل ${request.customerName}',
@@ -90,6 +94,7 @@ class MaintenanceSectionNotificationService {
       return;
     }
     await PushNotificationService.showLocalMaintenanceAlert(
+      type: 'maintenance_notify_completed',
       title: '✅ اكتمال صيانة',
       message:
           'اكتملت أعمال الصيانة لطلب "${request.title}" للعميل ${request.customerName} وجاهز للتسليم',
@@ -99,22 +104,6 @@ class MaintenanceSectionNotificationService {
       ),
     );
   }
-}
-
-/// جذر توافق backward للصيانة — يُعادل MaintenanceSectionNotificationService.
-class MaintenanceNotificationService {
-  MaintenanceNotificationService._();
-
-  static Future<void> checkAndNotify(
-    List<MaintenanceRequestEntity> requests,
-  ) =>
-      MaintenanceSectionNotificationService.checkAndNotify(requests);
-
-  static Future<void> notifyNew(MaintenanceRequestEntity request) =>
-      MaintenanceSectionNotificationService.notifyNew(request);
-
-  static Future<void> notifyCompleted(MaintenanceRequestEntity request) =>
-      MaintenanceSectionNotificationService.notifyCompleted(request);
 
   static Future<void> _sendOrgNotification({
     required String organizationEmail,
@@ -129,8 +118,7 @@ class MaintenanceNotificationService {
           'maintenance',
         );
     if (!isSectionEnabled) return;
-    final isTypeEnabled =
-        await SettingsService.isNotificationTypeEnabled(type);
+    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
     if (!isTypeEnabled) return;
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,

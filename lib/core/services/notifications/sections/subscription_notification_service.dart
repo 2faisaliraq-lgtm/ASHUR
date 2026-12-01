@@ -10,9 +10,8 @@ import '../push_notification_service.dart';
 import '../section_notification_service.dart';
 import 'section_notification_support.dart';
 
-/// Handles subscription notifications and their expiration reminders in one place.
-class SubscriptionSectionNotificationService {
-  SubscriptionSectionNotificationService._();
+class SubscriptionNotificationService {
+  SubscriptionNotificationService._();
 
   static const int defaultWarningDays = 7;
   static const String _shownNotificationsKey =
@@ -24,11 +23,7 @@ class SubscriptionSectionNotificationService {
   static Future<void> checkAndNotifyExpiringSoon(
     List<SubscriptionEntity> subscriptions,
   ) async {
-    if (!await SectionNotificationSupport.isNotificationEnabled(
-      'subscriptions',
-      'subscription_notify_new',
-      checkUserMaster: false,
-    )) {
+    if (!await SectionNotificationSupport.isSectionEnabled('subscriptions')) {
       return;
     }
     await _checkAndNotifyExpiringSoon(subscriptions);
@@ -88,14 +83,23 @@ class SubscriptionSectionNotificationService {
     List<SubscriptionEntity> subscriptions,
   ) async {
     final user = FirebaseAuth.instance.currentUser;
-    final userSettings = user == null
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUid = switchedUser?['id']?.toString();
+    final effectiveUid = switchedUid?.isNotEmpty == true
+        ? switchedUid!
+        : user?.uid;
+    final organizationEmail = user?.email;
+    final userSettings = effectiveUid == null || organizationEmail == null
         ? <String, dynamic>{}
-        : await SettingsService.getUserNotificationSettings(user.uid);
+        : await SettingsService.getUserNotificationSettings(
+            effectiveUid,
+            organizationEmail: organizationEmail,
+          );
     final settings = await SettingsService.getSubscriptionSettings();
     if (!(settings['subscriptionAlertsEnabled'] as bool? ?? false) ||
         !(settings['subscriptionAlertLocalEnabled'] as bool? ?? true) ||
-        !(userSettings['enableNotifications'] as bool? ?? true) ||
-        !(userSettings['enablePushNotifications'] as bool? ?? true)) {
+        !(userSettings['enableNotifications'] as bool? ?? false) ||
+        !(userSettings['enablePushNotifications'] as bool? ?? false)) {
       await _cancelAllForSubscriptions(subscriptions);
       return;
     }
@@ -135,7 +139,7 @@ class SubscriptionSectionNotificationService {
       if (subscription.status == 'expired' || daysRemaining < 0) {
         if (!(settings['subscriptionAlertExpiredEnabled'] as bool? ?? false) ||
             !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
-            ((userSettings['subscription_alert_expired'] as bool?) == false)) {
+            !(userSettings['subscription_alert_expired'] as bool? ?? false)) {
           continue;
         }
         final key = 'expired_${subscription.id}_${_dateKey(endDate)}';
@@ -147,6 +151,7 @@ class SubscriptionSectionNotificationService {
           type: 'subscription_alert_expired',
           scheduledAt: DateTime.now(),
           data: {'subscription_id': subscription.id},
+          uid: effectiveUid,
         );
         shown.add(key);
         continue;
@@ -155,7 +160,7 @@ class SubscriptionSectionNotificationService {
       if (subscription.status != 'active' ||
           !(settings['subscriptionAlertRenewalEnabled'] as bool? ?? false) ||
           !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
-          ((userSettings['subscription_alert_expiring_soon'] as bool?) ==
+          !(userSettings['subscription_alert_expiring_soon'] as bool? ??
               false)) {
         continue;
       }
@@ -174,6 +179,8 @@ class SubscriptionSectionNotificationService {
         );
         final scheduled =
             await PushNotificationService.scheduleLocalSubscriptionAlert(
+              type: 'subscription_alert_expiring_soon',
+              uid: effectiveUid,
               notificationId: notificationId,
               title: 'اشتراك سينتهي قريباً',
               message:
@@ -274,41 +281,6 @@ class SubscriptionSectionNotificationService {
 
   static String _formatDate(DateTime date) =>
       '${date.day}/${date.month}/${date.year}';
-}
-
-/// جذر توافق backward للاشتراكات — يُعادل SubscriptionSectionNotificationService.
-class SubscriptionNotificationService {
-  SubscriptionNotificationService._();
-
-  static Future<void> checkAndNotifyExpiringSoon(
-    List<SubscriptionEntity> subscriptions,
-  ) =>
-      SubscriptionSectionNotificationService.checkAndNotifyExpiringSoon(
-        subscriptions,
-      );
-
-  static Future<void> notifyNewSubscription(
-    SubscriptionEntity subscription, {
-    String? actorUid,
-  }) =>
-      SubscriptionSectionNotificationService.notifyNewSubscription(
-        subscription,
-        actorUid: actorUid,
-      );
-
-  static Future<void> notifyRenewedSubscription(
-    SubscriptionEntity subscription, {
-    String? actorUid,
-  }) =>
-      SubscriptionSectionNotificationService.notifyRenewedSubscription(
-        subscription,
-        actorUid: actorUid,
-      );
-
-  static Future<void> cancelSubscriptionNotifications(String subscriptionId) =>
-      SubscriptionSectionNotificationService.cancelSubscriptionNotifications(
-        subscriptionId,
-      );
 
   static Future<void> _sendOrgNotification({
     required String organizationEmail,
@@ -323,8 +295,7 @@ class SubscriptionNotificationService {
           'subscriptions',
         );
     if (!isSectionEnabled) return;
-    final isTypeEnabled =
-        await SettingsService.isNotificationTypeEnabled(type);
+    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
     if (!isTypeEnabled) return;
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,

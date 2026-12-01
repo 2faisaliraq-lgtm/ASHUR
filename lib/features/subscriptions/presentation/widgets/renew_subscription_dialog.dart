@@ -33,10 +33,10 @@ class RenewSubscriptionDialog {
 
     var newStartDate = hasRemainingDays ? subscription.endDate : now;
     var newEndDate = SubscriptionEntity.calculateEndDate(
-      newStartDate,
+      newStartDate.add(const Duration(days: 1)),
       subscription.duration,
       subscription.customDays,
-    );
+    ).subtract(const Duration(days: 1));
 
     final originalPrice =
         subscription.price +
@@ -258,10 +258,10 @@ class RenewSubscriptionDialog {
                       );
                       newStartDate = updatedStartDate;
                       newEndDate = SubscriptionEntity.calculateEndDate(
-                        updatedStartDate,
+                        updatedStartDate.add(const Duration(days: 1)),
                         subscription.duration,
                         subscription.customDays,
-                      );
+                      ).subtract(const Duration(days: 1));
                     });
                   },
                   borderRadius: BorderRadius.circular(8.r),

@@ -3,7 +3,7 @@ const admin = require("firebase-admin");
 const ONESIGNAL_APP_ID = "e309b00d-2d36-4285-ac55-f7b5831d731d";
 const FIRESTORE_PAGE_SIZE = 10;
 const QUEUE_COLLECTION = "notifications";
-const QUEUE_SUBCOLLECTION = "queue";
+const QUEUE_SUBCOLLECTION = "items";
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));

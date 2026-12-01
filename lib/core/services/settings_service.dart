@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -95,7 +95,8 @@ class SettingsService {
       return {
         'name': settings['organization_name'] as String? ?? 'شركتي الجديدة',
         'phone': settings['organization_phone'] as String? ?? '',
-        'address': settings['organization_address'] as String? ?? 'القاهرة، مصر',
+        'address':
+            settings['organization_address'] as String? ?? 'القاهرة، مصر',
       };
     } on Exception catch (_) {
       return {'name': 'شركتي الجديدة', 'phone': '', 'address': 'القاهرة، مصر'};
@@ -117,7 +118,9 @@ class SettingsService {
         category,
       );
 
-      return await result.fold((failure) => _getCachedSettings(category), (settings) {
+      return await result.fold((failure) => _getCachedSettings(category), (
+        settings,
+      ) {
         final settingsMap = <String, dynamic>{};
         for (final setting in settings) {
           settingsMap[setting.key] = _parseValue(setting.value, setting.type);
@@ -667,6 +670,11 @@ class SettingsService {
   }
 
   static Future<Map<String, dynamic>> getNotificationSettings() async {
+    // ⚠️ للمبرمجين المستقبليين:
+    // جميع الإشعارات الشخصية معطلة افتراضياً (enableNotifications = false,
+    // enablePushNotifications = false، وجميع إعدادات pushOn* = false).
+    // إذا احتاج المستخدم تفعيل أي نوع إشعار يقوم بتفعيله بنفسه من شاشة الإعدادات.
+    // لا تُغيّر القيم الافتراضية هنا إلى true إلا إذا تغير متطلبات المنتج.
     final settings = await _getSettingsByCategory('notifications');
     return {
       'enableNotifications': settings['enableNotifications'] ?? false,
@@ -790,6 +798,7 @@ class SettingsService {
       'inventoryAlertOutOfStockEnabled': 'inventoryAlertOutOfStockEnabled',
       'inventoryAlertLowStockEnabled': 'inventoryAlertLowStockEnabled',
       'customerAlertCreditLimitEnabled': 'customerAlertCreditLimitEnabled',
+      'customerAlertHighDebtEnabled': 'customerAlertHighDebtEnabled',
       'customerAlertOverdueCreditEnabled': 'customerAlertOverdueCreditEnabled',
       'maintenanceAlertOverdueEnabled': 'maintenanceAlertOverdueEnabled',
       'maintenanceAlertUpcomingEnabled': 'maintenanceAlertUpcomingEnabled',
@@ -839,12 +848,21 @@ class SettingsService {
   // إعدادات الإشعارات الشخصية لكل مستخدم (Per-User Notification Settings)
   // ============================================================
 
-  static const String _userNotificationSettingsCollection = 'notification_settings';
+  static const String _userNotificationSettingsCollection =
+      'notification_settings';
   static const String _userNotificationSettingsDoc = 'settings';
 
   /// جلب إعدادات الإشعارات الشخصية لمستخدم معين
-  static Future<Map<String, dynamic>> getUserNotificationSettings(String uid) async {
-    final userEmail = _currentUserEmail;
+  // ⚠️ للمبرمجين المستقبليين:
+  // الإشعارات الشخصية معطلة افتراضياً. عندما لا توجد إعدادات محفوظة للمستخدم
+  // في Firestore، تُعاد خريطة فارغة {}, وكل مستهلك لهذه الإعدادات يستخدم
+  // قيمة افتراضية false لـ enableNotifications و enablePushNotifications.
+  // على المستخدم تفعيل ما يحتاجه من إشعارات بنفسه عبر واجهة الإعدادات.
+  static Future<Map<String, dynamic>> getUserNotificationSettings(
+    String uid, {
+    String? organizationEmail,
+  }) async {
+    final userEmail = organizationEmail ?? _currentUserEmail;
     if (userEmail == null) return {};
 
     try {
@@ -869,9 +887,10 @@ class SettingsService {
   /// حفظ إعدادات الإشعارات الشخصية لمستخدم معين
   static Future<void> saveUserNotificationSettings(
     String uid,
-    Map<String, dynamic> settings,
-  ) async {
-    final userEmail = _currentUserEmail;
+    Map<String, dynamic> settings, {
+    String? organizationEmail,
+  }) async {
+    final userEmail = organizationEmail ?? _currentUserEmail;
     if (userEmail == null) return;
 
     try {
@@ -903,7 +922,8 @@ class SettingsService {
   }
 
   /// جلب جميع إعدادات الإشعارات الشخصية مع قيم افتراضية للمستخدم الحالي
-  static Future<Map<String, dynamic>> getCurrentUserNotificationSettings() async {
+  static Future<Map<String, dynamic>>
+  getCurrentUserNotificationSettings() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return {};
 
@@ -911,7 +931,10 @@ class SettingsService {
   }
 
   /// جلب تكرار التذكير لقسم معين للمستخدم الحالي
-  static Future<String> getReminderFrequency(String uid, String sectionKey) async {
+  static Future<String> getReminderFrequency(
+    String uid,
+    String sectionKey,
+  ) async {
     try {
       final settings = await getUserNotificationSettings(uid);
       return settings[sectionKey] as String? ?? 'daily';

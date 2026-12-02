@@ -1705,4 +1705,3 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
     return super.close();
   }
 }
-

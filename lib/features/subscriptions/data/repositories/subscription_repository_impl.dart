@@ -1410,7 +1410,9 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
         final now = DateTime.now();
         final rawStartDate =
             customStartDate ??
-            (subscription.endDate.isAfter(now) ? subscription.endDate : now);
+            (subscription.endDate.add(const Duration(days: 1)).isAfter(now)
+                ? subscription.endDate.add(const Duration(days: 1))
+                : now);
 
         // إذا حُدد وقت بداية مخصص من المستخدم، نحافظ عليه كما هو؛ وإلا
         // نطبق وقت الاشتراك الافتراضي على التاريخ المحسوب تلقائياً.
@@ -1422,10 +1424,10 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
               );
 
         final endDate = SubscriptionEntity.calculateEndDate(
-          startDate.add(const Duration(days: 1)),
+          startDate,
           subscription.duration,
           subscription.customDays,
-        ).subtract(const Duration(days: 1));
+        );
 
         final renewedSubscription = subscription.copyWith(
           status: 'active',

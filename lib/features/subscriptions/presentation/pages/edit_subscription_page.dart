@@ -483,9 +483,11 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
     // تعبئة الحقول بالبيانات الحالية
     _nameController.text = widget.subscription.name;
     _typeController.text = widget.subscription.type;
-    _priceController.text = _formattingService.formatNumber(
-      widget.subscription.price,
-    );
+    final originalPrice =
+        widget.subscription.price -
+        widget.subscription.taxAmount +
+        widget.subscription.discountAmount;
+    _priceController.text = _formattingService.formatNumber(originalPrice);
     _descriptionController.text = widget.subscription.description ?? '';
     _selectedDuration = widget.subscription.duration;
     _startDate = widget.subscription.startDate;
@@ -611,84 +613,21 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
   void _calculateDates() {
     if (_startDate == null) return;
 
-    // حساب تاريخ الانتهاء بناءً على المدة وتاريخ البداية
-    DateTime calculatedEndDate;
-
-    switch (_selectedDuration) {
-      case 'daily':
-        // إضافة يوم واحد
-        calculatedEndDate = _startDate!.add(const Duration(days: 1));
-        break;
-      case 'weekly':
-        // إضافة أسبوع (7 أيام)
-        calculatedEndDate = _startDate!.add(const Duration(days: 7));
-        break;
-      case 'monthly':
-        // إضافة شهر واحد (حساب دقيق مع معالجة تجاوز الأيام)
-        calculatedEndDate = _addMonths(_startDate!, 1);
-        break;
-      case 'quarterly':
-        // إضافة 3 أشهر (حساب دقيق مع معالجة تجاوز الأيام)
-        calculatedEndDate = _addMonths(_startDate!, 3);
-        break;
-      case 'yearly':
-        // إضافة سنة واحدة (حساب دقيق مع معالجة تجاوز الأيام)
-        calculatedEndDate = _addMonths(_startDate!, 12);
-        break;
-      case 'custom':
-        // إضافة عدد أيام مخصص
-        var customDays = 30; // القيمة الافتراضية
-        if (_customDaysController.text.isNotEmpty) {
-          customDays =
-              int.tryParse(_customDaysController.text.replaceAll(',', '')) ??
-              30;
-        }
-        calculatedEndDate = _startDate!.add(Duration(days: customDays));
-        break;
-      default:
-        // افتراضياً: شهر واحد
-        calculatedEndDate = _addMonths(_startDate!, 1);
-    }
+    final customDays = _selectedDuration == 'custom'
+        ? int.tryParse(_customDaysController.text.replaceAll(',', '')) ?? 30
+        : null;
+    final calculatedEndDate = SubscriptionEntity.calculateEndDate(
+      _startDate!,
+      _selectedDuration,
+      customDays,
+    );
 
     if (!_isEndDateManual) {
       _endDate = calculatedEndDate;
     }
   }
 
-  /// إضافة عدد من الأشهر مع معالجة تجاوز عدد أيام الشهر
-  DateTime _addMonths(DateTime date, int months) {
-    // حساب السنة والشهر الجديد
-    var newYear = date.year;
-    var newMonth = date.month + months;
 
-    // معالجة تجاوز الأشهر (أكثر من 12)
-    while (newMonth > 12) {
-      newMonth -= 12;
-      newYear += 1;
-    }
-    while (newMonth < 1) {
-      newMonth += 12;
-      newYear -= 1;
-    }
-
-    // الحصول على آخر يوم في الشهر الجديد
-    var lastDayOfNewMonth = DateTime(newYear, newMonth + 1, 0).day;
-
-    // استخدام اليوم الأصلي أو آخر يوم في الشهر (أيهما أقل)
-    var newDay = date.day > lastDayOfNewMonth ? lastDayOfNewMonth : date.day;
-
-    // إنشاء التاريخ الجديد
-    return DateTime(
-      newYear,
-      newMonth,
-      newDay,
-      date.hour,
-      date.minute,
-      date.second,
-      date.millisecond,
-      date.microsecond,
-    );
-  }
 
   @override
   void dispose() {
@@ -764,7 +703,6 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
       ),
     );
   }
-
 
   Widget _buildWelcomeCard(BuildContext context) {
     return const DetailScreenHeader(
@@ -1331,70 +1269,70 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
                         horizontal: 16.w,
                         vertical: 8.h,
                       ),
-                    title: Text(
-                      customer.name,
-                      style: TextStyle(
-                        fontSize: 16.sp,
-                        fontWeight: FontWeight.w600,
-                        color: AssyrianTheme.deepBlue,
+                      title: Text(
+                        customer.name,
+                        style: TextStyle(
+                          fontSize: 16.sp,
+                          fontWeight: FontWeight.w600,
+                          color: AssyrianTheme.deepBlue,
+                        ),
                       ),
-                    ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(height: 4.h),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.phone,
-                              size: 14.sp,
-                              color: Colors.grey[600],
-                            ),
-                            SizedBox(width: 4.w),
-                            Text(
-                              customer.phone,
-                              style: TextStyle(
-                                fontSize: 14.sp,
-                                color: Colors.grey[700],
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(height: 4.h),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.phone,
+                                size: 14.sp,
+                                color: Colors.grey[600],
                               ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: 4.h),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.account_balance_wallet,
-                              size: 14.sp,
-                              color: Colors.grey[600],
-                            ),
-                            SizedBox(width: 4.w),
-                            Text(
-                              _formatDebtDisplay(customer.totalDebt),
-                              style: TextStyle(
-                                fontSize: 13.sp,
-                                color: customer.totalDebt > 0
-                                    ? Colors.red[700]
-                                    : customer.totalDebt < 0
-                                    ? Colors.green[700]
-                                    : Colors.blue[700],
-                                fontWeight: FontWeight.w600,
+                              SizedBox(width: 4.w),
+                              Text(
+                                customer.phone,
+                                style: TextStyle(
+                                  fontSize: 14.sp,
+                                  color: Colors.grey[700],
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ],
+                            ],
+                          ),
+                          SizedBox(height: 4.h),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.account_balance_wallet,
+                                size: 14.sp,
+                                color: Colors.grey[600],
+                              ),
+                              SizedBox(width: 4.w),
+                              Text(
+                                _formatDebtDisplay(customer.totalDebt),
+                                style: TextStyle(
+                                  fontSize: 13.sp,
+                                  color: customer.totalDebt > 0
+                                      ? Colors.red[700]
+                                      : customer.totalDebt < 0
+                                      ? Colors.green[700]
+                                      : Colors.blue[700],
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      onTap: () {
+                        setState(() {
+                          _selectedCustomer = customer;
+                          _customerSearchController.text = customer.name;
+                        });
+                      },
                     ),
-                    onTap: () {
-                      setState(() {
-                        _selectedCustomer = customer;
-                        _customerSearchController.text = customer.name;
-                      });
-                    },
                   ),
-                  ),
-                 );
-               },
+                );
+              },
             ),
           ),
         ],
@@ -1686,9 +1624,8 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
           picked.day,
           timePicked.hour,
           timePicked.minute,
-                    ),
-                  
-                );
+        ),
+      );
     }
   }
 
@@ -1890,9 +1827,8 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
                 duration: 'monthly',
                 features: [],
                 isActive: true,
-                  ),
-                  
-                 );
+              ),
+            );
 
             // تحويل الميزات من List<String> إلى Map<String, dynamic>
             if (selectedType.features.isNotEmpty) {
@@ -1909,10 +1845,8 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
       name: _nameController.text.trim(),
       type: _typeController.text.trim(),
       price:
-          (double.tryParse(_priceController.text.trim().replaceAll(',', '')) ??
-              0) +
-          _totalTaxAmount -
-          _discountAmount,
+          double.tryParse(_priceController.text.trim().replaceAll(',', '')) ??
+          0,
       duration: _selectedDuration,
       customDays: customDays,
       startDate: _startDate,
@@ -1968,5 +1902,3 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
     }
   }
 }
-
-

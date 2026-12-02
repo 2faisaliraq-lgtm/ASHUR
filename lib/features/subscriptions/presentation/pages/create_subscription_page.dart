@@ -644,86 +644,21 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
   void _calculateDates() {
     _startDate ??= _createdAt;
 
-    // حساب تاريخ الانتهاء بناءً على المدة وتاريخ البداية
-    DateTime calculatedEndDate;
-
-    switch (_selectedDuration) {
-      case 'daily':
-        // إضافة يوم واحد
-        calculatedEndDate = _startDate!.add(const Duration(days: 1));
-        break;
-      case 'weekly':
-        // إضافة أسبوع (7 أيام)
-        calculatedEndDate = _startDate!.add(const Duration(days: 7));
-        break;
-      case 'monthly':
-        // إضافة شهر واحد (حساب دقيق مع معالجة تجاوز الأيام)
-        calculatedEndDate = _addMonths(_startDate!, 1);
-        break;
-      case 'quarterly':
-        // إضافة 3 أشهر (حساب دقيق مع معالجة تجاوز الأيام)
-        calculatedEndDate = _addMonths(_startDate!, 3);
-        break;
-      case 'yearly':
-        // إضافة سنة واحدة (حساب دقيق مع معالجة تجاوز الأيام)
-        calculatedEndDate = _addMonths(_startDate!, 12);
-        break;
-      case 'custom':
-        // إضافة عدد أيام مخصص
-        var customDays = 30; // القيمة الافتراضية
-        if (_customDaysController.text.isNotEmpty) {
-          customDays =
-              int.tryParse(_customDaysController.text.replaceAll(',', '')) ??
-              30;
-        }
-        calculatedEndDate = _startDate!.add(Duration(days: customDays));
-        break;
-      default:
-        // افتراضياً: شهر واحد
-        calculatedEndDate = _addMonths(_startDate!, 1);
-    }
-
-    calculatedEndDate = calculatedEndDate.subtract(const Duration(days: 1));
+    final customDays = _selectedDuration == 'custom'
+        ? int.tryParse(_customDaysController.text.replaceAll(',', '')) ?? 30
+        : null;
+    final calculatedEndDate = SubscriptionEntity.calculateEndDate(
+      _startDate!,
+      _selectedDuration,
+      customDays,
+    );
 
     if (!_isEndDateManual) {
       _endDate = calculatedEndDate;
     }
   }
 
-  /// إضافة عدد من الأشهر مع معالجة تجاوز عدد أيام الشهر
-  DateTime _addMonths(DateTime date, int months) {
-    // حساب السنة والشهر الجديد
-    var newYear = date.year;
-    var newMonth = date.month + months;
 
-    // معالجة تجاوز الأشهر (أكثر من 12)
-    while (newMonth > 12) {
-      newMonth -= 12;
-      newYear += 1;
-    }
-    while (newMonth < 1) {
-      newMonth += 12;
-      newYear -= 1;
-    }
-
-    // الحصول على آخر يوم في الشهر الجديد
-    var lastDayOfNewMonth = DateTime(newYear, newMonth + 1, 0).day;
-
-    // استخدام اليوم الأصلي أو آخر يوم في الشهر (أيهما أقل)
-    var newDay = date.day > lastDayOfNewMonth ? lastDayOfNewMonth : date.day;
-
-    // إنشاء التاريخ الجديد
-    return DateTime(
-      newYear,
-      newMonth,
-      newDay,
-      date.hour,
-      date.minute,
-      date.second,
-      date.millisecond,
-      date.microsecond,
-    );
-  }
 
   @override
   void dispose() {
@@ -1000,7 +935,6 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
       ),
     );
   }
-
 
   Widget _buildWelcomeCard(BuildContext context) {
     return const DetailScreenHeader(
@@ -2523,5 +2457,3 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
     return false;
   }
 }
-
-

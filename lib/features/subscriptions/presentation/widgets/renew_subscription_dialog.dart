@@ -29,14 +29,17 @@ class RenewSubscriptionDialog {
     final now = DateTime.now();
     final daysRemaining = subscription.daysRemaining;
     final hasRemainingDays =
-        subscription.endDate.isAfter(now) && daysRemaining > 0;
+        subscription.endDate.add(const Duration(days: 1)).isAfter(now) &&
+        daysRemaining >= 0;
 
-    var newStartDate = hasRemainingDays ? subscription.endDate : now;
+    var newStartDate = hasRemainingDays
+        ? subscription.endDate.add(const Duration(days: 1))
+        : now;
     var newEndDate = SubscriptionEntity.calculateEndDate(
-      newStartDate.add(const Duration(days: 1)),
+      newStartDate,
       subscription.duration,
       subscription.customDays,
-    ).subtract(const Duration(days: 1));
+    );
 
     final originalPrice =
         subscription.price +
@@ -249,19 +252,22 @@ class RenewSubscriptionDialog {
                     if (pickedTime == null || !dialogContext.mounted) return;
 
                     setDialogState(() {
-                      final updatedStartDate = DateTime(
+                      final pickedStartDate = DateTime(
                         pickedDate.year,
                         pickedDate.month,
                         pickedDate.day,
                         pickedTime.hour,
                         pickedTime.minute,
                       );
+                      final updatedStartDate = hasRemainingDays
+                          ? pickedStartDate.add(const Duration(days: 1))
+                          : pickedStartDate;
                       newStartDate = updatedStartDate;
                       newEndDate = SubscriptionEntity.calculateEndDate(
-                        updatedStartDate.add(const Duration(days: 1)),
+                        updatedStartDate,
                         subscription.duration,
                         subscription.customDays,
-                      ).subtract(const Duration(days: 1));
+                      );
                     });
                   },
                   borderRadius: BorderRadius.circular(8.r),
@@ -635,5 +641,3 @@ class RenewSubscriptionDialog {
         key.contains('المبلغ');
   }
 }
-
-

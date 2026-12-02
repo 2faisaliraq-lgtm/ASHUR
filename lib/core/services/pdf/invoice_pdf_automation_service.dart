@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/services.dart';
@@ -24,9 +24,9 @@ class InvoicePdfAutomationService {
     return SmartNumberFormatter.format(amount);
   }
 
-/// إنشاء وإرسال فاتورة PDF (إذا تم تمكين الإنشاء التلقائي)
-///
-/// يستخدم PdfSettingsService لجلب إعدادات الفاتورة
+  /// إنشاء وإرسال فاتورة PDF (إذا تم تمكين الإنشاء التلقائي)
+  ///
+  /// يستخدم PdfSettingsService لجلب إعدادات الفاتورة
   Future<File?> generateAndSendInvoicePdf({
     required InvoiceEntity invoice,
     required String organizationEmail,
@@ -106,11 +106,11 @@ class InvoicePdfAutomationService {
         return data.buffer.asUint8List();
       }
 
-        // تحميل الشعار الافتراضي من الأصول
+      // تحميل الشعار الافتراضي من الأصول
       final data = await rootBundle.load('assets/images/lamassu2.png');
       return data.buffer.asUint8List();
     } on Exception catch (_) {
-        // فشل في تحميل الشعار، إرجاع null
+      // فشل في تحميل الشعار، إرجاع null
       return null;
     }
   }
@@ -183,12 +183,12 @@ class InvoicePdfAutomationService {
       if (settings.uploadToStorage) {
         await _uploadPdfToStorage(pdfFile, invoice);
       }
-      } on Exception catch (_) {
-        // فشل في إرسال عبر واتساب
-      }
+    } on Exception catch (_) {
+      // فشل في إرسال عبر واتساب
     }
+  }
 
-    /// إرسال الفاتورة وزر QR للمستند (إذا تم تمكين الرفع)
+  /// إرسال الفاتورة وزر QR للمستند (إذا تم تمكين الرفع)
   Future<void> _sendTextMessageOnly(
     InvoiceEntity invoice,
     PdfSettingsEntity settings,
@@ -208,10 +208,10 @@ class InvoicePdfAutomationService {
       // إرسال رسالة نصية عبر واتساب
     } on Exception catch (_) {
       // فشل في إرسال رسالة إيصال نقدي
-      }
     }
+  }
 
-    /// مشاركة فاتورة PDF عبر واتساب (طريقة احتياطية)
+  /// مشاركة فاتورة PDF عبر واتساب (طريقة احتياطية)
   Future<void> _shareInvoiceViaWhatsApp({
     required File pdfFile,
     required String message,
@@ -224,16 +224,16 @@ class InvoicePdfAutomationService {
         message: message,
         phoneNumber: customerPhone,
       );
-      } on Exception catch (_) {
-        // فشل في مشاركة PDF، إرسال رسالة نصية فقط
-        await WhatsAppService.sendMessage(
-          phoneNumber: customerPhone,
-          message: message,
-        );
-      }
+    } on Exception catch (_) {
+      // فشل في مشاركة PDF، إرسال رسالة نصية فقط
+      await WhatsAppService.sendMessage(
+        phoneNumber: customerPhone,
+        message: message,
+      );
     }
+  }
 
-    /// رفع PDF إلى Firebase Storage
+  /// رفع PDF إلى Firebase Storage
   Future<String?> _uploadPdfToStorage(
     File pdfFile,
     InvoiceEntity invoice,
@@ -534,19 +534,20 @@ $balanceInfo
     List<String> features = [];
 
     if (invoice.notes != null && invoice.notes!.isNotEmpty) {
-      // تحليل ملاحظات الاشتراك من الفاتورة:
-      // مثال على التنسيق: "اسم الاشتراك اشتراك شهر [اسم]\nتاريخ البدء: [تاريخ]\nالمدة: [المدة]\n\nالميزات:\n• ميزة 1\n• ميزة 2"
+      // تحليل ملاحظات الاشتراك من الفاتورة، بما فيها صيغة إنشاء فاتورة الاشتراك الحالية.
 
       // جلب اسم الاشتراك من الملاحظات
       final nameMatch = RegExp(
-        r'اسم الاشتراك اشتراك (.+?)\n',
+        r'(?:اسم الاشتراك اشتراك |فاتورة اشتراك تم إنشاؤها تلقائياً: )(.+?)\n',
       ).firstMatch(invoice.notes!);
       if (nameMatch != null) {
         subscriptionName = nameMatch.group(1)!;
       }
 
       // جلب نوع الاشتراك من الملاحظات
-      final typeMatch = RegExp(r'\nنوع الاشتراك: (.+?)\n').firstMatch(invoice.notes!);
+      final typeMatch = RegExp(
+        r'\n(?:نوع الاشتراك|النوع): (.+?)\n',
+      ).firstMatch(invoice.notes!);
       if (typeMatch != null) {
         subscriptionType = typeMatch.group(1)!;
       }
@@ -559,7 +560,7 @@ $balanceInfo
         duration = durationMatch.group(1)!;
       }
 
-      // جلب تاريخ البدء والانتهاء من الملاحظات
+      // استخراج بداية ونهاية مدة الاشتراك المسجلة بصيغة «من ... إلى ...».
       final datesMatch = RegExp(
         r'(?:تاريخ البدء:?\s*|من\s*)(\d{4}-\d{2}-\d{2})(?: (\d{2}):(\d{2}))? إلى (\d{4}-\d{2}-\d{2})(?: (\d{2}):(\d{2}))?',
       ).firstMatch(invoice.notes!);
@@ -591,8 +592,7 @@ $balanceInfo
         }
       }
 
-      // جلب ميزات الاشتراك من الملاحظات
-      // مثال على التنسيق: "الميزات:\n• ميزة 1\n• ميزة 2\n... (انتهت الميزات عندما يظهر "السعر الأساسي:" أو "الضريبة:")"
+      // جلب ميزات الاشتراك من الملاحظات؛ تتوقف القراءة عند ظهور تفاصيل السعر أو الضريبة أو الخصم.
       final featuresMatch = RegExp(
         r'الميزات:\n([\s\S]+?)(?=\nالسعر الأساسي:|\nالضريبة:|\nالخصم:|$)',
       ).firstMatch(invoice.notes!);
@@ -607,9 +607,10 @@ $balanceInfo
       }
     }
 
-    // حساب السعر الأساسي (الإجمالي + الخصم - الضريبة)
+    // قيمة totalAmount تشمل الضريبة والخصم المطبقين؛ أعد بناء الأساس
+    // قبل تطبيق حقول الخصم والضريبة داخل قالب رسالة العميل.
     final basePrice =
-        invoice.totalAmount + invoice.discountAmount - invoice.taxAmount;
+        invoice.totalAmount - invoice.taxAmount + invoice.discountAmount;
 
     // تحديد ما إذا كانت الفاتورة محدثة (تم تعديلها بعد الإنشاء)
     final isUpdated =

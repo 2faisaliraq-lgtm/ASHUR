@@ -8,20 +8,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/mixins/save_operation_mixin.dart';
 import '../../../../core/permissions/permission_checker.dart';
-import '../../../../core/responsive/responsive_helper.dart';
 import '../../../../core/responsive/responsive_scaffold.dart' as scaffold;
 import '../../../../core/services/formatting_service.dart';
 import '../../../../core/services/invoice_numbering_service.dart';
 import '../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
-import '../../../../core/widgets/app_header.dart';
 import '../../../../core/utils/smart_number_formatter.dart';
+import '../../../../core/widgets/app_header.dart';
 import '../../../../core/widgets/credit_limit_warning_dialog.dart';
 import '../../../../core/widgets/detail_screen_widgets.dart';
 import '../../../../core/widgets/loading_button.dart';
 import '../../../../core/widgets/suggestions/suggestions_overlay.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
-import '../../../customers/domain/repositories/customer_repository.dart';
 import '../../../customers/presentation/bloc/customer_bloc.dart';
 import '../../../inventory/data/models/product_model.dart';
 import '../../../inventory/domain/entities/product_entity.dart';
@@ -42,8 +40,9 @@ class CreateInvoicePage extends StatefulWidget {
 
 class _CreateInvoicePageState extends State<CreateInvoicePage>
     with SaveOperationMixin<CreateInvoicePage> {
-  // حماية من التنفيذ المكرر
+  // حماية من التنفيذ المكرر ومن التقاط أخطاء العمليات الأخرى في نفس BLoC.
   bool _operationCompleted = false;
+  bool _isCreatingInvoice = false;
 
   final FormattingService _formattingService =
       GetIt.instance<FormattingService>();
@@ -1147,11 +1146,16 @@ class _CreateInvoicePageState extends State<CreateInvoicePage>
                 current is InvoiceOperationSuccess;
           },
           listener: (context, state) {
-            if (state is InvoiceError && !_operationCompleted) {
+            if (state is InvoiceError &&
+                _isCreatingInvoice &&
+                !_operationCompleted) {
+              _isCreatingInvoice = false;
               _operationCompleted = true;
               failSaveOperation(errorMessage: state.message);
             } else if (state is InvoiceOperationSuccess &&
+                _isCreatingInvoice &&
                 !_operationCompleted) {
+              _isCreatingInvoice = false;
               _operationCompleted = true;
               // ✅ شاشة إنشاء كاملة: بعد نجاح الحفظ
               // تعود للشاشة السابقة (navigateBackOnSuccess:
@@ -1182,7 +1186,6 @@ class _CreateInvoicePageState extends State<CreateInvoicePage>
       ),
     );
   }
-
 
   Widget _buildWelcomeCard(BuildContext context) {
     return const DetailScreenHeader(
@@ -5935,6 +5938,7 @@ class _CreateInvoicePageState extends State<CreateInvoicePage>
       // استخدام النظام الجديد لإدارة عملية الحفظ
       await performBlocSaveOperation(
         triggerSave: () {
+          _isCreatingInvoice = true;
           invoiceBloc.add(AddInvoiceEvent(invoice, skipCreditCheck: true));
         },
         successMessage: 'تم إنشاء الفاتورة بنجاح',

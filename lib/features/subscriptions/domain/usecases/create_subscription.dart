@@ -14,7 +14,7 @@ class CreateSubscription {
     SubscriptionEntity subscription,
     String type, {
     InvoiceEntity Function(SubscriptionEntity createdSubscription)?
-        invoiceBuilder,
+    invoiceBuilder,
   }) async {
     final typedSubscription = subscription.copyWith(type: type);
 
@@ -44,8 +44,9 @@ class CreateSubscription {
       expectedEndDate.month,
       expectedEndDate.day,
     );
-
-    if (inputDateOnly != expectedDateOnly) {
+    final previousDateOnly = expectedDateOnly.subtract(const Duration(days: 1));
+    if (inputDateOnly != expectedDateOnly &&
+        inputDateOnly != previousDateOnly) {
       return Left(
         ValidationFailure(
           message:
@@ -54,8 +55,12 @@ class CreateSubscription {
       );
     }
 
+    final normalizedSubscription = inputDateOnly == expectedDateOnly
+        ? typedSubscription.copyWith(endDate: expectedEndDate)
+        : typedSubscription;
+
     return repository.createSubscription(
-      typedSubscription,
+      normalizedSubscription,
       invoiceBuilder: invoiceBuilder,
     );
   }

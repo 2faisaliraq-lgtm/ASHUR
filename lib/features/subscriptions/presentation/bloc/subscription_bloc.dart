@@ -1014,17 +1014,17 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
         final deleteSubActorEmail =
             FirebaseAuth.instance.currentUser?.email ?? '';
         if (deleteSubActorEmail.isNotEmpty) {
-            unawaited(() async {
-              try {
-                await SubscriptionNotificationService.notifySubscriptionDeleted(
-                  organizationEmail: event.organizationEmail,
-                  subscriptionId: event.subscriptionId,
-                  actorEmail: deleteSubActorEmail,
-                );
-              } on Exception catch (_) {
-                // فشل الإشعار لا يمنع حذف الاشتراك.
-              }
-            }());
+          unawaited(() async {
+            try {
+              await SubscriptionNotificationService.notifySubscriptionDeleted(
+                organizationEmail: event.organizationEmail,
+                subscriptionId: event.subscriptionId,
+                actorEmail: deleteSubActorEmail,
+              );
+            } on Exception catch (_) {
+              // فشل الإشعار لا يمنع حذف الاشتراك.
+            }
+          }());
         }
 
         add(LoadSubscriptionsEvent(event.organizationEmail));
@@ -1096,30 +1096,31 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
                 return createdInvoice!;
               },
       );
-      await result.fold((failure) async => emit(SubscriptionError(failure.message)), (
-        subscription,
-      ) async {
-        // إلغاء التنبيهات القديمة قبل إنشاء إشعار التجديد الجديد؛
-        // الإشعاران يستخدمان معرف التجديد نفسه، لذا يجب منع سباق الإلغاء والجدولة.
-        await SubscriptionNotificationService.cancelSubscriptionNotifications(
-          subscription.id,
-        );
+      await result.fold(
+        (failure) async => emit(SubscriptionError(failure.message)),
+        (subscription) async {
+          // إلغاء التنبيهات القديمة قبل إنشاء إشعار التجديد الجديد؛
+          // الإشعاران يستخدمان معرف التجديد نفسه، لذا يجب منع سباق الإلغاء والجدولة.
+          await SubscriptionNotificationService.cancelSubscriptionNotifications(
+            subscription.id,
+          );
 
-        // الآثار الجانبية للفاتورة (غير ذرية — خارج
-        // Firestore: إشعار Push + توليد وإرسال PDF)
-        // مطابقةً لما كان يفعله InvoiceBloc بعد حفظ الفاتورة.
-        if (createdInvoice != null) {
-          _notifySubscriptionInvoiceCreated(createdInvoice!);
-        }
+          // الآثار الجانبية للفاتورة (غير ذرية — خارج
+          // Firestore: إشعار Push + توليد وإرسال PDF)
+          // مطابقةً لما كان يفعله InvoiceBloc بعد حفظ الفاتورة.
+          if (createdInvoice != null) {
+            _notifySubscriptionInvoiceCreated(createdInvoice!);
+          }
 
-        await SubscriptionNotificationService.notifyRenewedSubscription(
-          subscription,
-          actorUid: FirebaseAuth.instance.currentUser?.uid,
-        );
+          await SubscriptionNotificationService.notifyRenewedSubscription(
+            subscription,
+            actorUid: FirebaseAuth.instance.currentUser?.uid,
+          );
 
-        // إرسال إشعار تنظيمي بتجديد الاشتراك
-        final renewActorEmail = FirebaseAuth.instance.currentUser?.email ?? '';
-        if (renewActorEmail.isNotEmpty) {
+          // إرسال إشعار تنظيمي بتجديد الاشتراك
+          final renewActorEmail =
+              FirebaseAuth.instance.currentUser?.email ?? '';
+          if (renewActorEmail.isNotEmpty) {
             unawaited(() async {
               try {
                 await SubscriptionNotificationService.notifySubscriptionRenewed(
@@ -1130,10 +1131,11 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
                 // فشل الإشعار لا يمنع تجديد الاشتراك.
               }
             }());
-        }
+          }
 
-        emit(const SubscriptionOperationSuccess('تم تجديد الاشتراك بنجاح'));
-      });
+          emit(const SubscriptionOperationSuccess('تم تجديد الاشتراك بنجاح'));
+        },
+      );
     } on Exception catch (_) {
       emit(SubscriptionError('حدث خطأ غير متوقع'));
     }
@@ -1520,14 +1522,12 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
     final invoiceNumber =
         'SUB-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${now.millisecondsSinceEpoch.toString().substring(8)}';
 
-    // السعر المخزن في الاشتراك هو النهائي بعد الخصم والضريبة.
-    final originalPrice =
-        subscription.price +
-        subscription.discountAmount -
-        subscription.taxAmount;
+    // السعر المحفوظ يمثل قيمة الاشتراك قبل تطبيق الخصم والضريبة.
+    // إعادة تكوين الإجمالي النهائي مطابقة لحساب صفحة الإنشاء/التعديل.
+    final originalPrice = subscription.price;
+    final invoiceTotal =
+        originalPrice - subscription.discountAmount + subscription.taxAmount;
 
-    // إنشاء عنصر الفاتورة للاشتراك بالقيمة الأساسية، ثم يطبق الخصم
-    // والضريبة كحقول مستقلة على إجمالي الفاتورة.
     final subscriptionItem = InvoiceItemEntity(
       productName: 'اشتراك - ${subscription.name}',
       quantity: 1,
@@ -1535,8 +1535,6 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
       totalPrice: originalPrice,
       unit: _getDurationLabel(subscription.duration),
     );
-
-    final invoiceTotal = subscription.price;
 
     // إنشاء ملاحظات الفاتورة مع معلومات الاشتراك والميزات
     String featuresNotes = '';
@@ -1552,12 +1550,10 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
       }
     }
 
-    // الضرائب والخصم محفوظة كحقول مستقلة، وتُعرضها رسالة الفاتورة مرة واحدة.
+    // تحفظ الضريبة كتفصيل في الملاحظات؛ الخصم يمر عبر حقل الفاتورة المستقل فقط.
     String taxAndDiscountNotes = '';
     if (subscription.taxAmount > 0) {
       taxAndDiscountNotes += '\nالضريبة: ${subscription.taxAmount}';
-    }
-    if (subscription.discountAmount > 0 || subscription.taxAmount > 0) {
       // إضافة تفاصيل الضرائب المتعددة
       if (subscription.taxes != null && subscription.taxes!.isNotEmpty) {
         for (var tax in subscription.taxes!) {
@@ -1609,16 +1605,16 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
     final actorEmail = invoice.createdBy;
 
     if (actorEmail.isNotEmpty) {
-            unawaited(() async {
-              try {
-                await InvoiceNotificationService.notifyInvoiceCreated(
-                  invoice,
-                  actorEmail: actorEmail,
-                );
-              } on Exception catch (_) {
-                // فشل الإشعار لا يمنع إنشاء الفاتورة.
-              }
-            }());
+      unawaited(() async {
+        try {
+          await InvoiceNotificationService.notifyInvoiceCreated(
+            invoice,
+            actorEmail: actorEmail,
+          );
+        } on Exception catch (_) {
+          // فشل الإشعار لا يمنع إنشاء الفاتورة.
+        }
+      }());
     }
 
     // توليد وإرسال PDF تلقائياً للفاتورة

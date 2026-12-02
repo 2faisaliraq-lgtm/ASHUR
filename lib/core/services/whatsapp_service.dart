@@ -70,11 +70,7 @@ class WhatsAppService {
       // استخدام share_plus لإرسال الملف مع النص
       // share_plus سيدمج النص مع الملف في رسالة واحدة
       final result = await SharePlus.instance.share(
-        ShareParams(
-          files: [xFile],
-          text: message,
-          subject: 'البند',
-        ),
+        ShareParams(files: [xFile], text: message, subject: 'البند'),
       );
 
       // إذا كان الإرسال ناجحاً
@@ -413,8 +409,9 @@ $currentBalanceLabel ${_formatNumber(balanceAfterInvoice.abs())} دينار
     }
 
     // استخدم السعر الأساسي المحسوب إن كان متاحاً، وإلا احسبه من الإجمالي.
-    final originalPrice =
-        basePrice > 0 ? basePrice : finalPrice - taxAmount + discountAmount;
+    final originalPrice = basePrice >= 0
+        ? basePrice
+        : finalPrice - taxAmount + discountAmount;
 
     // نص تنبيه التعديل
     var updateAlert = '';
@@ -1064,7 +1061,9 @@ ${refundMethod == 'credit' ? 'تم خصم المبلغ من حسابك' : 'سي�
     String? invoiceNumber,
   }) {
     final directionLabel = clearedAmount > 0 ? 'عليك' : 'لك';
-    final operationLabel = clearedAmount > 0 ? 'تصفير الدين المستحق عليه' : 'تصفير المبلغ المستحق له';
+    final operationLabel = clearedAmount > 0
+        ? 'تصفير الدين المستحق عليه'
+        : 'تصفير المبلغ المستحق له';
 
     return '''
 ════════════════════

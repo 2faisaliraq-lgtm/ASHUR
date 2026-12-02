@@ -234,11 +234,11 @@ class SubscriptionEntity extends Equatable {
   DateTime get nextRenewalDate {
     final now = DateTime.now().toUtc();
     final endUtc = DateTime.utc(endDate.year, endDate.month, endDate.day);
-    final baseDate = now.isAfter(endUtc) ? now : endUtc;
-    final nextStartDate = baseDate.add(const Duration(days: 1));
+    final baseDate = now.isAfter(endUtc)
+        ? now
+        : endUtc.add(const Duration(days: 1));
 
-    return _calculateEndDateFromStart(nextStartDate, duration, customDays)
-        .subtract(const Duration(days: 1));
+    return calculateEndDate(baseDate, duration, customDays);
   }
 
   /// حساب تاريخ النهاية من تاريخ البداية
@@ -313,7 +313,13 @@ class SubscriptionEntity extends Equatable {
     String duration,
     int? customDays,
   ) {
-    return _calculateEndDateFromStart(startDate, duration, customDays);
+    // تاريخ نهاية الاشتراك هو آخر يوم مشمول في المدة؛ تاريخ الذكرى
+    // السنوية/الشهرية هو بداية فترة التجديد وليس يوم الانتهاء.
+    return _calculateEndDateFromStart(
+      startDate,
+      duration,
+      customDays,
+    ).subtract(const Duration(days: 1));
   }
 
   /// التحقق من صحة بيانات الاشتراك

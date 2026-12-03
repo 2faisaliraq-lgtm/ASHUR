@@ -48,6 +48,22 @@ function parseWarningDays(value) {
   ];
 }
 
+function readPersonalWarningDays(settings, fallback) {
+  const hasNewKey = Object.prototype.hasOwnProperty.call(
+    settings,
+    "subscriptionWarningDays",
+  );
+  const hasLegacyKey = Object.prototype.hasOwnProperty.call(
+    settings,
+    "warningDays",
+  );
+  if (!hasNewKey && !hasLegacyKey) return fallback;
+  const value = hasNewKey
+    ? settings.subscriptionWarningDays
+    : settings.warningDays;
+  return value === null ? fallback : parseWarningDays(value);
+}
+
 function isNotificationSettingEnabled(settings, key, defaultValue = false) {
   if (!settings || settings[key] === undefined || settings[key] === null) {
     return defaultValue;
@@ -5757,6 +5773,17 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         warningDaysRaw === undefined || warningDaysRaw === null
           ? [1, 2, 3]
           : parseWarningDays(warningDaysRaw);
+      const personalWarningDaysById = new Map();
+      const expirationEnabled = isSettingEnabled(
+        subscriptionSettings,
+        "subscriptionAlertRenewalEnabled",
+        true,
+      );
+      const expiredEnabled = isSettingEnabled(
+        subscriptionSettings,
+        "subscriptionAlertExpiredEnabled",
+        true,
+      );
       if (
         !isNotificationSettingEnabled(notifications, "enableNotifications") ||
         !isNotificationSettingEnabled(
@@ -5777,18 +5804,9 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         continue;
       }
 
-      const expirationEnabled = isSettingEnabled(
-        subscriptionSettings,
-        "subscriptionAlertRenewalEnabled",
-        true,
-      );
-      const expiredEnabled = isSettingEnabled(
-        subscriptionSettings,
-        "subscriptionAlertExpiredEnabled",
-        true,
-      );
       const expiringRecipientsByDay = new Map();
       const expiredRecipients = new Set();
+      const eligibleUsersById = new Map();
       const usersSnapshot = await db
         .collection(organizationEmail)
         .doc("users")
@@ -5829,8 +5847,16 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           }
         }
         if (playerIds.size === 0) continue;
-
+        eligibleUsersById.set(userDoc.id, {
+          playerIds,
+          warningDays: readPersonalWarningDays(userSettings, warningDays),
+          expiringEnabled: isNotificationSettingEnabled(
+            userSettings,
+            "subscription_alert_expiring_soon",
+          ),
+        });
         if (
+          expiredEnabled &&
           isNotificationSettingEnabled(
             userSettings,
             "subscription_alert_expired",
@@ -5838,7 +5864,9 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         ) {
           for (const playerId of playerIds) expiredRecipients.add(playerId);
         }
+
         if (
+          !expirationEnabled ||
           !isNotificationSettingEnabled(
             userSettings,
             "subscription_alert_expiring_soon",
@@ -5847,12 +5875,9 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           continue;
         }
 
-        let personalDays = userSettings.subscriptionWarningDays;
-        if (personalDays === undefined) personalDays = userSettings.warningDays;
         const userWarningDays =
-          personalDays === undefined || personalDays === null
-            ? warningDays
-            : parseWarningDays(personalDays);
+          eligibleUsersById.get(userDoc.id)?.warningDays || warningDays;
+        if (userWarningDays.length === 0) continue;
         for (const day of userWarningDays) {
           if (!expiringRecipientsByDay.has(day)) {
             expiringRecipientsByDay.set(day, new Set());
@@ -5878,6 +5903,14 @@ exports.sendDailySubscriptionExpiryNotifications = functions
       };
       for (const subscriptionDoc of subscriptionSnapshot.docs) {
         const subscription = subscriptionDoc.data();
+        const matchingRecipients = new Set();
+        for (const playerId of expiredRecipients) {
+          matchingRecipients.add(playerId);
+        }
+        for (const dayRecipients of expiringRecipientsByDay.values()) {
+          for (const playerId of dayRecipients)
+            matchingRecipients.add(playerId);
+        }
         if (
           subscription.status !== "active" &&
           subscription.status !== "expired"
@@ -5919,10 +5952,20 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         ) {
           const recipientsForDay = expiringRecipientsByDay.get(daysRemaining);
           if (!recipientsForDay || recipientsForDay.size === 0) continue;
+          const personalizedRecipients = new Set();
+          for (const eligibleUser of eligibleUsersById.values()) {
+            if (!eligibleUser.warningDays.includes(daysRemaining)) continue;
+            for (const playerId of eligibleUser.playerIds) {
+              if (recipientsForDay.has(playerId)) {
+                personalizedRecipients.add(playerId);
+              }
+            }
+          }
+          if (personalizedRecipients.size === 0) continue;
           const key = `subscription_expiring_${subscriptionDoc.id}_${endDay}_${daysRemaining}`;
           schedules.push({
             key,
-            recipients: [...recipientsForDay],
+            recipients: [...personalizedRecipients],
             type: "subscription_expiring",
             title: "اشتراك يقترب من الانتهاء",
             body: `اشتراك ${subscription.customerName || "المشترك"} ينتهي خلال ${daysRemaining} يوم. يرجى مراجعة التجديد.`,

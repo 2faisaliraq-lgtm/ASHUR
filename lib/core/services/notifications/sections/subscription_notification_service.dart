@@ -97,13 +97,24 @@ class SubscriptionNotificationService {
             organizationEmail: organizationEmail,
           );
     final settings = await SettingsService.getSubscriptionSettings();
+    final personalWarningDays = _readWarningDaysSetting(
+      userSettings['subscriptionWarningDays'] ?? userSettings['warningDays'],
+    );
+    final configuredWarningDays = _readWarningDaysSetting(
+      settings['subscriptionWarningDays'],
+    ) ??
+        <int>{1, 2, 3};
+    final warningDays = personalWarningDays ?? configuredWarningDays;
+
+
     if (!(settings['subscriptionAlertsEnabled'] as bool? ?? false) ||
         !(settings['subscriptionAlertRenewalEnabled'] as bool? ?? false) ||
         !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
         !(settings['subscriptionAlertLocalEnabled'] as bool? ?? true) ||
         !(userSettings['subscription_alert_expiring_soon'] as bool? ?? false) ||
         !(userSettings['enableNotifications'] as bool? ?? false) ||
-        !(userSettings['enablePushNotifications'] as bool? ?? false)) {
+        !(userSettings['enablePushNotifications'] as bool? ?? false) ||
+        warningDays.isEmpty) {
       await _cancelAllForSubscriptions(subscriptions);
       return;
     }
@@ -117,21 +128,7 @@ class SubscriptionNotificationService {
       ...?SettingsService.getStringList(deviceKey),
       ...?SettingsService.getStringList(userKey),
     };
-    final configuredDays = settings['subscriptionWarningDays'] is List
-        ? (settings['subscriptionWarningDays'] as List)
-              .map((day) => int.tryParse(day.toString()) ?? 0)
-              .where((day) => day > 0)
-              .toSet()
-        : <int>{1, 2, 3};
-    final personalWarningDays = userSettings['subscriptionWarningDays'] is List
-        ? userSettings['subscriptionWarningDays'] as List
-        : userSettings['warningDays'] as List?;
-    final warningDays = personalWarningDays == null
-        ? configuredDays
-        : personalWarningDays
-              .map((day) => int.tryParse(day.toString()) ?? 0)
-              .where((day) => day > 0)
-              .toSet();
+
 
     for (final subscription in subscriptions) {
       if (subscription.status == 'cancelled' ||
@@ -148,6 +145,7 @@ class SubscriptionNotificationService {
         await _cancelScheduledNotifications(subscription.id);
         if (!(settings['subscriptionAlertExpiredEnabled'] as bool? ?? false) ||
             !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
+            !(settings['subscriptionAlertLocalEnabled'] as bool? ?? true) ||
             !(userSettings['subscription_alert_expired'] as bool? ?? false)) {
           continue;
         }
@@ -173,30 +171,14 @@ class SubscriptionNotificationService {
 
       final alertHour = settings['subscriptionDefaultHour'] as int? ?? 9;
       final alertMinute = settings['subscriptionDefaultMinute'] as int? ?? 0;
-      if (warningDays.isEmpty) {
-        await _reconcileScheduledNotifications(
-          subscription,
-          warningDays,
-          daysUntilEnd,
-          alertHour,
-          alertMinute,
-          shown,
-        );
-        continue;
-      }
+
 
       if (subscription.status != 'active') {
         await _cancelScheduledNotifications(subscription.id);
         continue;
       }
 
-      if (!(settings['subscriptionAlertRenewalEnabled'] as bool? ?? false) ||
-          !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
-          !(userSettings['subscription_alert_expiring_soon'] as bool? ??
-              false)) {
-        await _cancelScheduledNotifications(subscription.id);
-        continue;
-      }
+
 
       await _reconcileScheduledNotifications(
         subscription,
@@ -382,6 +364,26 @@ class SubscriptionNotificationService {
     _ensureTimezonesInitialized();
     if (kIsWeb) return DateTime.now();
     return tz.TZDateTime.now(tz.local);
+  }
+
+  static Set<int>? _readWarningDaysSetting(Object? value) {
+    if (value is List) {
+      return value
+          .map((day) => int.tryParse(day.toString()) ?? 0)
+          .where((day) => day > 0)
+          .toSet();
+    }
+    if (value is! String) return null;
+    final normalized = value.trim();
+    if (normalized.isEmpty) return <int>{};
+    final unwrapped = normalized.startsWith('[') && normalized.endsWith(']')
+        ? normalized.substring(1, normalized.length - 1)
+        : normalized;
+    return unwrapped
+        .split(',')
+        .map((day) => int.tryParse(day.trim()) ?? 0)
+        .where((day) => day > 0)
+        .toSet();
   }
 
   static DateTime _normalizeDate(DateTime date) {

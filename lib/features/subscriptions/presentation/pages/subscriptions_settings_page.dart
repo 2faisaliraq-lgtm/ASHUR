@@ -115,32 +115,36 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       // تحميل تفضيلات إشعارات الاشتراكات من إعدادات المستخدم الشخصية (معطلة افتراضياً: false)
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null) {
-        final userSettings = await SettingsService.getUserNotificationSettings(uid);
+        final userSettings = await SettingsService.getUserNotificationSettings(
+          uid,
+        );
         if (mounted) {
           setState(() {
             _subscriptionAlertNewEnabled =
                 userSettings['subscription_notify_new'] as bool? ?? false;
             _subscriptionExpiryAlertMode =
-                userSettings['subscription_alert_expired_mode'] as String? ?? 'disabled';
+                userSettings['subscription_alert_expired_mode'] as String? ??
+                'disabled';
             _subscriptionAlertLocalEnabled =
                 userSettings['enablePushNotifications'] as bool? ?? true;
             _subscriptionAlertPushEnabled =
                 userSettings['enablePushNotifications'] as bool? ?? true;
 
-            // ✅ قراءة أيام التنبيه من الإعدادات الشخصية إذا كانت موجودة
-            final personalWarningDays = userSettings['warningDays'] as List<dynamic>?;
-            if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
-              _warningDays.clear();
-              _warningDays.addAll(
-                personalWarningDays
-                    .map((day) => int.tryParse(day.toString()) ?? 1)
+            // تفضيل المفتاح الخاص بالاشتراكات، مع دعم القيمة القديمة للترحيل.
+            final personalWarningDays =
+                userSettings['subscriptionWarningDays'] is List
+                ? userSettings['subscriptionWarningDays'] as List
+                : userSettings['warningDays'] as List?;
+            _warningDays
+              ..clear()
+              ..addAll(
+                (personalWarningDays ?? warningDays)
+                    .map((day) => int.tryParse(day.toString()) ?? 0)
+                    .where((day) => day > 0)
+                    .toSet()
                     .toList()
                   ..sort(),
               );
-            } else {
-              _warningDays.clear();
-              _warningDays.addAll(warningDays);
-            }
 
             // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
             final personalReminderDays =
@@ -227,6 +231,7 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       if (uid != null) {
         await SettingsService.saveUserNotificationSettings(uid, {
           'subscription_alert_expired_mode': _subscriptionExpiryAlertMode,
+          'subscriptionWarningDays': _warningDays,
         });
       }
 
@@ -681,7 +686,9 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
                 margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
                   color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
-                  border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+                  border: Border.all(
+                    color: AssyrianTheme.primaryGold.withValues(alpha: 0.15),
+                  ),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Padding(
@@ -759,42 +766,62 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
   }
 
   Widget _buildDaysDropdownTile() {
+    const availableDays = [1, 2, 3, 5, 7, 14, 30];
+
     return Container(
+      width: double.infinity,
       margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
-        border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+        border: Border.all(
+          color: AssyrianTheme.primaryGold.withValues(alpha: 0.15),
+        ),
         borderRadius: BorderRadius.circular(6),
       ),
-      child: DropdownButtonFormField<List<int>>(
-        initialValue: _warningDays,
-        decoration: InputDecoration(
-          labelText: 'اختر أيام التنبيه',
-          hintText: 'حدد أيام التذكير قبل انتهاء الاشتراك',
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
-        ),
-        items: [1, 2, 3, 5, 7, 14, 30].map((day) {
-          return DropdownMenuItem<List<int>>(
-            value: [day],
-            child: Text(
-              '$day ${day == 1 ? 'يوم' : (day == 2 ? 'يومان' : 'أيام')}',
-              style: const TextStyle(fontSize: 13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: availableDays.map((day) {
+              final selected = _warningDays.contains(day);
+              final label =
+                  '$day ${day == 1 ? 'يوم' : (day == 2 ? 'يومان' : 'أيام')}';
+              return FilterChip(
+                label: Text(label),
+                selected: selected,
+                onSelected: (isSelected) {
+                  setState(() {
+                    if (isSelected) {
+                      _warningDays.add(day);
+                    } else {
+                      _warningDays.remove(day);
+                    }
+                    _warningDays.sort();
+                  });
+                },
+              );
+            }).toList(),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton.icon(
+              onPressed: _warningDays.isEmpty
+                  ? null
+                  : () => setState(_warningDays.clear),
+              icon: const Icon(Icons.clear_all),
+              label: const Text('إلغاء تحديد الكل'),
             ),
-          );
-        }).toList(),
-        onChanged: (val) {
-          if (val != null) {
-            setState(() {
-              _warningDays.clear();
-              _warningDays.addAll(val);
-              _warningDays.sort();
-              if (_warningDays.isNotEmpty) {
-                _reminderDaysBefore = _warningDays.last;
-              }
-            });
-          }
-        },
+          ),
+          Text(
+            _warningDays.isEmpty
+                ? 'لن يتم إرسال تنبيه اقتراب الانتهاء.'
+                : 'سيتم إرسال تنبيه قبل الانتهاء بـ: ${_warningDays.join('، ')} يوم.',
+            style: TextStyle(fontSize: 12.sp, color: Colors.grey[700]),
+          ),
+        ],
       ),
     );
   }
@@ -820,7 +847,10 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 2,
+            ),
             title: Text(
               title,
               style: TextStyle(
@@ -1027,7 +1057,9 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
-        border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+        border: Border.all(
+          color: AssyrianTheme.primaryGold.withValues(alpha: 0.15),
+        ),
         borderRadius: BorderRadius.circular(6),
       ),
       child: DropdownButtonFormField<String>(
@@ -1035,14 +1067,25 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
         decoration: InputDecoration(
           labelText: title,
           hintText: subtitle,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 8,
+          ),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
         ),
-        items: items.map((e) => DropdownMenuItem<String>(
-          value: e['value'],
-          child: Text(e['label'] as String, style: const TextStyle(fontSize: 13)),
-        )).toList(),
-        onChanged: (val) => setState(() => _subscriptionExpiryAlertMode = val ?? 'disabled'),
+        items: items
+            .map(
+              (e) => DropdownMenuItem<String>(
+                value: e['value'],
+                child: Text(
+                  e['label'] as String,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+            )
+            .toList(),
+        onChanged: (val) =>
+            setState(() => _subscriptionExpiryAlertMode = val ?? 'disabled'),
       ),
     );
   }

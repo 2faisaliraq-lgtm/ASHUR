@@ -6,6 +6,55 @@ const {
   canPerformActingNotificationAction,
   isSettingEnabled,
 } = require("./notification_utils");
+
+function baghdadDateParts(date) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Baghdad",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(
+    parts.map(({ type, value }) => [type, value]),
+  );
+  return {
+    year: Number(values.year),
+    month: Number(values.month),
+    day: Number(values.day),
+  };
+}
+
+function baghdadDayNumber(date) {
+  const { year, month, day } = baghdadDateParts(date);
+  return Date.UTC(year, month - 1, day) / 86400000;
+}
+
+function parseWarningDays(value) {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_error) {
+      parsed = parsed.replace(/^\[/, "").replace(/\]$/, "").split(",");
+    }
+  }
+  if (!Array.isArray(parsed)) return [1, 2, 3];
+  return [
+    ...new Set(
+      parsed
+        .map((day) => Number.parseInt(String(day).trim(), 10))
+        .filter((day) => Number.isInteger(day) && day > 0),
+    ),
+  ];
+}
+
+function isNotificationSettingEnabled(settings, key, defaultValue = false) {
+  if (!settings || settings[key] === undefined || settings[key] === null) {
+    return defaultValue;
+  }
+  return isSettingEnabled(settings, key, defaultValue);
+}
+
 admin.initializeApp();
 
 const db = admin.firestore();
@@ -91,9 +140,7 @@ async function sendScheduledOrganizationPush({
     }
   }
   if (errors.length > 0) {
-    throw new Error(
-      `OneSignal partial failures: ${errors.join("; ")}`,
-    );
+    throw new Error(`OneSignal partial failures: ${errors.join("; ")}`);
   }
   await db
     .collection(organizationEmail)
@@ -157,7 +204,9 @@ const onSubscriptionWrittenSendPush = functions
       : `تم تجديد اشتراك العميل ${customerName} بخطة ${after.name || ""}.`;
     const eventKey = isCreated
       ? "created"
-      : String(after.updatedAt?.toMillis?.() || after.createdAt?.toMillis?.() || 0);
+      : String(
+          after.updatedAt?.toMillis?.() || after.createdAt?.toMillis?.() || 0,
+        );
     const dedupeRef = db
       .collection(organizationEmail)
       .doc("system")
@@ -4836,7 +4885,8 @@ exports.sendSelfOneSignalNotification = functions
     }
 
     if (sendAfter && typeof responseBody.id === "string") {
-      const scheduleKey = notificationId === null ? "" : `local_${notificationId}`;
+      const scheduleKey =
+        notificationId === null ? "" : `local_${notificationId}`;
       await userRef
         .collection("oneSignalScheduledNotifications")
         .doc(responseBody.id)
@@ -4973,7 +5023,8 @@ exports.sendOrganizationNotification = functions
         : "";
     const title = typeof data?.title === "string" ? data.title.trim() : "";
     const body = typeof data?.body === "string" ? data.body.trim() : "";
-    const requestedType = typeof data?.type === "string" ? data.type.trim() : "";
+    const requestedType =
+      typeof data?.type === "string" ? data.type.trim() : "";
     const typeAliases = {
       invoice_notify_new: "invoice_created",
       invoice_notify_paid: "invoice_paid",
@@ -5018,7 +5069,8 @@ exports.sendOrganizationNotification = functions
     const type = typeAliases[requestedType] || requestedType;
     const isSystemSubscriptionAlert =
       type === "subscription_expiring" || type === "subscription_expired";
-    const isScheduledSystemAlert = Boolean(data?.scheduleKey) &&
+    const isScheduledSystemAlert =
+      Boolean(data?.scheduleKey) &&
       typeof data.scheduleKey === "string" &&
       data.scheduleKey.startsWith("system_");
     const respectUserSettings = data?.respectUserSettings !== false;
@@ -5356,7 +5408,11 @@ exports.sendOrganizationNotification = functions
           true,
         ) &&
         isSettingEnabled(notificationSettings, "enableNotifications", false) &&
-        isSettingEnabled(notificationSettings, "enablePushNotifications", false);
+        isSettingEnabled(
+          notificationSettings,
+          "enablePushNotifications",
+          false,
+        );
       if (!isEnabled) return { sent: 0, message: "تنبيهات الاشتراك متوقفة" };
     }
     if (
@@ -5523,9 +5579,7 @@ exports.sendOrganizationNotification = functions
     );
     const notificationPreferenceKey = typePreferenceKey[type];
     const isPersonalizableSystemAlert =
-      isSystemAlert &&
-      !isSystemSubscriptionAlert &&
-      !isScheduledSystemAlert;
+      isSystemAlert && !isSystemSubscriptionAlert && !isScheduledSystemAlert;
     const optedOutUserIds = new Set(
       allUsers
         .filter((user, index) => {
@@ -5672,11 +5726,13 @@ exports.sendDailySubscriptionExpiryNotifications = functions
       const usersDocument = usersCollection.parent;
       if (usersDocument?.id !== "users") continue;
       const organizationCollection = usersDocument.parent;
-      const organizationEmail = normalizeOrganizationEmail(organizationCollection?.id);
-      if (organizationEmail.includes("@")) organizationEmails.add(organizationEmail);
+      const organizationEmail = normalizeOrganizationEmail(
+        organizationCollection?.id,
+      );
+      if (organizationEmail.includes("@"))
+        organizationEmails.add(organizationEmail);
     }
     const now = new Date();
-    const todayKey = now.toISOString().slice(0, 10);
     const summary = { organizations: 0, notifications: 0 };
 
     for (const organizationEmail of organizationEmails) {
@@ -5696,9 +5752,17 @@ exports.sendDailySubscriptionExpiryNotifications = functions
       }
       const notifications = settingsByCategory.notifications || {};
       const subscriptionSettings = settingsByCategory.subscriptions || {};
+      const warningDaysRaw = subscriptionSettings.subscriptionWarningDays;
+      const warningDays =
+        warningDaysRaw === undefined || warningDaysRaw === null
+          ? [1, 2, 3]
+          : parseWarningDays(warningDaysRaw);
       if (
-        !isSettingEnabled(notifications, "enableNotifications", false) ||
-        !isSettingEnabled(notifications, "enablePushNotifications", false) ||
+        !isNotificationSettingEnabled(notifications, "enableNotifications") ||
+        !isNotificationSettingEnabled(
+          notifications,
+          "enablePushNotifications",
+        ) ||
         !isSettingEnabled(
           subscriptionSettings,
           "subscriptionAlertsEnabled",
@@ -5713,42 +5777,6 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         continue;
       }
 
-      const usersSnapshot = await db
-        .collection(organizationEmail)
-        .doc("users")
-        .collection("users")
-        .get();
-      const allUsers = usersSnapshot.docs.map((doc) => ({
-        id: doc.id,
-        data: doc.data(),
-      }));
-      const recipients = getRecipientPlayerIds(allUsers, new Set(), new Set());
-      if (recipients.size === 0) continue;
-      const subscriptionSnapshot = await db
-        .collection(organizationEmail)
-        .doc("subscriptions")
-        .collection("subscriptions")
-        .get();
-      // Settings are persisted by the Flutter client as serialized strings
-      // (including JSON arrays), so parse warning days before checking values.
-      const warningDaysRaw = subscriptionSettings.subscriptionWarningDays;
-      let warningDaysValue = warningDaysRaw;
-      if (typeof warningDaysValue === "string") {
-        try {
-          warningDaysValue = JSON.parse(warningDaysValue);
-        } catch (_error) {
-          warningDaysValue = warningDaysValue
-            .replace(/^\[/, "")
-            .replace(/\]$/, "")
-            .split(",");
-        }
-      }
-      let warningDays = Array.isArray(warningDaysValue)
-        ? warningDaysValue
-            .map((day) => Number.parseInt(String(day).trim(), 10))
-            .filter((day) => Number.isInteger(day) && day > 0)
-        : [1, 2, 3];
-      if (warningDays.length === 0) warningDays = [1, 2, 3];
       const expirationEnabled = isSettingEnabled(
         subscriptionSettings,
         "subscriptionAlertRenewalEnabled",
@@ -5759,49 +5787,142 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         "subscriptionAlertExpiredEnabled",
         true,
       );
+      const expiringRecipientsByDay = new Map();
+      const expiredRecipients = new Set();
+      const usersSnapshot = await db
+        .collection(organizationEmail)
+        .doc("users")
+        .collection("users")
+        .get();
+      for (const userDoc of usersSnapshot.docs) {
+        const userData = userDoc.data() || {};
+        if (
+          userData.isActive === false ||
+          userData.notificationEnabled === false
+        ) {
+          continue;
+        }
+        const userSettingsDoc = await userDoc.ref
+          .collection("notification_settings")
+          .doc("settings")
+          .get();
+        const userSettings = userSettingsDoc.exists
+          ? userSettingsDoc.data() || {}
+          : {};
+        if (
+          !isNotificationSettingEnabled(userSettings, "enableNotifications") ||
+          !isNotificationSettingEnabled(userSettings, "enablePushNotifications")
+        ) {
+          continue;
+        }
+
+        const playerIds = new Set();
+        if (typeof userData.oneSignalPlayerId === "string") {
+          const playerId = userData.oneSignalPlayerId.trim();
+          if (playerId) playerIds.add(playerId);
+        }
+        if (Array.isArray(userData.oneSignalPlayerIds)) {
+          for (const rawPlayerId of userData.oneSignalPlayerIds) {
+            if (typeof rawPlayerId !== "string") continue;
+            const playerId = rawPlayerId.trim();
+            if (playerId) playerIds.add(playerId);
+          }
+        }
+        if (playerIds.size === 0) continue;
+
+        if (
+          isNotificationSettingEnabled(
+            userSettings,
+            "subscription_alert_expired",
+          )
+        ) {
+          for (const playerId of playerIds) expiredRecipients.add(playerId);
+        }
+        if (
+          !isNotificationSettingEnabled(
+            userSettings,
+            "subscription_alert_expiring_soon",
+          )
+        ) {
+          continue;
+        }
+
+        let personalDays = userSettings.subscriptionWarningDays;
+        if (personalDays === undefined) personalDays = userSettings.warningDays;
+        const userWarningDays =
+          personalDays === undefined || personalDays === null
+            ? warningDays
+            : parseWarningDays(personalDays);
+        for (const day of userWarningDays) {
+          if (!expiringRecipientsByDay.has(day)) {
+            expiringRecipientsByDay.set(day, new Set());
+          }
+          const dayRecipients = expiringRecipientsByDay.get(day);
+          for (const playerId of playerIds) dayRecipients.add(playerId);
+        }
+      }
+      if (expiredRecipients.size === 0 && expiringRecipientsByDay.size === 0) {
+        continue;
+      }
+
+      const subscriptionSnapshot = await db
+        .collection(organizationEmail)
+        .doc("subscriptions")
+        .collection("subscriptions")
+        .get();
       const schedules = [];
+      const subscriptionSetting = (key, fallback) => {
+        const rawValue = subscriptionSettings[key];
+        if (rawValue === undefined || rawValue === null) return fallback;
+        return isSettingEnabled(subscriptionSettings, key, fallback);
+      };
       for (const subscriptionDoc of subscriptionSnapshot.docs) {
         const subscription = subscriptionDoc.data();
         if (
           subscription.status !== "active" &&
           subscription.status !== "expired"
-        )
+        ) {
           continue;
+        }
         const rawEndDate = subscription.endDate?.toDate
           ? subscription.endDate.toDate()
           : new Date(subscription.endDate);
         if (!Number.isFinite(rawEndDate.getTime())) continue;
-        const endDay = Date.UTC(
-          rawEndDate.getUTCFullYear(),
-          rawEndDate.getUTCMonth(),
-          rawEndDate.getUTCDate(),
-        );
-        const today = Date.UTC(
-          now.getUTCFullYear(),
-          now.getUTCMonth(),
-          now.getUTCDate(),
-        );
-        const daysRemaining = Math.round((endDay - today) / 86400000);
+        const endDay = baghdadDayNumber(rawEndDate);
+        const daysRemaining = endDay - baghdadDayNumber(now);
         const isExpired =
           subscription.status === "expired" || daysRemaining < 0;
-        if (isExpired && expiredEnabled) {
+        if (
+          isExpired &&
+          subscriptionSetting(
+            "subscriptionAlertExpiredEnabled",
+            expiredEnabled,
+          ) &&
+          expiredRecipients.size > 0
+        ) {
           const key = `subscription_expired_${subscriptionDoc.id}_${endDay}`;
           const customerName = subscription.customerName || "المشترك";
           schedules.push({
             key,
+            recipients: [...expiredRecipients],
             type: "subscription_expired",
             title: "انتهى الاشتراك",
-            body: `انتهى اشتراك ${customerName} بتاريخ ${rawEndDate.toLocaleDateString("ar-IQ", { timeZone: "UTC" })}. يرجى مراجعة التجديد.`,
+            body: `انتهى اشتراك ${customerName} بتاريخ ${rawEndDate.toLocaleDateString("ar-IQ", { timeZone: "Asia/Baghdad" })}. يرجى مراجعة التجديد.`,
           });
         } else if (
           subscription.status === "active" &&
           daysRemaining >= 0 &&
-          expirationEnabled &&
-          warningDays.includes(daysRemaining)
+          subscriptionSetting(
+            "subscriptionAlertRenewalEnabled",
+            expirationEnabled,
+          )
         ) {
+          const recipientsForDay = expiringRecipientsByDay.get(daysRemaining);
+          if (!recipientsForDay || recipientsForDay.size === 0) continue;
           const key = `subscription_expiring_${subscriptionDoc.id}_${endDay}_${daysRemaining}`;
           schedules.push({
             key,
+            recipients: [...recipientsForDay],
             type: "subscription_expiring",
             title: "اشتراك يقترب من الانتهاء",
             body: `اشتراك ${subscription.customerName || "المشترك"} ينتهي خلال ${daysRemaining} يوم. يرجى مراجعة التجديد.`,
@@ -5810,6 +5931,7 @@ exports.sendDailySubscriptionExpiryNotifications = functions
       }
 
       for (const reminder of schedules) {
+        if (reminder.recipients.length === 0) continue;
         const scheduleRef = db
           .collection(organizationEmail)
           .doc("system")
@@ -5817,7 +5939,7 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           .doc(reminder.key);
         const existing = await scheduleRef.get();
         if (existing.exists) continue;
-        const ids = Array.from(recipients);
+        const ids = reminder.recipients;
         for (let index = 0; index < ids.length; index += 2000) {
           const response = await fetch(
             "https://api.onesignal.com/notifications",
@@ -5852,7 +5974,7 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         });
         summary.notifications++;
       }
-        summary.organizations++;
+      summary.organizations++;
     }
     console.log("Daily subscription expiry notification run:", summary);
     return null;
@@ -5870,10 +5992,7 @@ exports.sendTestNotification = functions
 
     const { organizationEmail, title, body, type } = data;
     if (!organizationEmail || !title || !body || !type) {
-      throw new functions.https.HttpsError(
-        "invalid-argument",
-        "معاملات ناقصة",
-      );
+      throw new functions.https.HttpsError("invalid-argument", "معاملات ناقصة");
     }
 
     const normalizedEmail = normalizeOrganizationEmail(organizationEmail);
@@ -5919,10 +6038,8 @@ exports.sendTestNotification = functions
         ? userSettingsDoc.data() || {}
         : {};
 
-      const notificationsEnabled =
-        userSettings.enableNotifications === true;
-      const pushEnabled =
-        userSettings.enablePushNotifications === true;
+      const notificationsEnabled = userSettings.enableNotifications === true;
+      const pushEnabled = userSettings.enablePushNotifications === true;
 
       if (!notificationsEnabled || !pushEnabled) continue;
 
@@ -5950,26 +6067,23 @@ exports.sendTestNotification = functions
 
     // إرسال عبر OneSignal REST API من السيرفر
     for (let index = 0; index < ids.length; index += 2000) {
-      const response = await fetch(
-        "https://api.onesignal.com/notifications",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json; charset=utf-8",
-            Authorization: `Key ${restApiKey}`,
-          },
-          body: JSON.stringify({
-            app_id: ONESIGNAL_APP_ID,
-            include_subscription_ids: ids.slice(index, index + 2000),
-            target_channel: "push",
-            headings: { en: title, ar: title },
-            contents: { en: body, ar: body },
-            data: { type, actor_email: context.auth.uid },
-            android_sound: "default",
-            android_priority: 10,
-          }),
+      const response = await fetch("https://api.onesignal.com/notifications", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          Authorization: `Key ${restApiKey}`,
         },
-      );
+        body: JSON.stringify({
+          app_id: ONESIGNAL_APP_ID,
+          include_subscription_ids: ids.slice(index, index + 2000),
+          target_channel: "push",
+          headings: { en: title, ar: title },
+          contents: { en: body, ar: body },
+          data: { type, actor_email: context.auth.uid },
+          android_sound: "default",
+          android_priority: 10,
+        }),
+      });
       const responseBody = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new functions.https.HttpsError(

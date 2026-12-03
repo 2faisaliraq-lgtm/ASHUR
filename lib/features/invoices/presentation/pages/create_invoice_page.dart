@@ -1154,6 +1154,7 @@ class _CreateInvoicePageState extends State<CreateInvoicePage>
               failSaveOperation(errorMessage: state.message);
             } else if (state is InvoiceOperationSuccess &&
                 _isCreatingInvoice &&
+                state.operationType == 'add' &&
                 !_operationCompleted) {
               _isCreatingInvoice = false;
               _operationCompleted = true;
@@ -3216,7 +3217,9 @@ class _CreateInvoicePageState extends State<CreateInvoicePage>
       padding: EdgeInsets.only(bottom: 16.h),
       child: DropdownButtonFormField<String>(
         isExpanded: true,
-        initialValue: _selectedType,
+        initialValue: items.any((item) => item.value == _selectedType)
+            ? _selectedType
+            : null,
         decoration: InputDecoration(
           labelText: 'نوع الفاتورة',
           hintText: 'اختر نوع الفاتورة',

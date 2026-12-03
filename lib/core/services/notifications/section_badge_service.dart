@@ -194,24 +194,21 @@ class SectionBadgeService {
     final urgentList = <SubscriptionEntity>[];
 
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
 
     for (final sub in subscriptions) {
       if (sub.status == 'cancelled' || sub.status == 'suspended') {
         continue;
       }
 
-      final end = DateTime(
-        sub.endDate.year,
-        sub.endDate.month,
-        sub.endDate.day,
-      );
-      final days = end.difference(today).inDays;
+      final remaining = sub.endDate.difference(now);
+      final days = remaining.inDays;
 
-      if (sub.status == 'expired' || days < 0) {
+      if (sub.status == 'expired' || sub.isExpired) {
         expiredCount++;
         urgentList.add(sub);
-      } else if (sub.status == 'active' && days <= urgentDays) {
+      } else if (sub.status == 'active' &&
+          remaining > Duration.zero &&
+          remaining <= Duration(days: urgentDays)) {
         expiringSoonCount++;
         urgentList.add(sub);
       }
@@ -255,21 +252,18 @@ class SectionBadgeService {
     }
 
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final end = DateTime(
-      subscription.endDate.year,
-      subscription.endDate.month,
-      subscription.endDate.day,
-    );
-    final daysRemaining = end.difference(today).inDays;
+    final remaining = subscription.endDate.difference(now);
+    final daysRemaining = remaining.inDays;
 
-    if (daysRemaining < 0 || daysRemaining > warningDays) {
+    if (remaining <= Duration.zero || remaining > Duration(days: warningDays)) {
       return null;
     }
 
     final customerName = (subscription.customerName ?? 'المشترك').trim();
     final label = customerName.isNotEmpty ? customerName : 'مشترك';
-    final urgency = daysRemaining <= 3 ? 'critical' : 'warning';
+    final urgency = remaining <= const Duration(days: 3)
+        ? 'critical'
+        : 'warning';
     final message = daysRemaining == 0
         ? 'المشترك $label سينتهي اشتراكه اليوم'
         : 'المشترك $label سينتهي اشتراكه خلال $daysRemaining يوم';

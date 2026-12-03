@@ -11,6 +11,7 @@ mixin SaveOperationMixin<T extends StatefulWidget> on State<T> {
   bool _isSaving = false;
   bool _hasInternet = true;
   int _saveOperationId = 0; // رقم تسلسلي لمنع الحفظ المتكرر
+  Timer? _saveTimeoutTimer;
 
   /// التحقق من حالة الحفظ
   bool get isSaving => _isSaving;
@@ -179,8 +180,11 @@ mixin SaveOperationMixin<T extends StatefulWidget> on State<T> {
     VoidCallback? onSuccess,
     Function(String)? onError,
     bool navigateBackOnSuccess = true,
-    Duration timeout = const Duration(seconds: 10),
+    Duration timeout = const Duration(seconds: 45),
   }) async {
+    // منع الاستدعاءات المتزامنة قبل إجراء فحص الشبكة غير المتزامن.
+    if (_isSaving) return;
+
     // التحقق من الاتصال بالإنترنت
     final isConnected = await _checkInternetConnection();
     if (!isConnected) {
@@ -198,6 +202,8 @@ mixin SaveOperationMixin<T extends StatefulWidget> on State<T> {
       }
       return;
     }
+
+    if (!mounted) return;
 
     // الاتصال متوفر، تنفيذ العملية مباشرة
     await _executeSaveOperation(
@@ -259,43 +265,24 @@ mixin SaveOperationMixin<T extends StatefulWidget> on State<T> {
       // تنفيذ عملية الحفظ
       triggerSave();
 
-      // نحن نعتمد على BlocListener في الصفحة لاستقبال الحالة
-      // نستخدم Timer لإغلاق نافذة التحميل إذا لم يتم استقبال الحالة في غضون الوقت المحدد
-      Timer(timeout, () {
-        // نستخدم SchedulerBinding لضمان استخدام BuildContext بشكل آمن
+      // لا نعرض الفشل لمجرد بطء استجابة Bloc/Firestore؛ قد تكون المعاملة
+      // قد نجحت بالفعل. عند انتهاء المهلة نُبقي العملية معلّقة حتى تصل
+      // نتيجة Bloc النهائية، ونعرض للمستخدم أن النتيجة قيد التحقق.
+      _saveTimeoutTimer?.cancel();
+      _saveTimeoutTimer = Timer(timeout, () {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          // التحقق من أن هذه هي العملية الأحدث
-          if (operationId != _saveOperationId) {
+          if (operationId != _saveOperationId || !mounted || !_isSaving) {
             return;
           }
-
-          if (mounted && isSaving) {
-            // إغلاق نافذة التحميل
-            try {
-              Navigator.of(context).pop();
-            } on Exception catch (_) {
-              // في حالة عدم وجود نافذة للإغلاق
-            }
-
-            // إذا كانت العملية لا تزال جارية بعد انتهاء الوقت، نعرض رسالة خطأ
-            if (mounted) {
-              setState(() {
-                _isSaving = false;
-              });
-            }
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'انتهى وقت الانتظار، يرجى التحقق من الاتصال بالإنترنت',
-                ),
-                backgroundColor: Colors.red,
-                behavior: SnackBarBehavior.floating,
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'ما زالت عملية الحفظ قيد التحقق؛ لا تعِد المحاولة الآن لتجنب تكرار البيانات.',
               ),
-            );
-            if (onError != null) {
-              onError('انتهى وقت الانتظار، يرجى التحقق من الاتصال بالإنترنت');
-            }
-          }
+              backgroundColor: Colors.orange,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
         });
       });
     } on Exception catch (_) {
@@ -303,6 +290,8 @@ mixin SaveOperationMixin<T extends StatefulWidget> on State<T> {
       if (operationId != _saveOperationId) {
         return;
       }
+      _saveTimeoutTimer?.cancel();
+      _saveTimeoutTimer = null;
 
       // إغلاق نافذة التحميل
       if (mounted) {
@@ -340,6 +329,9 @@ mixin SaveOperationMixin<T extends StatefulWidget> on State<T> {
     if (!mounted) {
       return;
     }
+    _saveTimeoutTimer?.cancel();
+    _saveTimeoutTimer = null;
+    _saveOperationId++;
 
     // إغلاق نافذة التحميل أولاً
     try {
@@ -376,6 +368,9 @@ mixin SaveOperationMixin<T extends StatefulWidget> on State<T> {
     Function(String)? onError,
   }) {
     if (!mounted) return;
+    _saveTimeoutTimer?.cancel();
+    _saveTimeoutTimer = null;
+    _saveOperationId++;
 
     // إغلاق نافذة التحميل أولاً
     try {

@@ -30,13 +30,13 @@ class SubscriptionCard extends StatelessWidget {
   final FormattingService _formattingService =
       GetIt.instance<FormattingService>();
 
-  /// التحقق مما إذا كان الاشتراك قريباً من الانتهاء (أقل من 7 أيام)
+  /// التحقق مما إذا كان الاشتراك قريباً من الانتهاء (خلال 7 أيام كاملة).
   bool get _isExpiringSoon {
-    final now = DateTime.now();
-    final daysRemaining = subscription.endDate.difference(now).inDays;
-    return daysRemaining <= 7 &&
-        daysRemaining >= 0 &&
-        subscription.status == 'active';
+    final remaining = subscription.endDate.difference(DateTime.now());
+    return remaining > Duration.zero &&
+        remaining <= const Duration(days: 7) &&
+        subscription.status == 'active' &&
+        !subscription.isExpired;
   }
 
   /// إرسال رسالة تذكير بقرب انتهاء الاشتراك
@@ -81,10 +81,8 @@ class SubscriptionCard extends StatelessWidget {
         return;
       }
 
-      // حساب أيام المتبقية
-      final daysRemaining = subscription.endDate
-          .difference(DateTime.now())
-          .inDays;
+      // الأيام الكاملة المتبقية حتى وقت الاستحقاق
+      final daysRemaining = subscription.daysRemaining;
 
       // جلب اسم المؤسسة
       final organizationName = await _getOrganizationName(
@@ -255,15 +253,15 @@ class SubscriptionCard extends StatelessWidget {
                                 color: Colors.grey[600],
                               ),
                               SizedBox(width: 3.w),
-                               Text(
-                                 _formattingService.formatDateTime(
-                                   subscription.endDate,
-                                 ),
-                                 style: TextStyle(
-                                   fontSize: 10.sp,
-                                   color: Colors.grey[600],
-                                 ),
-                               ),
+                              Text(
+                                _formattingService.formatDateTime(
+                                  subscription.endDate,
+                                ),
+                                style: TextStyle(
+                                  fontSize: 10.sp,
+                                  color: Colors.grey[600],
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -526,4 +524,3 @@ class SubscriptionCard extends StatelessWidget {
     );
   }
 }
-

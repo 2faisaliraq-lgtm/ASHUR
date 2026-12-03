@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
@@ -27,14 +25,14 @@ class RenewSubscriptionDialog {
     bool isPaid = false;
 
     final now = DateTime.now();
-    final daysRemaining = subscription.daysRemaining;
-    final hasRemainingDays =
-        subscription.endDate.add(const Duration(days: 1)).isAfter(now) &&
-        daysRemaining >= 0;
+    final hasRemainingTime = now.isBefore(subscription.endDate);
+    final remainingDuration = subscription.endDate.difference(now);
+    final daysRemaining = remainingDuration.inDays;
+    final remainingHours = remainingDuration.inHours % 24;
 
-    var newStartDate = hasRemainingDays
-        ? subscription.endDate.add(const Duration(days: 1))
-        : now;
+    // التجديد المبكر يبدأ في نهاية الفترة الحالية (نفس الساعة)،
+    // والتجديد بعد الانتهاء يبدأ الآن دون إضافة يوم إضافي.
+    var newStartDate = hasRemainingTime ? subscription.endDate : now;
     var newEndDate = SubscriptionEntity.calculateEndDate(
       newStartDate,
       subscription.duration,
@@ -47,9 +45,9 @@ class RenewSubscriptionDialog {
         subscription.taxAmount;
 
     var infoMessage = 'سيتم تجديد الاشتراك وإنشاء فاتورة جديدة';
-    if (hasRemainingDays) {
+    if (hasRemainingTime) {
       infoMessage +=
-          '\n✓ سيتم إضافة الأيام المتبقية ($daysRemaining يوم) إلى الاشتراك الجديد';
+          '\n✓ ستبدأ الفترة الجديدة عند وقت انتهاء الفترة الحالية (متبقٍ $daysRemaining يوم و$remainingHours ساعة)';
     }
 
     Map<String, String> additionalInfo = {
@@ -58,7 +56,8 @@ class RenewSubscriptionDialog {
       'تاريخ الانتهاء الحالي': formattingService.formatDateTime(
         subscription.endDate,
       ),
-      if (hasRemainingDays) 'الأيام المتبقية': '$daysRemaining يوم',
+      if (hasRemainingTime)
+        'الوقت المتبقي': '$daysRemaining يوم و$remainingHours ساعة',
     };
 
     if (subscription.discountAmount > 0 || subscription.taxAmount > 0) {
@@ -259,9 +258,7 @@ class RenewSubscriptionDialog {
                         pickedTime.hour,
                         pickedTime.minute,
                       );
-                      final updatedStartDate = hasRemainingDays
-                          ? pickedStartDate.add(const Duration(days: 1))
-                          : pickedStartDate;
+                      final updatedStartDate = pickedStartDate;
                       newStartDate = updatedStartDate;
                       newEndDate = SubscriptionEntity.calculateEndDate(
                         updatedStartDate,
@@ -355,13 +352,7 @@ class RenewSubscriptionDialog {
             ElevatedButton(
               onPressed: () async {
                 Navigator.of(dialogContext).pop();
-                // ⚠️ ملاحظة للمبرمجين المستقبليين:
-                // يُمرر سياق صفحة القائمة (context
-                // الخارجي) وليس سياق حوار التأكيد —
-                // لأن الحوار يُغلق قبل استدعاء
-                // _confirmRenew فسياقه يصبح غير صالح
-                // ولا تظهر نافذة جاري الحفظ (مثلما
-                // تظهر عند إنشاء اشتراك).
+                // نمرر سياق الصفحة لأن سياق الحوار يزول بعد إغلاقه.
                 await _confirmRenew(
                   context,
                   subscription,
@@ -546,6 +537,11 @@ class RenewSubscriptionDialog {
     }
 
     // عرض نافذة التحميل الموحدة
+    final operationResultFuture = subscriptionBloc.stream.firstWhere(
+      (state) =>
+          state is SubscriptionOperationSuccess || state is SubscriptionError,
+    );
+
     if (context.mounted) {
       LoadingWidget.showLoadingDialog(
         context,
@@ -557,7 +553,6 @@ class RenewSubscriptionDialog {
     }
 
     try {
-      // إرسال حدث التجديد
       subscriptionBloc.add(
         RenewSubscriptionEvent(
           subscriptionId: subscription.id,
@@ -567,22 +562,9 @@ class RenewSubscriptionDialog {
         ),
       );
 
-      // انتظار نجاح العملية مع مهلة زمنية لمنع التعليق إلى ما لا نهاية
-      SubscriptionState? operationResult;
-      try {
-        operationResult = await subscriptionBloc.stream
-            .firstWhere(
-              (state) =>
-                  state is SubscriptionOperationSuccess ||
-                  state is SubscriptionError,
-            )
-            .timeout(
-              const Duration(seconds: 20),
-              onTimeout: () => SubscriptionError('انتهت مهلة العملية'),
-            );
-      } on TimeoutException {
-        operationResult = const SubscriptionError('انتهت مهلة العملية');
-      }
+      // لا نحوّل انتهاء المهلة إلى فشل للحفظ؛ قد تكون Firestore حفظت
+      // العملية بينما تأخر وصول الحالة. نبقي الواجهة منتظرة لتجنب تكرارها.
+      final operationResult = await operationResultFuture;
 
       // إغلاق نافذة التحميل
       if (context.mounted && Navigator.canPop(context)) {
@@ -597,9 +579,17 @@ class RenewSubscriptionDialog {
         );
       }
     } on Exception catch (_) {
-      // إغلاق نافذة التحميل في حالة الخطأ
-      if (context.mounted && Navigator.canPop(context)) {
-        Navigator.of(context).pop();
+      // نُظهر نتيجة غير محسومة بدلاً من وسم العملية كفاشلة؛ لا نعرف
+      // إن كانت المعاملة قد وصلت إلى Firestore عند حدوث الخطأ محلياً.
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'تعذر تأكيد نتيجة التجديد. تحقق من حالة الاشتراك قبل إعادة المحاولة.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
       }
     }
   }

@@ -801,8 +801,16 @@ class _EditProductPageState extends State<EditProductPage>
           shelves = state.shelves ?? [];
         }
 
+        final activeShelves = shelves
+            .where((shelf) => shelf.isActive)
+            .toList();
+
         return DropdownButtonFormField<String>(
-          initialValue: _selectedShelfId,
+          initialValue: activeShelves.any(
+            (shelf) => shelf.id == _selectedShelfId,
+          )
+              ? _selectedShelfId
+              : null,
           decoration: InputDecoration(
             labelText: 'الرف (اختياري)',
             prefixIcon: Icon(
@@ -827,7 +835,7 @@ class _EditProductPageState extends State<EditProductPage>
           ),
           items: [
             const DropdownMenuItem<String>(child: Text('بدون رف')),
-            ...shelves.where((shelf) => shelf.isActive).map((shelf) {
+            ...activeShelves.map((shelf) {
               return DropdownMenuItem<String>(
                 value: shelf.id,
                 child: Row(

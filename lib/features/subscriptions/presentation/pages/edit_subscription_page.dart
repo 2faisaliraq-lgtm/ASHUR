@@ -53,7 +53,6 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
   String _selectedDuration = 'monthly';
   DateTime? _startDate;
   DateTime? _endDate;
-  bool _isEndDateManual = false;
 
   // حماية من التنفيذ المتكرر
   bool _operationCompleted = false;
@@ -62,8 +61,7 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
   final _customDaysController = TextEditingController();
   bool _isCustomDuration = false;
   bool _isPaid = false;
-  int _defaultSubscriptionHour = 0;
-  int _defaultSubscriptionMinute = 0;
+
   // أنواع الاشتراكات
   List<SubscriptionTypeEntity> _subscriptionTypes = [];
   String? _selectedSubscriptionTypeId;
@@ -476,7 +474,7 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
     _initializeFields();
     _loadSubscriptionTypes();
     _loadCustomers();
-    _loadDefaultSubscriptionTime();
+    // تستعمل صفحة التعديل وقت الاشتراك المحفوظ ولا تستبدله بإعداد افتراضي جديد.
   }
 
   void _initializeFields() {
@@ -577,21 +575,6 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
     }
   }
 
-  Future<void> _loadDefaultSubscriptionTime() async {
-    try {
-      final settings = await SettingsService.getSubscriptionSettings();
-      if (mounted) {
-        setState(() {
-          _defaultSubscriptionHour = settings['subscriptionDefaultHour'] ?? 0;
-          _defaultSubscriptionMinute =
-              settings['subscriptionDefaultMinute'] ?? 0;
-        });
-      }
-    } on Exception {
-      // تجاهل الخطأ والاستمرار بالقيم الافتراضية
-    }
-  }
-
   void _onSubscriptionTypeSelected(SubscriptionTypeEntity type) {
     setState(() {
       _selectedSubscriptionTypeId = type.id;
@@ -622,12 +605,8 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
       customDays,
     );
 
-    if (!_isEndDateManual) {
-      _endDate = calculatedEndDate;
-    }
+    _endDate = calculatedEndDate;
   }
-
-
 
   @override
   void dispose() {
@@ -660,6 +639,7 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
             },
             listener: (context, state) {
               if (state is SubscriptionOperationSuccess &&
+                  isSaving &&
                   !_operationCompleted) {
                 _operationCompleted = true;
                 // ✅ شاشة تعديل كاملة: بعد نجاح
@@ -668,7 +648,9 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
                   successMessage: state.message,
                   navigateBackOnSuccess: true,
                 );
-              } else if (state is SubscriptionError && !_operationCompleted) {
+              } else if (state is SubscriptionError &&
+                  isSaving &&
+                  !_operationCompleted) {
                 _operationCompleted = true;
                 failSaveOperation(errorMessage: state.message);
               }
@@ -963,7 +945,7 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
             children: [
               _buildDurationDropdown(),
               _buildEditableDateField(
-                label: 'تاريخ البداية *',
+                label: 'تاريخ ووقت البداية *',
                 icon: Icons.calendar_today,
                 selectedDate: _startDate,
                 onDateSelected: (date) {
@@ -973,30 +955,12 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
                   });
                 },
               ),
-              _isEndDateManual
-                  ? _buildEditableDateField(
-                      label: 'تاريخ النهاية *',
-                      icon: Icons.event,
-                      selectedDate: _endDate,
-                      onDateSelected: (date) {
-                        setState(() => _endDate = date);
-                      },
-                    )
-                  : _buildDateField(
-                      label: 'تاريخ النهاية (تلقائي)',
-                      icon: Icons.event,
-                      selectedDate: _endDate,
-                      readOnly: true,
-                      onTap: () {
-                        setState(() => _isEndDateManual = true);
-                        _selectDateTime(
-                          selectedDate: _endDate,
-                          onDateSelected: (date) {
-                            setState(() => _endDate = date);
-                          },
-                        );
-                      },
-                    ),
+              _buildDateField(
+                label: 'وقت استحقاق نهاية الاشتراك (تلقائي)',
+                icon: Icons.event,
+                selectedDate: _endDate,
+                readOnly: true,
+              ),
             ],
           ),
           SizedBox(height: 16.h),
@@ -1599,10 +1563,7 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
 
     final currentTime = selectedDate != null
         ? TimeOfDay(hour: selectedDate.hour, minute: selectedDate.minute)
-        : TimeOfDay(
-            hour: _defaultSubscriptionHour,
-            minute: _defaultSubscriptionMinute,
-          );
+        : TimeOfDay.fromDateTime(DateTime.now());
     final timePicked = await showTimePicker(
       context: context,
       initialTime: currentTime,
@@ -1879,6 +1840,7 @@ class _EditSubscriptionPageState extends State<EditSubscriptionPage>
 
     if (!mounted) return;
 
+    _operationCompleted = false;
     // الحصول على مرجع لـ SubscriptionBloc قبل العملية غير المتزامنة
     final subscriptionBloc = context.read<SubscriptionBloc>();
 

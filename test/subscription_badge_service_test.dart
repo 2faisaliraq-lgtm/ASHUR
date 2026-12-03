@@ -91,6 +91,22 @@ void main() {
       expect(summary.hasUrgentItems, isTrue);
     });
 
+    test('treats the exact end instant as expired, not expiring soon', () {
+      final now = DateTime.now();
+      final subscription = _subscription(
+        id: 'boundary',
+        status: 'active',
+        endDate: now,
+      );
+
+      final summary = SectionBadgeService.buildSubscriptionSummary([
+        subscription,
+      ]);
+
+      expect(summary.expiredCount, 1);
+      expect(summary.expiringSoonCount, 0);
+    });
+
     test('excludes active subscriptions outside the warning window', () {
       final subscription = _subscription(
         id: 'later',

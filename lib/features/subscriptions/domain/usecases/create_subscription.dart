@@ -33,31 +33,17 @@ class CreateSubscription {
       typedSubscription.customDays,
     );
 
-    // مقارنة التواريخ بدون الوقت
-    final inputDateOnly = DateTime(
-      typedSubscription.endDate.year,
-      typedSubscription.endDate.month,
-      typedSubscription.endDate.day,
-    );
-    final expectedDateOnly = DateTime(
-      expectedEndDate.year,
-      expectedEndDate.month,
-      expectedEndDate.day,
-    );
-    final previousDateOnly = expectedDateOnly.subtract(const Duration(days: 1));
-    if (inputDateOnly != expectedDateOnly &&
-        inputDateOnly != previousDateOnly) {
+    // تاريخ النهاية لحظة استحقاق دقيقة؛ نتحقق من التاريخ والوقت معاً.
+    if (typedSubscription.endDate != expectedEndDate) {
       return Left(
         ValidationFailure(
           message:
-              'تاريخ النهاية غير صحيح. التاريخ المتوقع: ${expectedEndDate.toString().split(' ')[0]}',
+              'وقت انتهاء الاشتراك غير صحيح. الوقت المتوقع: ${expectedEndDate.toString()}',
         ),
       );
     }
 
-    final normalizedSubscription = inputDateOnly == expectedDateOnly
-        ? typedSubscription.copyWith(endDate: expectedEndDate)
-        : typedSubscription;
+    final normalizedSubscription = typedSubscription;
 
     return repository.createSubscription(
       normalizedSubscription,

@@ -450,29 +450,9 @@ class PushNotificationService {
     final effectiveUid = effectiveNotificationUserId ?? user.uid;
     final orgEmail = effectiveOrganizationEmail;
     if (orgEmail.isEmpty) return false;
-    final deviceId = await _getCurrentDeviceId();
     final id =
         notificationId ??
         ((scheduledDate.millisecondsSinceEpoch ~/ 1000) & 0x7FFFFFFF);
-    final notifId = id.toString();
-    bool alreadySent;
-    try {
-      alreadySent =
-          await NotificationQueueService.hasDeviceReceived(
-            orgEmail: orgEmail,
-            notificationId: notifId,
-            deviceId: deviceId,
-          ) ||
-          await NotificationQueueService.hasUserReceived(
-            orgEmail: orgEmail,
-            notificationId: notifId,
-            userId: effectiveUid,
-          );
-    } on FirebaseException catch (error) {
-      if (error.code != 'not-found') rethrow;
-      alreadySent = false;
-    }
-    if (alreadySent) return false;
 
     final effectiveDate = scheduledDate.isAfter(DateTime.now())
         ? scheduledDate
@@ -486,20 +466,9 @@ class PushNotificationService {
       uid: effectiveUid,
       organizationEmail: orgEmail,
     );
-    if (!sent) return false;
-    await NotificationQueueService.recordDeviceReceipt(
-      orgEmail: orgEmail,
-      notificationId: notifId,
-      deviceId: deviceId,
-      userId: effectiveUid,
-    );
-    await NotificationQueueService.recordUserReceipt(
-      orgEmail: orgEmail,
-      notificationId: notifId,
-      userId: effectiveUid,
-      deviceId: deviceId,
-    );
-    return true;
+    // لا نسجل الإشعار المجدول كأنه وصل الآن؛ إيصالات التسليم تمنع إعادة
+    // الجدولة بعد تعديل المستخدم لأيام التنبيه أو تعطيلها ثم تفعيلها.
+    return sent;
   }
 
   static Future<void> showLocalInventoryAlert({

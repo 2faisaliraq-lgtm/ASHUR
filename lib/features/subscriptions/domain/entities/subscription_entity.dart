@@ -178,70 +178,50 @@ class SubscriptionEntity extends Equatable {
     );
   }
 
-  /// التحقق من انتهاء الاشتراك
-  /// ⚠️ ملاحظة توثيقية للمبرمجين المستقبليين: تُقارن التواريخ بالتوقيت العالمي (UTC)
-  /// حيث today = بداية اليوم UTC و end = بداية تاريخ النهاية UTC. لذلك أي اشتراك
-  /// ends في اليوم نفسه يُعتبر منتهياً (end.isBefore(today)）→ إذا endDate في
-  /// منتصف الليل UTC والنظام في منطقة توقيت أخرى قد تظهر نتيجة غير متوقعة.
-  /// كما أن expired تعتمد على الحقل status == 'expired' OR التاريخ منقضي —
-  /// اشتراك حالته 'active' but endDate مضى يُعتبر منتهي هنا.
+  /// التحقق من انتهاء الاشتراك عند بلوغ لحظة الاستحقاق المخزنة.
   bool get isExpired {
-    final now = DateTime.now().toUtc();
-    final today = DateTime.utc(now.year, now.month, now.day);
-    final end = DateTime.utc(endDate.year, endDate.month, endDate.day);
-    return status == 'expired' || end.isBefore(today);
+    return status == 'expired' || !DateTime.now().isBefore(endDate);
   }
 
-  /// التحقق من قرب انتهاء الاشتراك (خلال 3 أيام أو اليوم)
+  /// التحقق من قرب انتهاء الاشتراك خلال 3 أيام أو اليوم (وفق وقت الاستحقاق).
   bool get isExpiringSoon {
     if (isExpired || status == 'cancelled' || status == 'suspended') {
       return false;
     }
-    final days = daysRemaining;
-    return days >= 0 && days <= 3;
+    final remaining = endDate.difference(DateTime.now());
+    return remaining > Duration.zero && remaining <= const Duration(days: 3);
   }
 
-  /// حساب الأيام المتبقية (قيمة موجبة للأيام المتبقية، 0 لليوم الحالي، سالبة إذا انتهى)
+  /// الأيام الكاملة المتبقية حتى الاستحقاق؛ تعيد -1 وما دونه عند بلوغ لحظة الانتهاء.
   int get daysRemaining {
-    final now = DateTime.now().toUtc();
-    final today = DateTime.utc(now.year, now.month, now.day);
-    final end = DateTime.utc(endDate.year, endDate.month, endDate.day);
-    return end.difference(today).inDays;
+    final remaining = endDate.difference(DateTime.now());
+    if (remaining <= Duration.zero) return -1;
+    return remaining.inDays;
   }
 
-  /// حساب نسبة الاستخدام
-  /// جميع التواريخ تُقارن بالتوقيت العالمي (UTC) لتجنب divergence بين التوقيت
-  /// المحلي والUTC بالقرب من تغيير التوقيت الصيفي أو عند اختلاف منطقة النظام.
+  /// حساب نسبة استخدام الاشتراك حسب الزمن المنقضي بين البداية والاستحقاق.
   double get usagePercentage {
-    final now = DateTime.now().toUtc();
-    final today = DateTime.utc(now.year, now.month, now.day);
-    final start = DateTime.utc(startDate.year, startDate.month, startDate.day);
-    final end = DateTime.utc(endDate.year, endDate.month, endDate.day);
-    final totalDays = end.difference(start).inDays;
-    final usedDays = today.difference(start).inDays;
+    final totalDuration = endDate.difference(startDate).inMicroseconds;
+    if (totalDuration <= 0) return 0;
 
-    if (totalDays <= 0) return 0;
-    if (usedDays <= 0) return 0; // إذا كان التاريخ الحالي قبل تاريخ البدء
-    if (usedDays >= totalDays) return 1;
+    final elapsed = DateTime.now().difference(startDate).inMicroseconds;
+    if (elapsed <= 0) return 0;
+    if (elapsed >= totalDuration) return 1;
 
-    return usedDays / totalDays;
+    return elapsed / totalDuration;
   }
 
   /// التحقق من إمكانية التجديد
   bool get canRenew => status == 'active' || status == 'expired';
 
-  /// حساب تاريخ التجديد التالي
+  /// حساب نهاية فترة التجديد التالية انطلاقاً من وقت التجديد الفعلي.
   DateTime get nextRenewalDate {
-    final now = DateTime.now().toUtc();
-    final endUtc = DateTime.utc(endDate.year, endDate.month, endDate.day);
-    final baseDate = now.isAfter(endUtc)
-        ? now
-        : endUtc.add(const Duration(days: 1));
-
-    return calculateEndDate(baseDate, duration, customDays);
+    final now = DateTime.now();
+    final renewalStart = now.isBefore(endDate) ? endDate : now;
+    return calculateEndDate(renewalStart, duration, customDays);
   }
 
-  /// حساب تاريخ النهاية من تاريخ البداية
+  /// حساب لحظة الاستحقاق بإضافة المدة كاملة إلى البداية مع حفظ الوقت.
   static DateTime _calculateEndDateFromStart(
     DateTime startDate,
     String duration,
@@ -265,6 +245,7 @@ class SubscriptionEntity extends Equatable {
         if (customDays == null || customDays <= 0) {
           throw ArgumentError('عدد الأيام المخصصة يجب أن يكون أكبر من صفر');
         }
+        // المدة تحسب أياماً كاملة بعد وقت البداية نفسه.
         return startDate.add(Duration(days: customDays));
       default:
         return _addMonthsToDate(startDate, 1);
@@ -307,19 +288,15 @@ class SubscriptionEntity extends Equatable {
     );
   }
 
-  /// حساب تاريخ النهاية للاشتراك الجديد
+  /// حساب وقت استحقاق نهاية الاشتراك، مع حفظ ساعة البداية ودقيقتها.
+  /// الاشتراك السنوي الذي يبدأ 1-12-2026 عند 13:00 يستحق الانتهاء
+  /// 1-12-2027 عند 13:00؛ وقت الانتهاء هو لحظة الاستحقاق لا آخر يوم كامل.
   static DateTime calculateEndDate(
     DateTime startDate,
     String duration,
     int? customDays,
   ) {
-    // تاريخ نهاية الاشتراك هو آخر يوم مشمول في المدة؛ تاريخ الذكرى
-    // السنوية/الشهرية هو بداية فترة التجديد وليس يوم الانتهاء.
-    return _calculateEndDateFromStart(
-      startDate,
-      duration,
-      customDays,
-    ).subtract(const Duration(days: 1));
+    return _calculateEndDateFromStart(startDate, duration, customDays);
   }
 
   /// التحقق من صحة بيانات الاشتراك

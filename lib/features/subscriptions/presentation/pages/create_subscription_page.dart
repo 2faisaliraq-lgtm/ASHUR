@@ -59,7 +59,6 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
   DateTime? _startDate;
   DateTime? _endDate;
   bool _isStartDateManual = false;
-  bool _isEndDateManual = false;
 
   // للمدة المخصصة
   final _customDaysController = TextEditingController();
@@ -483,7 +482,13 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
   @override
   void initState() {
     super.initState();
-    _startDate = _createdAt;
+    _startDate = DateTime(
+      _createdAt.year,
+      _createdAt.month,
+      _createdAt.day,
+      _defaultSubscriptionHour,
+      _defaultSubscriptionMinute,
+    );
     _calculateDates();
     _nameController.addListener(_onNameChanged);
     _customDaysController.addListener(() {
@@ -594,6 +599,16 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
           _defaultSubscriptionHour = settings['subscriptionDefaultHour'] ?? 0;
           _defaultSubscriptionMinute =
               settings['subscriptionDefaultMinute'] ?? 0;
+          if (!_isStartDateManual && _startDate != null) {
+            _startDate = DateTime(
+              _startDate!.year,
+              _startDate!.month,
+              _startDate!.day,
+              _defaultSubscriptionHour,
+              _defaultSubscriptionMinute,
+            );
+            _calculateDates();
+          }
         });
       }
     } on Exception {
@@ -653,12 +668,8 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
       customDays,
     );
 
-    if (!_isEndDateManual) {
-      _endDate = calculatedEndDate;
-    }
+    _endDate = calculatedEndDate;
   }
-
-
 
   @override
   void dispose() {
@@ -851,11 +862,11 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
           BlocListener<SubscriptionBloc, SubscriptionState>(
             listenWhen: (previous, current) {
               return current is SubscriptionOperationSuccess ||
-                  current is SubscriptionLoaded ||
                   current is SubscriptionError;
             },
             listener: (context, state) {
               if (state is SubscriptionOperationSuccess &&
+                  isSaving &&
                   !_operationCompleted) {
                 _operationCompleted = true;
 
@@ -865,52 +876,16 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
                   message = 'تم إنشاء الاشتراك وفاتورة الاشتراك بنجاح';
                 }
 
-                // استخدام النظام الجديد لإدارة النجاح
-                if (isSaving) {
-                  // ✅ شاشة إنشاء كاملة: بعد نجاح
-                  // الحفظ تعود للشاشة السابقة
-                  completeSaveOperation(
-                    successMessage: message,
-                    navigateBackOnSuccess: true,
-                  );
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(message),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                  Navigator.of(context).pop();
-                }
-              } else if (state is SubscriptionLoaded &&
-                  isSaving &&
-                  !_operationCompleted) {
-                _operationCompleted = true;
-
-                // تحديد الرسالة بناءً على وجود عميل
-                var message = 'تم إنشاء الاشتراك بنجاح';
-                if (_selectedCustomer != null) {
-                  message = 'تم إنشاء الاشتراك وفاتورة الاشتراك بنجاح';
-                }
-
-                // ✅ شاشة إنشاء كاملة: بعد نجاح
-                // الحفظ تعود للشاشة السابقة
+                // إكمال العملية فقط عند وصول نتيجة الإنشاء التي بدأتها هذه الصفحة.
                 completeSaveOperation(
                   successMessage: message,
                   navigateBackOnSuccess: true,
                 );
-              } else if (state is SubscriptionError && !_operationCompleted) {
+              } else if (state is SubscriptionError &&
+                  isSaving &&
+                  !_operationCompleted) {
                 _operationCompleted = true;
-                if (isSaving) {
-                  failSaveOperation(errorMessage: state.message);
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(state.message),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
+                failSaveOperation(errorMessage: state.message);
               }
             },
           ),
@@ -1200,7 +1175,7 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
               _buildDurationDropdown(),
               _isStartDateManual
                   ? _buildEditableDateField(
-                      label: 'تاريخ البداية *',
+                      label: 'تاريخ ووقت البداية *',
                       icon: Icons.calendar_today,
                       selectedDate: _startDate,
                       onDateSelected: (date) {
@@ -1211,16 +1186,16 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
                       },
                     )
                   : _buildDateField(
-                      label: 'تاريخ البداية (تلقائي)',
+                      label: 'تاريخ ووقت البداية (تلقائي)',
                       icon: Icons.calendar_today,
                       selectedDate: _startDate,
                       readOnly: true,
                       onTap: () {
-                        setState(() => _isStartDateManual = true);
                         _selectDateTime(
                           selectedDate: _startDate,
                           onDateSelected: (date) {
                             setState(() {
+                              _isStartDateManual = true;
                               _startDate = date;
                               _calculateDates();
                             });
@@ -1229,33 +1204,13 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
                       },
                       tooltip: 'تحديد تاريخ البداية يدوياً',
                     ),
-              _isEndDateManual
-                  ? _buildEditableDateField(
-                      label: 'تاريخ النهاية *',
-                      icon: Icons.event,
-                      selectedDate: _endDate,
-                      onDateSelected: (date) {
-                        setState(() {
-                          _endDate = date;
-                        });
-                      },
-                    )
-                  : _buildDateField(
-                      label: 'تاريخ النهاية (تلقائي)',
-                      icon: Icons.event,
-                      selectedDate: _endDate,
-                      readOnly: true,
-                      onTap: () {
-                        setState(() => _isEndDateManual = true);
-                        _selectDateTime(
-                          selectedDate: _endDate,
-                          onDateSelected: (date) {
-                            setState(() => _endDate = date);
-                          },
-                        );
-                      },
-                      tooltip: 'تحديد تاريخ النهاية يدوياً',
-                    ),
+              _buildDateField(
+                label: 'وقت استحقاق نهاية الاشتراك (تلقائي)',
+                icon: Icons.event,
+                selectedDate: _endDate,
+                readOnly: true,
+                tooltip: 'يُحسب وقت النهاية تلقائياً من البداية والمدة',
+              ),
             ],
           ),
           SizedBox(height: 16.h),
@@ -2233,6 +2188,8 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
 
     if (!mounted) return;
 
+    // الإعداد التالي مهم لمنع استجابة State قديمة من إغلاق شاشة الحفظ الحالية.
+    _operationCompleted = false;
     // الحصول على مرجع لـ SubscriptionBloc قبل العملية غير المتزامنة
     final subscriptionBloc = context.read<SubscriptionBloc>();
 

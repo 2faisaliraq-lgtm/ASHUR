@@ -885,7 +885,11 @@ class _EditCustomerPageState extends State<EditCustomerPage>
         ),
         SizedBox(height: 8.h),
         DropdownButtonFormField<String>(
-          initialValue: _selectedGroupId,
+          initialValue: _customerGroups.any(
+            (group) => group.id == _selectedGroupId,
+          )
+              ? _selectedGroupId
+              : null,
           decoration: InputDecoration(
             hintText: 'اختر مجموعة العميل',
             prefixIcon: Icon(

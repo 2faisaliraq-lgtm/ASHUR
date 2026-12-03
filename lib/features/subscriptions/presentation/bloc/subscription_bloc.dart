@@ -1,15 +1,11 @@
 import 'dart:async';
 
-import 'package:ashur/core/services/pdf/invoice_pdf_automation_service.dart';
-import 'package:ashur/core/services/notifications/push_notification_service.dart';
-import 'package:ashur/core/services/notifications/section_notification_service.dart';
-import 'package:ashur/core/services/settings_service.dart';
-import 'package:ashur/core/services/notifications/sections/subscription_notification_service.dart';
 import 'package:ashur/core/services/notifications/sections/invoice_notification_service.dart';
+import 'package:ashur/core/services/notifications/sections/subscription_notification_service.dart';
+import 'package:ashur/core/services/pdf/invoice_pdf_automation_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:get_it/get_it.dart';
 
@@ -185,6 +181,7 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
   DocumentSnapshot<Object?>? _lastDocument;
   bool _isLoadingMore = false;
   bool _hasMoreData = true;
+  bool _isSavingSubscription = false;
   StreamSubscription<dynamic>? _logsStreamSubscription;
   String _searchQuery = '';
   String? _statusFilter;
@@ -718,6 +715,8 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
     CreateSubscriptionEvent event,
     Emitter<SubscriptionState> emit,
   ) async {
+    if (_isSavingSubscription) return;
+    _isSavingSubscription = true;
     emit(SubscriptionLoading());
     try {
       // ⚠️ إصلاح الذرية (2026-10-11): كانت الفاتورة تُنشأ
@@ -794,6 +793,8 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
       );
     } on Exception catch (_) {
       emit(SubscriptionError('حدث خطأ غير متوقع'));
+    } finally {
+      _isSavingSubscription = false;
     }
   }
 
@@ -1038,6 +1039,8 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
     RenewSubscriptionEvent event,
     Emitter<SubscriptionState> emit,
   ) async {
+    if (_isSavingSubscription) return;
+    _isSavingSubscription = true;
     emit(SubscriptionLoading());
     try {
       // ⚠️ إصلاح الذرية (2026-10-11): كانت فاتورة التجديد
@@ -1138,6 +1141,8 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
       );
     } on Exception catch (_) {
       emit(SubscriptionError('حدث خطأ غير متوقع'));
+    } finally {
+      _isSavingSubscription = false;
     }
   }
 
@@ -1522,17 +1527,18 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
     final invoiceNumber =
         'SUB-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${now.millisecondsSinceEpoch.toString().substring(8)}';
 
-    // السعر المحفوظ يمثل قيمة الاشتراك قبل تطبيق الخصم والضريبة.
-    // إعادة تكوين الإجمالي النهائي مطابقة لحساب صفحة الإنشاء/التعديل.
-    final originalPrice = subscription.price;
-    final invoiceTotal =
-        originalPrice - subscription.discountAmount + subscription.taxAmount;
+    // السعر المحفوظ في subscription.price هو السعر النهائي بعد الضريبة والخصم.
+    // أعد بناء السعر الأساسي لعنصر الفاتورة ورسالة العميل، مع إبقاء
+    // إجمالي الفاتورة مساوياً تماماً للسعر النهائي المحفوظ للاشتراك.
+    final invoiceTotal = subscription.price;
+    final originalPrice =
+        invoiceTotal - subscription.taxAmount + subscription.discountAmount;
 
     final subscriptionItem = InvoiceItemEntity(
       productName: 'اشتراك - ${subscription.name}',
       quantity: 1,
       unitPrice: originalPrice,
-      totalPrice: originalPrice,
+      totalPrice: invoiceTotal,
       unit: _getDurationLabel(subscription.duration),
     );
 

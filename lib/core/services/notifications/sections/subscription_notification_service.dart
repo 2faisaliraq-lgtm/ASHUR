@@ -82,6 +82,7 @@ class SubscriptionNotificationService {
   static Future<void> _checkAndNotifyExpiringSoon(
     List<SubscriptionEntity> subscriptions,
   ) async {
+    if (subscriptions.isEmpty) return;
     final user = FirebaseAuth.instance.currentUser;
     final switchedUser = await SessionService.getSwitchedUser();
     final switchedUid = switchedUser?['id']?.toString();
@@ -97,7 +98,10 @@ class SubscriptionNotificationService {
           );
     final settings = await SettingsService.getSubscriptionSettings();
     if (!(settings['subscriptionAlertsEnabled'] as bool? ?? false) ||
+        !(settings['subscriptionAlertRenewalEnabled'] as bool? ?? false) ||
+        !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
         !(settings['subscriptionAlertLocalEnabled'] as bool? ?? true) ||
+        !(userSettings['subscription_alert_expiring_soon'] as bool? ?? false) ||
         !(userSettings['enableNotifications'] as bool? ?? false) ||
         !(userSettings['enablePushNotifications'] as bool? ?? false)) {
       await _cancelAllForSubscriptions(subscriptions);
@@ -119,10 +123,12 @@ class SubscriptionNotificationService {
               .where((day) => day > 0)
               .toSet()
         : <int>{1, 2, 3};
-    final userWarningDays = userSettings['warningDays'] as List<dynamic>?;
-    final warningDays = userWarningDays == null
+    final personalWarningDays = userSettings['subscriptionWarningDays'] is List
+        ? userSettings['subscriptionWarningDays'] as List
+        : userSettings['warningDays'] as List?;
+    final warningDays = personalWarningDays == null
         ? configuredDays
-        : userWarningDays
+        : personalWarningDays
               .map((day) => int.tryParse(day.toString()) ?? 0)
               .where((day) => day > 0)
               .toSet();
@@ -135,8 +141,11 @@ class SubscriptionNotificationService {
         continue;
       }
       final endDate = _normalizeDate(subscription.endDate);
-      final daysRemaining = endDate.difference(today).inDays;
-      if (subscription.status == 'expired' || daysRemaining < 0) {
+      final daysUntilEnd = endDate.difference(today).inDays;
+      final subscriptionIsExpired =
+          subscription.status == 'expired' || subscription.isExpired;
+      if (subscriptionIsExpired) {
+        await _cancelScheduledNotifications(subscription.id);
         if (!(settings['subscriptionAlertExpiredEnabled'] as bool? ?? false) ||
             !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
             !(userSettings['subscription_alert_expired'] as bool? ?? false)) {
@@ -157,26 +166,75 @@ class SubscriptionNotificationService {
         continue;
       }
 
-      if (subscription.status != 'active' ||
-          !(settings['subscriptionAlertRenewalEnabled'] as bool? ?? false) ||
+      if (daysUntilEnd < 0) {
+        await _cancelScheduledNotifications(subscription.id);
+        continue;
+      }
+
+      final alertHour = settings['subscriptionDefaultHour'] as int? ?? 9;
+      final alertMinute = settings['subscriptionDefaultMinute'] as int? ?? 0;
+      if (warningDays.isEmpty) {
+        await _reconcileScheduledNotifications(
+          subscription,
+          warningDays,
+          daysUntilEnd,
+          alertHour,
+          alertMinute,
+          shown,
+        );
+        continue;
+      }
+
+      if (subscription.status != 'active') {
+        await _cancelScheduledNotifications(subscription.id);
+        continue;
+      }
+
+      if (!(settings['subscriptionAlertRenewalEnabled'] as bool? ?? false) ||
           !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
           !(userSettings['subscription_alert_expiring_soon'] as bool? ??
               false)) {
+        await _cancelScheduledNotifications(subscription.id);
         continue;
       }
+
+      await _reconcileScheduledNotifications(
+        subscription,
+        warningDays,
+        daysUntilEnd,
+        alertHour,
+        alertMinute,
+        shown,
+      );
+      final idsKey = await _scheduledIdsKey(subscription.id);
+      final scheduledIds = List<String>.from(
+        SettingsService.getStringList(idsKey) ?? const [],
+      );
       for (final daysBefore in warningDays) {
-        if (daysRemaining != daysBefore) continue;
         final key =
             'expiring_${subscription.id}_${_dateKey(endDate)}_$daysBefore';
-        if (shown.contains(key)) continue;
-        final notificationId = _generateNotificationId(subscription.id, key);
         final scheduledAt = DateTime(
           endDate.year,
           endDate.month,
           endDate.day,
-          settings['subscriptionDefaultHour'] as int? ?? 9,
-          settings['subscriptionDefaultMinute'] as int? ?? 0,
+          alertHour,
+          alertMinute,
+        ).subtract(Duration(days: daysBefore));
+        final notificationId = _generateNotificationId(
+          subscription.id,
+          '$key:$alertHour:$alertMinute',
         );
+        final notificationIdString = notificationId.toString();
+        if (scheduledIds.contains(notificationIdString) ||
+            (!scheduledAt.isAfter(DateTime.now()) && shown.contains(key))) {
+          continue;
+        }
+        // جدولة الأيام المحددة مسبقاً؛ وإذا فات موعدها أثناء توقف التطبيق،
+        // أرسلها فوراً فقط إن كان اليوم الحالي هو يوم التنبيه المحدد.
+        if (!scheduledAt.isAfter(DateTime.now()) &&
+            daysUntilEnd != daysBefore) {
+          continue;
+        }
         final scheduled =
             await PushNotificationService.scheduleLocalSubscriptionAlert(
               type: 'subscription_alert_expiring_soon',
@@ -185,20 +243,16 @@ class SubscriptionNotificationService {
               title: 'اشتراك سينتهي قريباً',
               message:
                   'اشتراك ${subscription.customerName ?? 'المشترك'} سينتهي خلال $daysBefore يوم. يرجى مراجعة التجديد.',
-              scheduledDate: scheduledAt.isBefore(DateTime.now())
-                  ? DateTime.now().add(const Duration(seconds: 2))
-                  : scheduledAt,
+              scheduledDate: scheduledAt.isAfter(DateTime.now())
+                  ? scheduledAt
+                  : DateTime.now().add(const Duration(seconds: 2)),
             );
         if (!scheduled) continue;
-        shown.add(key);
-        final idsKey = await _scheduledIdsKey(subscription.id);
-        final ids = List<String>.from(
-          SettingsService.getStringList(idsKey) ?? const [],
-        );
-        if (!ids.contains(notificationId.toString())) {
-          ids.add(notificationId.toString());
-          await SettingsService.setStringList(idsKey, ids);
+        if (!scheduledAt.isAfter(DateTime.now())) {
+          shown.add(key);
         }
+        scheduledIds.add(notificationIdString);
+        await SettingsService.setStringList(idsKey, scheduledIds);
       }
     }
 
@@ -214,6 +268,65 @@ class SubscriptionNotificationService {
 
   static Future<String> _scheduledIdsKey(String subscriptionId) async =>
       '${await _shownNotificationsStorageKey()}_$_scheduledNotificationIdsPrefix$subscriptionId';
+
+  static Future<void> _reconcileScheduledNotifications(
+    SubscriptionEntity subscription,
+    Set<int> warningDays,
+    int daysUntilEnd,
+    int alertHour,
+    int alertMinute,
+    Set<String> shown,
+  ) async {
+    final key = await _scheduledIdsKey(subscription.id);
+    final scheduledIds = List<String>.from(
+      SettingsService.getStringList(key) ?? const <String>[],
+    );
+    final endDateKey = _dateKey(_normalizeDate(subscription.endDate));
+    final normalizedEndDate = _normalizeDate(subscription.endDate);
+    final validShownKeys = warningDays
+        .map((day) => 'expiring_${subscription.id}_${endDateKey}_$day')
+        .toSet();
+    shown.removeWhere(
+      (shownKey) =>
+          shownKey.startsWith('expiring_${subscription.id}_') &&
+          !validShownKeys.contains(shownKey),
+    );
+    final expectedIds = warningDays
+        .where((daysBefore) {
+          final scheduledAt = DateTime(
+            normalizedEndDate.year,
+            normalizedEndDate.month,
+            normalizedEndDate.day,
+            alertHour,
+            alertMinute,
+          ).subtract(Duration(days: daysBefore));
+          return daysUntilEnd >= 0 &&
+              (scheduledAt.isAfter(DateTime.now()) ||
+                  daysUntilEnd == daysBefore);
+        })
+        .map(
+          (daysBefore) => _generateNotificationId(
+            subscription.id,
+            'expiring_${subscription.id}_${endDateKey}_$daysBefore:$alertHour:$alertMinute',
+          ).toString(),
+        )
+        .toSet();
+
+    final staleIds = scheduledIds
+        .where((id) => !expectedIds.contains(id))
+        .toList();
+    for (final id in staleIds) {
+      final parsed = int.tryParse(id);
+      if (parsed != null) {
+        await PushNotificationService.cancelScheduledSubscriptionAlert(parsed);
+      }
+    }
+
+    if (staleIds.isNotEmpty) {
+      scheduledIds.removeWhere(staleIds.contains);
+      await SettingsService.setStringList(key, scheduledIds);
+    }
+  }
 
   static Future<void> _cancelScheduledNotifications(
     String subscriptionId,
@@ -265,15 +378,15 @@ class SubscriptionNotificationService {
     return hash;
   }
 
-  static DateTime _normalizeDate(DateTime date) {
-    final local = date.isUtc ? date.toLocal() : date;
-    return DateTime(local.year, local.month, local.day);
-  }
-
   static DateTime _localNow() {
     _ensureTimezonesInitialized();
     if (kIsWeb) return DateTime.now();
     return tz.TZDateTime.now(tz.local);
+  }
+
+  static DateTime _normalizeDate(DateTime date) {
+    final local = date.isUtc ? date.toLocal() : date;
+    return DateTime(local.year, local.month, local.day);
   }
 
   static String _dateKey(DateTime date) =>

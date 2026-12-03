@@ -87,11 +87,9 @@ import '../models/subscription_type_model.dart';
 // 2. _onUpgradeSubscription — سجل الترقية يُنشأ بعد
 //    المعاملة عبر addSubscriptionLog (مقبول: الترقية
 //    تنجح بلا سجل إذا فشل السجل — موثق في BLoC).
-// 3. _applyDefaultSubscriptionTime — أُصلح 2026-10-12:
-//    صارت قراءة SettingsService تُنفَّى خارج معاملة
-//    التجديد (_readDefaultSubscriptionTimeSettings) وتُطبق
-//    داخلها متزامناً (_applyDefaultSubscriptionTimeFromSettings)
-//    — لم يعد يطيل عمر المعاملة (السلوك مطابق تماماً).
+// 3. وقت بداية التجديد — يُعتمد الوقت القادم من المستخدم
+//    أو وقت نهاية الاشتراك السابق، ولا يعاد استبداله
+//    بإعداد افتراضي بعد عرضه في نافذة التجديد.
 // 🔒 القواعد الذهبية المؤكدة (مدمجة من التحققات
 // السابقة لتجنب الاطاله — لا تنتهكها أبداً):
 // 1. أي عملية تعدل أكثر من مستند = runTransaction
@@ -146,41 +144,6 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       return name.split('(').first.trim();
     }
     return 'المدير';
-  }
-
-  /// قراءة إعدادات وقت البدء الافتراضي — تُقرأ مرة
-  /// واحدة خارج معاملة التجديد.
-  ///
-  /// ⚠️ ملاحظة للمبرمجين المستقبليين (إصلاح 2026-10-12):
-  /// كانت هذه القراءة تُنفَّى داخل معاملة التجديد عبر
-  /// _applyDefaultSubscriptionTime — قراءة محلية
-  /// (SettingsService) لا تعتمد على بيانات المعاملة
-  /// لكنها كانت تطيل عمر المعاملة (زيادة زمن الانتظار
-  /// واحتمال التعارض). الآن تُقرأ قبل المعاملة وتُطبق
-  /// داخلها عبر _applyDefaultSubscriptionTimeFromSettings
-  /// (متزامنة، بدون await). السلوك مطابق تماماً.
-  Future<Map<String, dynamic>> _readDefaultSubscriptionTimeSettings() async {
-    try {
-      return await SettingsService.getSubscriptionSettings();
-    } on Exception {
-      return const <String, dynamic>{};
-    }
-  }
-
-  /// تطبيق وقت البدء الافتراضي من إعدادات مُقرأة
-  /// مسبقاً — متزامنة للاستخدام داخل المعاملة
-  /// (بدون await). مطابقة تامة لـ
-  /// _applyDefaultSubscriptionTime القديمة.
-  DateTime _applyDefaultSubscriptionTimeFromSettings(
-    DateTime date,
-    Map<String, dynamic> settings,
-  ) {
-    final hour = settings['subscriptionDefaultHour'] as int? ?? 0;
-    final minute = settings['subscriptionDefaultMinute'] as int? ?? 0;
-    if (hour == 0 && minute == 0) {
-      return date;
-    }
-    return DateTime(date.year, date.month, date.day, hour, minute);
   }
 
   /// إنشاء فاتورة اشتراك داخل معاملة ذرية قائمة.
@@ -1319,15 +1282,6 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       // استخدام transaction لضمان تناسق البيانات
       final updatedByName = await _getCurrentUserName();
 
-      // ⚠️ إصلاح 2026-10-12 (تحسين أداء المعاملة):
-      // قراءة إعدادات وقت البدء الافتراضي خارج المعاملة
-      // (SettingsService قراءة محلية لا تعتمد على بيانات
-      // المعاملة) — كانت تُقرأ داخل المعاملة فكانت تطيل
-      // عمرها. تُطبق داخل المعاملة عبر
-      // _applyDefaultSubscriptionTimeFromSettings بدون await.
-      final defaultSubscriptionTimeSettings =
-          await _readDefaultSubscriptionTimeSettings();
-
       // ⚠️ القراءة المسبقة للنوع خارج المعاملة (تحقق يدوي 2026-10-08):
       // Firestore لا تدعم استعلامات (.where().get()) داخل
       // runTransaction. لذلك نقرأ مستند الاشتراك مسبقاً خارج
@@ -1410,18 +1364,11 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
         final now = DateTime.now();
         final rawStartDate =
             customStartDate ??
-            (subscription.endDate.add(const Duration(days: 1)).isAfter(now)
-                ? subscription.endDate.add(const Duration(days: 1))
-                : now);
+            (now.isBefore(subscription.endDate) ? subscription.endDate : now);
 
-        // إذا حُدد وقت بداية مخصص من المستخدم، نحافظ عليه كما هو؛ وإلا
-        // نطبق وقت الاشتراك الافتراضي على التاريخ المحسوب تلقائياً.
-        final startDate = customStartDate != null
-            ? rawStartDate
-            : _applyDefaultSubscriptionTimeFromSettings(
-                rawStartDate,
-                defaultSubscriptionTimeSettings,
-              );
+        // وقت البداية القادم من نموذج التجديد هو الوقت المعتمد؛ لا نبدله
+        // بإعداد وقت افتراضي بعد عرضه للمستخدم حتى يطابق التاريخ المحفوظ.
+        final startDate = rawStartDate;
 
         final endDate = SubscriptionEntity.calculateEndDate(
           startDate,

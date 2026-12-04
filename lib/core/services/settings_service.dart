@@ -530,7 +530,8 @@ class SettingsService {
       'defaultSubscriptionPlan': settings['defaultSubscriptionPlan'] ?? 'مخصص',
       'subscriptionAlertsEnabled':
           settings['subscriptionAlertsEnabled'] ?? true,
-      'subscriptionWarningDays': settings['subscriptionWarningDays'] is List
+      'subscriptionWarningDays': settings['subscriptionWarningDays'] is List ||
+              settings['subscriptionWarningDays'] is String
           ? settings['subscriptionWarningDays']
           : const [1, 2, 3],
       'subscriptionAlertRenewalEnabled':

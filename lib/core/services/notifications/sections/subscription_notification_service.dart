@@ -98,7 +98,9 @@ class SubscriptionNotificationService {
           );
     final settings = await SettingsService.getSubscriptionSettings();
     final personalWarningDays = _readWarningDaysSetting(
-      userSettings['subscriptionWarningDays'] ?? userSettings['warningDays'],
+      userSettings.containsKey('subscriptionWarningDays')
+          ? userSettings['subscriptionWarningDays']
+          : userSettings['warningDays'],
     );
     final configuredWarningDays = _readWarningDaysSetting(
       settings['subscriptionWarningDays'],
@@ -113,8 +115,11 @@ class SubscriptionNotificationService {
         !(settings['subscriptionAlertLocalEnabled'] as bool? ?? true) ||
         !(userSettings['subscription_alert_expiring_soon'] as bool? ?? false) ||
         !(userSettings['enableNotifications'] as bool? ?? false) ||
-        !(userSettings['enablePushNotifications'] as bool? ?? false) ||
-        warningDays.isEmpty) {
+        !(userSettings['enablePushNotifications'] as bool? ?? false)) {
+      await _cancelAllForSubscriptions(subscriptions);
+      return;
+    }
+    if (warningDays.isEmpty) {
       await _cancelAllForSubscriptions(subscriptions);
       return;
     }
@@ -143,9 +148,12 @@ class SubscriptionNotificationService {
           subscription.status == 'expired' || subscription.isExpired;
       if (subscriptionIsExpired) {
         await _cancelScheduledNotifications(subscription.id);
-        if (!(settings['subscriptionAlertExpiredEnabled'] as bool? ?? false) ||
+        if (!(settings['subscriptionAlertsEnabled'] as bool? ?? false) ||
+            !(settings['subscriptionAlertExpiredEnabled'] as bool? ?? false) ||
             !(settings['subscriptionAlertPushEnabled'] as bool? ?? true) ||
             !(settings['subscriptionAlertLocalEnabled'] as bool? ?? true) ||
+            !(userSettings['enableNotifications'] as bool? ?? false) ||
+            !(userSettings['enablePushNotifications'] as bool? ?? false) ||
             !(userSettings['subscription_alert_expired'] as bool? ?? false)) {
           continue;
         }

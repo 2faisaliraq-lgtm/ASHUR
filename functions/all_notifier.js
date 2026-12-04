@@ -2,11 +2,12 @@ const admin = require("firebase-admin");
 
 const ONESIGNAL_APP_ID = "e309b00d-2d36-4285-ac55-f7b5831d731d";
 const FIRESTORE_PAGE_SIZE = 10;
-const MAX_WARNING_DAYS = 7;
 const NOTIFICATION_SCHEDULES_COLLECTION = "notificationSchedules";
+const SUBSCRIPTION_WARNING_DAYS_KEY = "subscriptionWarningDays";
+const LEGACY_WARNING_DAYS_KEY = "warningDays";
 
 function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function normalizeOrganizationEmail(email) {
@@ -19,7 +20,16 @@ function normalizeOrganizationEmail(email) {
     normalizedLocal = normalizedLocal.replace(/\./g, "");
   }
   if (
-    ["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "me.com"].includes(domain)
+    [
+      "gmail.com",
+      "googlemail.com",
+      "outlook.com",
+      "hotmail.com",
+      "live.com",
+      "yahoo.com",
+      "icloud.com",
+      "me.com",
+    ].includes(domain)
   ) {
     normalizedLocal = normalizedLocal.split("+")[0];
   }
@@ -40,9 +50,20 @@ function baghdadDateParts(date) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
     throw new TypeError("Expected a valid Date");
   }
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Baghdad", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
-  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-  return { year: Number(values.year), month: Number(values.month), day: Number(values.day) };
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Baghdad",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(
+    parts.map(({ type, value }) => [type, value]),
+  );
+  return {
+    year: Number(values.year),
+    month: Number(values.month),
+    day: Number(values.day),
+  };
 }
 
 function utcDay(date) {
@@ -53,6 +74,27 @@ function utcDay(date) {
 function asBool(value, fallback = false) {
   if (value === undefined || value === null) return fallback;
   return value === true || String(value).toLowerCase() === "true";
+}
+
+function parseWarningDays(value, fallback = [1, 2, 3]) {
+  if (value === undefined) return [...fallback];
+  if (value === null) return [];
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_error) {
+      parsed = parsed.replace(/^\[/, "").replace(/\]$/, "").split(",");
+    }
+  }
+  if (!Array.isArray(parsed)) return [...fallback];
+  return [
+    ...new Set(
+      parsed
+        .map((day) => Number.parseInt(String(day).trim(), 10))
+        .filter((day) => Number.isInteger(day) && day > 0),
+    ),
+  ];
 }
 
 const notificationPreferenceAliases = {
@@ -73,7 +115,11 @@ function eligiblePlayerIds(users, userSettingsById, typeKey) {
     const data = user.data || {};
     if (data.isActive === false || data.notificationEnabled === false) continue;
     const settings = userSettingsById.get(user.id) || {};
-    if (!asBool(settings.enableNotifications, true) || !asBool(settings.enablePushNotifications, true)) continue;
+    if (
+      !asBool(settings.enableNotifications, true) ||
+      !asBool(settings.enablePushNotifications, true)
+    )
+      continue;
     const preferenceKey = notificationPreferenceAliases[typeKey] || typeKey;
     const preferredValue = settings[preferenceKey] ?? settings[typeKey];
     if (preferredValue !== undefined && !asBool(preferredValue, true)) continue;
@@ -95,7 +141,10 @@ async function sendOneSignal(ids, notification, apiKey) {
     const batch = allIds.slice(index, index + 2000);
     const response = await fetch("https://api.onesignal.com/notifications", {
       method: "POST",
-      headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Key ${apiKey}` },
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Authorization: `Key ${apiKey}`,
+      },
       body: JSON.stringify({
         app_id: ONESIGNAL_APP_ID,
         include_subscription_ids: batch,
@@ -123,15 +172,31 @@ async function readUsersAndSettings(db, organizationEmail) {
   const cached = userSettingsCache.get(organizationEmail);
   if (cached) return cached;
 
-  const snapshot = await db.collection(organizationEmail).doc("users").collection("users").get();
+  const snapshot = await db
+    .collection(organizationEmail)
+    .doc("users")
+    .collection("users")
+    .get();
   const users = snapshot.docs.map((doc) => ({ id: doc.id, data: doc.data() }));
   const settingsById = new Map();
-  const usersCollection = db.collection(organizationEmail).doc("users").collection("users");
+  const usersCollection = db
+    .collection(organizationEmail)
+    .doc("users")
+    .collection("users");
   for (let index = 0; index < users.length; index += 10) {
     const userBatch = users.slice(index, index + 10);
-    const settingsDocs = await Promise.all(userBatch.map((user) => usersCollection.doc(user.id).collection("notification_settings").doc("settings").get()));
+    const settingsDocs = await Promise.all(
+      userBatch.map((user) =>
+        usersCollection
+          .doc(user.id)
+          .collection("notification_settings")
+          .doc("settings")
+          .get(),
+      ),
+    );
     settingsDocs.forEach((settingsDoc, offset) => {
-      if (settingsDoc.exists) settingsById.set(userBatch[offset].id, settingsDoc.data());
+      if (settingsDoc.exists)
+        settingsById.set(userBatch[offset].id, settingsDoc.data());
     });
     await sleep(1000);
   }
@@ -146,36 +211,75 @@ async function getPlayerIds(db, orgEmail, typeKey) {
 }
 
 async function sendOncePerDay(db, orgEmail, itemId, type, dateKey, send) {
-  const scheduleRef = db.collection(orgEmail)
+  const scheduleRef = db
+    .collection(orgEmail)
     .doc("system")
     .collection(NOTIFICATION_SCHEDULES_COLLECTION)
     .doc(`${type}_${itemId}_${dateKey}`);
   const claimed = await db.runTransaction(async (transaction) => {
-  const snapshot = await transaction.get(scheduleRef);
-  if (snapshot.exists) return false;
-  transaction.create(scheduleRef, {
-    type,
-    status: "sending",
-    startedAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
-  return true;
+    const snapshot = await transaction.get(scheduleRef);
+    if (snapshot.exists) return false;
+    transaction.create(scheduleRef, {
+      type,
+      status: "sending",
+      startedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return true;
   });
   if (!claimed) return false;
   try {
-  await send();
-  await scheduleRef.set({
-    type,
-    status: "sent",
-    sentAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
-  return true;
+    await send();
+    await scheduleRef.set(
+      {
+        type,
+        status: "sent",
+        sentAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    return true;
   } catch (error) {
-  await scheduleRef.delete();
-  throw error;
+    await scheduleRef.delete();
+    throw error;
   }
 }
 
-async function processSubscriptions(db, orgEmail, users, settingsById, apiKey, totals) {
+async function processSubscriptions(
+  db,
+  orgEmail,
+  users,
+  settingsById,
+  apiKey,
+  totals,
+) {
+  const organizationSettingsSnapshot = await db
+    .collection(orgEmail)
+    .doc("settings")
+    .collection("settings")
+    .get();
+  const organizationSettings = {};
+  for (const settingDoc of organizationSettingsSnapshot.docs) {
+    const setting = settingDoc.data();
+    if (setting.category === "subscriptions" && setting.key) {
+      organizationSettings[setting.key] = setting.value;
+    }
+  }
+  const organizationWarningDays = parseWarningDays(
+    organizationSettings[SUBSCRIPTION_WARNING_DAYS_KEY],
+  );
+  const alertsEnabled = asBool(
+    organizationSettings.subscriptionAlertsEnabled,
+    true,
+  );
+  const renewalEnabled = asBool(
+    organizationSettings.subscriptionAlertRenewalEnabled,
+    true,
+  );
+  const expiredEnabled = asBool(
+    organizationSettings.subscriptionAlertExpiredEnabled,
+    true,
+  );
+
   let lastDocument = null;
   while (true) {
     let query = db.collectionGroup("subscriptions").limit(FIRESTORE_PAGE_SIZE);
@@ -186,37 +290,182 @@ async function processSubscriptions(db, orgEmail, users, settingsById, apiKey, t
 
     for (const doc of page.docs) {
       const item = doc.data();
-      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail) continue;
+      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail)
+        continue;
       try {
         const endDate = toDate(item.endDate);
-        if (!endDate || ["cancelled", "suspended", "pending"].includes(item.status)) continue;
-        const daysRemaining = Math.round((utcDay(endDate) - utcDay(new Date())) / 86400000);
+        if (
+          !endDate ||
+          ["cancelled", "suspended", "pending"].includes(item.status)
+        )
+          continue;
+        const daysRemaining = Math.round(
+          (utcDay(endDate) - utcDay(new Date())) / 86400000,
+        );
         const dateKey = utcDay(new Date()).toString();
-        if (daysRemaining < 0) {
-          const recipients = eligiblePlayerIds(users, settingsById, "subscription_alert_expired");
-          await sendOncePerDay(db, orgEmail, doc.id, "subscription_alert_expired", dateKey, () =>
-            sendOneSignal(
-              recipients,
-              {
-                title: "انتهى الاشتراك",
-                body: `انتهى اشتراك ${item.customerName || "المشترك"} (${item.name || ""}). يرجى مراجعة التجديد.`,
-                data: { type: "subscription_alert_expired", subscription_id: doc.id || "", organization_email: orgEmail },
-              },
-              apiKey,
-            ),
+        const latestSettingsSnapshot = await db
+          .collection(orgEmail)
+          .doc("settings")
+          .collection("settings")
+          .get();
+        const latestSettings = {};
+        for (const settingDoc of latestSettingsSnapshot.docs) {
+          const setting = settingDoc.data();
+          if (setting.category === "subscriptions" && setting.key) {
+            latestSettings[setting.key] = setting.value;
+          }
+        }
+        const latestWarningDays =
+          Object.prototype.hasOwnProperty.call(
+            latestSettings,
+            SUBSCRIPTION_WARNING_DAYS_KEY,
+          )
+            ? parseWarningDays(latestSettings[SUBSCRIPTION_WARNING_DAYS_KEY])
+            : organizationWarningDays;
+        const latestAlertsEnabled = asBool(
+          latestSettings.subscriptionAlertsEnabled,
+          true,
+        );
+        const latestRenewalEnabled = asBool(
+          latestSettings.subscriptionAlertRenewalEnabled,
+          true,
+        );
+        const latestExpiredEnabled = asBool(
+          latestSettings.subscriptionAlertExpiredEnabled,
+          true,
+        );
+        const latestPushEnabled = asBool(
+          latestSettings.subscriptionAlertPushEnabled,
+          true,
+        );
+        const latestUsersSnapshot = await db
+          .collection(orgEmail)
+          .doc("users")
+          .collection("users")
+          .get();
+        const latestSettingsById = new Map();
+        for (const userDoc of latestUsersSnapshot.docs) {
+          const settingsDoc = await userDoc.ref
+            .collection("notification_settings")
+            .doc("settings")
+            .get();
+          if (settingsDoc.exists) {
+            latestSettingsById.set(userDoc.id, settingsDoc.data() || {});
+          }
+        }
+        if (daysRemaining < 0 || item.status === "expired") {
+          if (
+            !latestAlertsEnabled ||
+            !latestPushEnabled ||
+            !latestExpiredEnabled
+          ) continue;
+          const latestUsers = latestUsersSnapshot.docs.map((userDoc) => ({
+            id: userDoc.id,
+            data: userDoc.data(),
+          }));
+          const recipients = eligiblePlayerIds(
+            latestUsers,
+            latestSettingsById,
+            "subscription_alert_expired",
           );
-        } else if (item.status === "active" && daysRemaining <= MAX_WARNING_DAYS) {
-          const recipients = eligiblePlayerIds(users, settingsById, "subscription_alert_expiring_soon");
-          await sendOncePerDay(db, orgEmail, doc.id, "subscription_alert_expiring_soon", dateKey, () =>
-            sendOneSignal(
-              recipients,
-              {
-                title: "تذكير بانتهاء الاشتراك",
-                body: `باقي ${daysRemaining} يوم على انتهاء اشتراك ${item.customerName || "المشترك"} (${item.name || ""}).`,
-                data: { type: "subscription_alert_expiring_soon", subscription_id: doc.id || "", organization_email: orgEmail },
-              },
-              apiKey,
-            ),
+          if (recipients.size === 0) continue;
+          await sendOncePerDay(
+            db,
+            orgEmail,
+            doc.id,
+            "subscription_alert_expired",
+            dateKey,
+            () =>
+              sendOneSignal(
+                recipients,
+                {
+                  title: "انتهى الاشتراك",
+                  body: `انتهى اشتراك ${item.customerName || "المشترك"} (${item.name || ""}). يرجى مراجعة التجديد.`,
+                  data: {
+                    type: "subscription_alert_expired",
+                    subscription_id: doc.id || "",
+                    organization_email: orgEmail,
+                  },
+                },
+                apiKey,
+              ),
+          );
+        } else if (
+          latestAlertsEnabled &&
+          latestPushEnabled &&
+          latestRenewalEnabled &&
+          item.status === "active" &&
+          latestWarningDays.includes(daysRemaining)
+        ) {
+          const recipients = new Set();
+          const latestUsers = latestUsersSnapshot.docs.map((userDoc) => ({
+            id: userDoc.id,
+            data: userDoc.data(),
+          }));
+          for (const user of latestUsers) {
+            const userSettings = latestSettingsById.get(user.id) || {};
+            if (
+              user.data?.isActive === false ||
+              user.data?.notificationEnabled === false ||
+              !asBool(userSettings.enableNotifications, false) ||
+              !asBool(userSettings.enablePushNotifications, false) ||
+              !asBool(userSettings.subscription_alert_expiring_soon, false)
+            ) {
+              continue;
+            }
+            const hasNewPersonalDays = Object.prototype.hasOwnProperty.call(
+              userSettings,
+              SUBSCRIPTION_WARNING_DAYS_KEY,
+            );
+            const hasLegacyPersonalDays = Object.prototype.hasOwnProperty.call(
+              userSettings,
+              LEGACY_WARNING_DAYS_KEY,
+            );
+            const personalDays = hasNewPersonalDays
+              ? userSettings[SUBSCRIPTION_WARNING_DAYS_KEY]
+              : hasLegacyPersonalDays
+                ? userSettings[LEGACY_WARNING_DAYS_KEY]
+                : undefined;
+            const userDays = parseWarningDays(
+              personalDays,
+              latestWarningDays,
+            );
+            if (!userDays.includes(daysRemaining)) continue;
+            const deviceIds = [
+              ...(typeof user.data.oneSignalPlayerId === "string"
+                ? [user.data.oneSignalPlayerId.trim()]
+                : []),
+              ...(Array.isArray(user.data.oneSignalPlayerIds)
+                ? user.data.oneSignalPlayerIds
+                    .filter((playerId) => typeof playerId === "string")
+                    .map((playerId) => playerId.trim())
+                : []),
+            ];
+            for (const playerId of deviceIds) {
+              if (playerId) recipients.add(playerId);
+            }
+          }
+          if (recipients.size === 0) continue;
+          await sendOncePerDay(
+            db,
+            orgEmail,
+            doc.id,
+            "subscription_alert_expiring_soon",
+            dateKey,
+            () =>
+              sendOneSignal(
+                recipients,
+                {
+                  title: "تذكير بانتهاء الاشتراك",
+                  body: `باقي ${daysRemaining} يوم على انتهاء اشتراك ${item.customerName || "المشترك"} (${item.name || ""}).`,
+                  data: {
+                    type: "subscription_alert_expiring_soon",
+                    subscription_id: doc.id || "",
+                    organization_email: orgEmail,
+                  },
+                },
+                apiKey,
+              ),
           );
         }
         totals.scanned++;
@@ -230,7 +479,14 @@ async function processSubscriptions(db, orgEmail, users, settingsById, apiKey, t
   }
 }
 
-async function processCustomers(db, orgEmail, users, settingsById, apiKey, totals) {
+async function processCustomers(
+  db,
+  orgEmail,
+  users,
+  settingsById,
+  apiKey,
+  totals,
+) {
   let lastDocument = null;
   while (true) {
     let query = db.collectionGroup("customers").limit(FIRESTORE_PAGE_SIZE);
@@ -241,35 +497,69 @@ async function processCustomers(db, orgEmail, users, settingsById, apiKey, total
 
     for (const doc of page.docs) {
       const item = doc.data();
-      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail) continue;
+      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail)
+        continue;
       try {
         const creditLimit = item.creditLimit;
         const totalDebt = item.totalDebt || 0;
-        if (totalDebt > 0 && creditLimit != null && creditLimit > 0 && totalDebt > creditLimit) {
-          const recipients = eligiblePlayerIds(users, settingsById, "customer_alert_credit_limit");
-          await sendOncePerDay(db, orgEmail, doc.id, "customer_alert_credit_limit", utcDay(new Date()).toString(), () =>
-            sendOneSignal(
-              recipients,
-              {
-                title: "تجاوز حد الائتمان",
-                body: `العميل "${item.name || item.customerName || ""}" تجاوز حد الائتمان (${creditLimit}). إجمالي الدين: ${totalDebt.toFixed(0)} د.ع`,
-                data: { type: "customer_alert_credit_limit", customer_id: doc.id || "", organization_email: orgEmail },
-              },
-              apiKey,
-            ),
+        if (
+          totalDebt > 0 &&
+          creditLimit != null &&
+          creditLimit > 0 &&
+          totalDebt > creditLimit
+        ) {
+          const recipients = eligiblePlayerIds(
+            users,
+            settingsById,
+            "customer_alert_credit_limit",
+          );
+          await sendOncePerDay(
+            db,
+            orgEmail,
+            doc.id,
+            "customer_alert_credit_limit",
+            utcDay(new Date()).toString(),
+            () =>
+              sendOneSignal(
+                recipients,
+                {
+                  title: "تجاوز حد الائتمان",
+                  body: `العميل "${item.name || item.customerName || ""}" تجاوز حد الائتمان (${creditLimit}). إجمالي الدين: ${totalDebt.toFixed(0)} د.ع`,
+                  data: {
+                    type: "customer_alert_credit_limit",
+                    customer_id: doc.id || "",
+                    organization_email: orgEmail,
+                  },
+                },
+                apiKey,
+              ),
           );
         } else if (totalDebt > 0) {
-          const recipients = eligiblePlayerIds(users, settingsById, "customer_alert_high_debt");
-          await sendOncePerDay(db, orgEmail, doc.id, "customer_alert_high_debt", utcDay(new Date()).toString(), () =>
-            sendOneSignal(
-              recipients,
-            {
-              title: "ديون عميل مرتفعة",
-              body: `العميل "${item.name || item.customerName || ""}" عليه ديون بقيمة ${totalDebt.toFixed(0)} د.ع`,
-                data: { type: "customer_alert_high_debt", customer_id: doc.id || "", organization_email: orgEmail },
-              },
-              apiKey,
-            ),
+          const recipients = eligiblePlayerIds(
+            users,
+            settingsById,
+            "customer_alert_high_debt",
+          );
+          await sendOncePerDay(
+            db,
+            orgEmail,
+            doc.id,
+            "customer_alert_high_debt",
+            utcDay(new Date()).toString(),
+            () =>
+              sendOneSignal(
+                recipients,
+                {
+                  title: "ديون عميل مرتفعة",
+                  body: `العميل "${item.name || item.customerName || ""}" عليه ديون بقيمة ${totalDebt.toFixed(0)} د.ع`,
+                  data: {
+                    type: "customer_alert_high_debt",
+                    customer_id: doc.id || "",
+                    organization_email: orgEmail,
+                  },
+                },
+                apiKey,
+              ),
           );
         }
         totals.scanned++;
@@ -283,7 +573,14 @@ async function processCustomers(db, orgEmail, users, settingsById, apiKey, total
   }
 }
 
-async function processMaintenance(db, orgEmail, users, settingsById, apiKey, totals) {
+async function processMaintenance(
+  db,
+  orgEmail,
+  users,
+  settingsById,
+  apiKey,
+  totals,
+) {
   let lastDocument = null;
   while (true) {
     let query = db.collectionGroup("maintenance").limit(FIRESTORE_PAGE_SIZE);
@@ -294,26 +591,43 @@ async function processMaintenance(db, orgEmail, users, settingsById, apiKey, tot
 
     for (const doc of page.docs) {
       const item = doc.data();
-      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail) continue;
+      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail)
+        continue;
       try {
         const dueDate = toDate(item.dueDate || item.scheduledDate);
         if (!dueDate) continue;
-        const daysRemaining = Math.round((utcDay(dueDate) - utcDay(new Date())) / 86400000);
-        const type = daysRemaining < 0 ? "maintenance_alert_overdue" : "maintenance_alert_urgent";
+        const daysRemaining = Math.round(
+          (utcDay(dueDate) - utcDay(new Date())) / 86400000,
+        );
+        const type =
+          daysRemaining < 0
+            ? "maintenance_alert_overdue"
+            : "maintenance_alert_urgent";
         if (daysRemaining < 0 || daysRemaining <= MAX_WARNING_DAYS) {
           const recipients = eligiblePlayerIds(users, settingsById, type);
-          await sendOncePerDay(db, orgEmail, doc.id, type, utcDay(new Date()).toString(), () =>
-            sendOneSignal(
-              recipients,
-              {
-                title: daysRemaining < 0 ? "صيانة متأخرة" : "صيانة قادمة",
-                body: daysRemaining < 0
-                  ? `طلب الصيانة "${item.title || ""}" للعميل ${item.customerName || ""} متأخر عن موعده المحدد`
-                  : `طلب الصيانة "${item.title || ""}" للعميل ${item.customerName || ""} سيستحق خلال ${daysRemaining} يوم`,
-                data: { type, maintenance_id: doc.id || "", organization_email: orgEmail },
-              },
-              apiKey,
-            ),
+          await sendOncePerDay(
+            db,
+            orgEmail,
+            doc.id,
+            type,
+            utcDay(new Date()).toString(),
+            () =>
+              sendOneSignal(
+                recipients,
+                {
+                  title: daysRemaining < 0 ? "صيانة متأخرة" : "صيانة قادمة",
+                  body:
+                    daysRemaining < 0
+                      ? `طلب الصيانة "${item.title || ""}" للعميل ${item.customerName || ""} متأخر عن موعده المحدد`
+                      : `طلب الصيانة "${item.title || ""}" للعميل ${item.customerName || ""} سيستحق خلال ${daysRemaining} يوم`,
+                  data: {
+                    type,
+                    maintenance_id: doc.id || "",
+                    organization_email: orgEmail,
+                  },
+                },
+                apiKey,
+              ),
           );
         }
         totals.scanned++;
@@ -327,7 +641,14 @@ async function processMaintenance(db, orgEmail, users, settingsById, apiKey, tot
   }
 }
 
-async function processRentals(db, orgEmail, users, settingsById, apiKey, totals) {
+async function processRentals(
+  db,
+  orgEmail,
+  users,
+  settingsById,
+  apiKey,
+  totals,
+) {
   let lastDocument = null;
   while (true) {
     let query = db.collectionGroup("rentals").limit(FIRESTORE_PAGE_SIZE);
@@ -338,26 +659,46 @@ async function processRentals(db, orgEmail, users, settingsById, apiKey, totals)
 
     for (const doc of page.docs) {
       const item = doc.data();
-      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail) continue;
+      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail)
+        continue;
       try {
         const endDate = toDate(item.endDate || item.dueDate);
         if (!endDate) continue;
-        const daysRemaining = Math.round((utcDay(endDate) - utcDay(new Date())) / 86400000);
-        const type = daysRemaining < 0 ? "rental_alert_expired" : "rental_alert_expiring_soon";
+        const daysRemaining = Math.round(
+          (utcDay(endDate) - utcDay(new Date())) / 86400000,
+        );
+        const type =
+          daysRemaining < 0
+            ? "rental_alert_expired"
+            : "rental_alert_expiring_soon";
         if (daysRemaining < 0 || daysRemaining <= MAX_WARNING_DAYS) {
           const recipients = eligiblePlayerIds(users, settingsById, type);
-          await sendOncePerDay(db, orgEmail, doc.id, type, utcDay(new Date()).toString(), () =>
-            sendOneSignal(
-              recipients,
-              {
-                title: daysRemaining < 0 ? "تأجير متأخر" : "قرب انتهاء عقد التأجير",
-                body: daysRemaining < 0
-                  ? `عقد تأجير "${item.itemName || ""}" للمستأجر "${item.renterName || item.customerName || ""}" متأخر عن موعد الإرجاع`
-                  : `عقد تأجير "${item.itemName || ""}" للمستأجر "${item.renterName || item.customerName || ""}" سينتهي خلال ${daysRemaining} يوم`,
-                data: { type, rental_id: doc.id || "", organization_email: orgEmail },
-              },
-              apiKey,
-            ),
+          await sendOncePerDay(
+            db,
+            orgEmail,
+            doc.id,
+            type,
+            utcDay(new Date()).toString(),
+            () =>
+              sendOneSignal(
+                recipients,
+                {
+                  title:
+                    daysRemaining < 0
+                      ? "تأجير متأخر"
+                      : "قرب انتهاء عقد التأجير",
+                  body:
+                    daysRemaining < 0
+                      ? `عقد تأجير "${item.itemName || ""}" للمستأجر "${item.renterName || item.customerName || ""}" متأخر عن موعد الإرجاع`
+                      : `عقد تأجير "${item.itemName || ""}" للمستأجر "${item.renterName || item.customerName || ""}" سينتهي خلال ${daysRemaining} يوم`,
+                  data: {
+                    type,
+                    rental_id: doc.id || "",
+                    organization_email: orgEmail,
+                  },
+                },
+                apiKey,
+              ),
           );
         }
         totals.scanned++;
@@ -371,7 +712,14 @@ async function processRentals(db, orgEmail, users, settingsById, apiKey, totals)
   }
 }
 
-async function processExpenses(db, orgEmail, users, settingsById, apiKey, totals) {
+async function processExpenses(
+  db,
+  orgEmail,
+  users,
+  settingsById,
+  apiKey,
+  totals,
+) {
   let lastDocument = null;
   while (true) {
     let query = db.collectionGroup("expenses").limit(FIRESTORE_PAGE_SIZE);
@@ -382,25 +730,43 @@ async function processExpenses(db, orgEmail, users, settingsById, apiKey, totals
 
     for (const doc of page.docs) {
       const item = doc.data();
-      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail) continue;
+      if (normalizeOrganizationEmail(item.organizationEmail || "") !== orgEmail)
+        continue;
       try {
         const dueDate = toDate(item.date || item.dueDate);
         if (!dueDate) continue;
-        const daysRemaining = Math.round((utcDay(dueDate) - utcDay(new Date())) / 86400000);
+        const daysRemaining = Math.round(
+          (utcDay(dueDate) - utcDay(new Date())) / 86400000,
+        );
         if (daysRemaining <= MAX_WARNING_DAYS) {
-          const recipients = eligiblePlayerIds(users, settingsById, "expenses_alert_pending");
-          await sendOncePerDay(db, orgEmail, doc.id, "expenses_alert_pending", utcDay(new Date()).toString(), () =>
-            sendOneSignal(
-              recipients,
-              {
-                title: daysRemaining < 0 ? "مصروف متأخر" : "مصروف مستحق",
-                body: daysRemaining < 0
-                  ? `مصروف "${item.title || item.category || ""}" بقيمة ${(item.amount || 0).toFixed(0)} د.ع متأخر عن موعده`
-                  : `مصروف "${item.title || item.category || ""}" بقيمة ${(item.amount || 0).toFixed(0)} د.ع مستحق خلال ${daysRemaining} يوم`,
-                data: { type: "expenses_alert_pending", expense_id: doc.id || "", organization_email: orgEmail },
-              },
-              apiKey,
-            ),
+          const recipients = eligiblePlayerIds(
+            users,
+            settingsById,
+            "expenses_alert_pending",
+          );
+          await sendOncePerDay(
+            db,
+            orgEmail,
+            doc.id,
+            "expenses_alert_pending",
+            utcDay(new Date()).toString(),
+            () =>
+              sendOneSignal(
+                recipients,
+                {
+                  title: daysRemaining < 0 ? "مصروف متأخر" : "مصروف مستحق",
+                  body:
+                    daysRemaining < 0
+                      ? `مصروف "${item.title || item.category || ""}" بقيمة ${(item.amount || 0).toFixed(0)} د.ع متأخر عن موعده`
+                      : `مصروف "${item.title || item.category || ""}" بقيمة ${(item.amount || 0).toFixed(0)} د.ع مستحق خلال ${daysRemaining} يوم`,
+                  data: {
+                    type: "expenses_alert_pending",
+                    expense_id: doc.id || "",
+                    organization_email: orgEmail,
+                  },
+                },
+                apiKey,
+              ),
           );
         }
         totals.scanned++;
@@ -421,20 +787,51 @@ async function run() {
     process.exitCode = 1;
     return;
   }
-  if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.applicationDefault() });
+  if (!admin.apps.length)
+    admin.initializeApp({ credential: admin.credential.applicationDefault() });
   const db = admin.firestore();
   const today = new Date();
 
-  let grandTotals = { scanned: 0, sent: 0, skipped: 0, no_recipients: 0, duplicate: 0, errors: 0 };
+  let grandTotals = {
+    scanned: 0,
+    sent: 0,
+    skipped: 0,
+    no_recipients: 0,
+    duplicate: 0,
+    errors: 0,
+  };
 
   const orgEmails = new Set();
 
   const sectionProcessors = [
-    { name: "subscriptions", fn: processSubscriptions, typeKeys: ["subscription_alert_expired", "subscription_alert_expiring_soon"] },
-    { name: "customers", fn: processCustomers, typeKeys: ["customer_alert_high_debt", "customer_alert_credit_limit"] },
-    { name: "maintenance", fn: processMaintenance, typeKeys: ["maintenance_alert_overdue", "maintenance_alert_urgent"] },
-    { name: "rentals", fn: processRentals, typeKeys: ["rental_alert_expired", "rental_alert_expiring_soon"] },
-    { name: "expenses", fn: processExpenses, typeKeys: ["expenses_alert_pending"] },
+    {
+      name: "subscriptions",
+      fn: processSubscriptions,
+      typeKeys: [
+        "subscription_alert_expired",
+        "subscription_alert_expiring_soon",
+      ],
+    },
+    {
+      name: "customers",
+      fn: processCustomers,
+      typeKeys: ["customer_alert_high_debt", "customer_alert_credit_limit"],
+    },
+    {
+      name: "maintenance",
+      fn: processMaintenance,
+      typeKeys: ["maintenance_alert_overdue", "maintenance_alert_urgent"],
+    },
+    {
+      name: "rentals",
+      fn: processRentals,
+      typeKeys: ["rental_alert_expired", "rental_alert_expiring_soon"],
+    },
+    {
+      name: "expenses",
+      fn: processExpenses,
+      typeKeys: ["expenses_alert_pending"],
+    },
   ];
 
   for (const section of sectionProcessors) {
@@ -461,7 +858,14 @@ async function run() {
   for (const orgEmail of orgEmails) {
     await sleep(5000);
     const { users, settingsById } = await readUsersAndSettings(db, orgEmail);
-    const totals = { scanned: 0, sent: 0, skipped: 0, no_recipients: 0, duplicate: 0, errors: 0 };
+    const totals = {
+      scanned: 0,
+      sent: 0,
+      skipped: 0,
+      no_recipients: 0,
+      duplicate: 0,
+      errors: 0,
+    };
 
     for (const section of sectionProcessors) {
       await section.fn(db, orgEmail, users, settingsById, apiKey, totals);

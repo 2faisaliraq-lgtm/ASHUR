@@ -5773,7 +5773,6 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         warningDaysRaw === undefined || warningDaysRaw === null
           ? [1, 2, 3]
           : parseWarningDays(warningDaysRaw);
-      const personalWarningDaysById = new Map();
       const expirationEnabled = isSettingEnabled(
         subscriptionSettings,
         "subscriptionAlertRenewalEnabled",
@@ -5847,13 +5846,18 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           }
         }
         if (playerIds.size === 0) continue;
+        const userWarningDays = readPersonalWarningDays(
+          userSettings,
+          warningDays,
+        );
+        const expiringEnabled = isNotificationSettingEnabled(
+          userSettings,
+          "subscription_alert_expiring_soon",
+        );
         eligibleUsersById.set(userDoc.id, {
           playerIds,
-          warningDays: readPersonalWarningDays(userSettings, warningDays),
-          expiringEnabled: isNotificationSettingEnabled(
-            userSettings,
-            "subscription_alert_expiring_soon",
-          ),
+          warningDays: userWarningDays,
+          expiringEnabled,
         });
         if (
           expiredEnabled &&
@@ -5865,18 +5869,10 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           for (const playerId of playerIds) expiredRecipients.add(playerId);
         }
 
-        if (
-          !expirationEnabled ||
-          !isNotificationSettingEnabled(
-            userSettings,
-            "subscription_alert_expiring_soon",
-          )
-        ) {
+        if (!expirationEnabled || !expiringEnabled) {
           continue;
         }
 
-        const userWarningDays =
-          eligibleUsersById.get(userDoc.id)?.warningDays || warningDays;
         if (userWarningDays.length === 0) continue;
         for (const day of userWarningDays) {
           if (!expiringRecipientsByDay.has(day)) {
@@ -5896,6 +5892,19 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         .collection("subscriptions")
         .get();
       const schedules = [];
+      const expiredReminderRefByKey = new Map();
+      const expiringReminderRefByKey = new Map();
+      const currentUserSettingsById = new Map();
+      for (const userDoc of usersSnapshot.docs) {
+        const userSettingsDoc = await userDoc.ref
+          .collection("notification_settings")
+          .doc("settings")
+          .get();
+        currentUserSettingsById.set(
+          userDoc.id,
+          userSettingsDoc.exists ? userSettingsDoc.data() || {} : {},
+        );
+      }
       const subscriptionSetting = (key, fallback) => {
         const rawValue = subscriptionSettings[key];
         if (rawValue === undefined || rawValue === null) return fallback;
@@ -5903,14 +5912,6 @@ exports.sendDailySubscriptionExpiryNotifications = functions
       };
       for (const subscriptionDoc of subscriptionSnapshot.docs) {
         const subscription = subscriptionDoc.data();
-        const matchingRecipients = new Set();
-        for (const playerId of expiredRecipients) {
-          matchingRecipients.add(playerId);
-        }
-        for (const dayRecipients of expiringRecipientsByDay.values()) {
-          for (const playerId of dayRecipients)
-            matchingRecipients.add(playerId);
-        }
         if (
           subscription.status !== "active" &&
           subscription.status !== "expired"
@@ -5934,6 +5935,7 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           expiredRecipients.size > 0
         ) {
           const key = `subscription_expired_${subscriptionDoc.id}_${endDay}`;
+          expiredReminderRefByKey.set(key, subscriptionDoc.ref);
           const customerName = subscription.customerName || "المشترك";
           schedules.push({
             key,
@@ -5953,8 +5955,35 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           const recipientsForDay = expiringRecipientsByDay.get(daysRemaining);
           if (!recipientsForDay || recipientsForDay.size === 0) continue;
           const personalizedRecipients = new Set();
-          for (const eligibleUser of eligibleUsersById.values()) {
-            if (!eligibleUser.warningDays.includes(daysRemaining)) continue;
+          for (const [userId, eligibleUser] of eligibleUsersById.entries()) {
+            if (
+              !eligibleUser.expiringEnabled ||
+              !eligibleUser.warningDays.includes(daysRemaining)
+            ) {
+              continue;
+            }
+            const userSettings = currentUserSettingsById.get(userId) || {};
+            if (
+              !isNotificationSettingEnabled(
+                userSettings,
+                "enableNotifications",
+              ) ||
+              !isNotificationSettingEnabled(
+                userSettings,
+                "enablePushNotifications",
+              ) ||
+              !isNotificationSettingEnabled(
+                userSettings,
+                "subscription_alert_expiring_soon",
+              )
+            ) {
+              continue;
+            }
+            const currentUserDays = readPersonalWarningDays(
+              userSettings,
+              warningDays,
+            );
+            if (!currentUserDays.includes(daysRemaining)) continue;
             for (const playerId of eligibleUser.playerIds) {
               if (recipientsForDay.has(playerId)) {
                 personalizedRecipients.add(playerId);
@@ -5963,6 +5992,7 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           }
           if (personalizedRecipients.size === 0) continue;
           const key = `subscription_expiring_${subscriptionDoc.id}_${endDay}_${daysRemaining}`;
+          expiringReminderRefByKey.set(key, subscriptionDoc.ref);
           schedules.push({
             key,
             recipients: [...personalizedRecipients],
@@ -5980,6 +6010,104 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           .doc("system")
           .collection("notificationSchedules")
           .doc(reminder.key);
+        const sourceRef =
+          reminder.type === "subscription_expired"
+            ? expiredReminderRefByKey.get(reminder.key)
+            : expiringReminderRefByKey.get(reminder.key);
+        if (!sourceRef) continue;
+        const sourceSnapshot = await sourceRef.get();
+        if (!sourceSnapshot.exists) continue;
+        const currentSubscription = sourceSnapshot.data() || {};
+        if (
+          (reminder.type === "subscription_expiring" &&
+            currentSubscription.status !== "active") ||
+          (reminder.type === "subscription_expired" &&
+            currentSubscription.status !== "expired" &&
+            baghdadDayNumber(
+              toDate(currentSubscription.endDate) || new Date(),
+            ) >= baghdadDayNumber(new Date()))
+        ) {
+          continue;
+        }
+        const currentSettingsSnapshot = await db
+          .collection(organizationEmail)
+          .doc("settings")
+          .collection("settings")
+          .get();
+        const currentSubscriptionSettings = {};
+        for (const settingDoc of currentSettingsSnapshot.docs) {
+          const setting = settingDoc.data();
+          if (setting.category === "subscriptions" && setting.key) {
+            currentSubscriptionSettings[setting.key] = setting.value;
+          }
+        }
+        if (
+          !asBool(
+            currentSubscriptionSettings.subscriptionAlertsEnabled,
+            true,
+          ) ||
+          !asBool(
+            currentSubscriptionSettings.subscriptionAlertPushEnabled,
+            true,
+          ) ||
+          (reminder.type === "subscription_expiring" &&
+            !asBool(
+              currentSubscriptionSettings.subscriptionAlertRenewalEnabled,
+              true,
+            )) ||
+          (reminder.type === "subscription_expired" &&
+            !asBool(
+              currentSubscriptionSettings.subscriptionAlertExpiredEnabled,
+              true,
+            ))
+        ) {
+          continue;
+        }
+        const currentWarningDays = parseWarningDays(
+          currentSubscriptionSettings.subscriptionWarningDays,
+        );
+        if (reminder.type === "subscription_expiring") {
+          const currentDaysRemaining =
+            baghdadDayNumber(
+              toDate(currentSubscription.endDate) || new Date(),
+            ) - baghdadDayNumber(new Date());
+          const currentPersonalRecipients = new Set();
+          for (const [userId, eligibleUser] of eligibleUsersById.entries()) {
+            const currentUserSettings =
+              currentUserSettingsById.get(userId) || {};
+            if (
+              !isNotificationSettingEnabled(
+                currentUserSettings,
+                "enableNotifications",
+              ) ||
+              !isNotificationSettingEnabled(
+                currentUserSettings,
+                "enablePushNotifications",
+              ) ||
+              !isNotificationSettingEnabled(
+                currentUserSettings,
+                "subscription_alert_expiring_soon",
+              )
+            ) {
+              continue;
+            }
+            const currentUserDays = readPersonalWarningDays(
+              currentUserSettings,
+              currentWarningDays,
+            );
+            if (!currentUserDays.includes(currentDaysRemaining)) continue;
+            for (const playerId of eligibleUser.playerIds) {
+              currentPersonalRecipients.add(playerId);
+            }
+          }
+          if (
+            currentDaysRemaining !== daysRemaining ||
+            !currentPersonalRecipients.size
+          ) {
+            continue;
+          }
+          reminder.recipients = [...currentPersonalRecipients];
+        }
         const existing = await scheduleRef.get();
         if (existing.exists) continue;
         const ids = reminder.recipients;

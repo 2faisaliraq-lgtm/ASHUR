@@ -51,6 +51,8 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
 
   // إعدادات الإشعارات (معطلة افتراضياً: false)
   bool _subscriptionAlertsEnabled = false;
+  bool _subscriptionAlertRenewalEnabled = true;
+  bool _subscriptionAlertExpiredEnabled = true;
   bool _enableEmailNotifications = true;
   bool _enableSMSNotifications = false;
   bool _sendWelcomeEmails = true;
@@ -97,6 +99,10 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       setState(() {
         _subscriptionAlertsEnabled =
             settings['subscriptionAlertsEnabled'] ?? false;
+        _subscriptionAlertRenewalEnabled =
+            settings['subscriptionAlertRenewalEnabled'] as bool? ?? true;
+        _subscriptionAlertExpiredEnabled =
+            settings['subscriptionAlertExpiredEnabled'] as bool? ?? true;
         _enableAutoRenewal = settings['enableAutoRenewal'] ?? true;
         _requirePaymentConfirmation =
             settings['requirePaymentConfirmation'] ?? true;
@@ -131,10 +137,11 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
                 userSettings['enablePushNotifications'] as bool? ?? true;
 
             // تفضيل المفتاح الخاص بالاشتراكات، مع دعم القيمة القديمة للترحيل.
-            final personalWarningDays =
-                userSettings['subscriptionWarningDays'] is List
-                ? userSettings['subscriptionWarningDays'] as List
-                : userSettings['warningDays'] as List?;
+            final personalWarningDays = _readWarningDaysSetting(
+              userSettings.containsKey('subscriptionWarningDays')
+                  ? userSettings['subscriptionWarningDays']
+                  : userSettings['warningDays'],
+            )?.toList();
             _warningDays
               ..clear()
               ..addAll(
@@ -199,6 +206,8 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
         'gracePeriodDays': _gracePeriodDays,
         'lateFeePercentage': _lateFeePercentage,
         'subscriptionAlertsEnabled': _subscriptionAlertsEnabled,
+        'subscriptionAlertRenewalEnabled': _subscriptionAlertRenewalEnabled,
+        'subscriptionAlertExpiredEnabled': _subscriptionAlertExpiredEnabled,
         'subscriptionWarningDays': _warningDays,
         'subscriptionAlertNewEnabled': _subscriptionAlertNewEnabled,
         'subscriptionAlertLocalEnabled': _subscriptionAlertLocalEnabled,
@@ -481,6 +490,8 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       _gracePeriodDays = 3;
       _lateFeePercentage = 5.0;
       _subscriptionAlertsEnabled = false;
+      _subscriptionAlertRenewalEnabled = true;
+      _subscriptionAlertExpiredEnabled = true;
       _enableEmailNotifications = true;
       _enableSMSNotifications = false;
       _sendWelcomeEmails = true;
@@ -763,6 +774,30 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
         ),
       ),
     );
+  }
+
+  List<int>? _readWarningDaysSetting(Object? value) {
+    if (value is List) {
+      return value
+          .map((day) => int.tryParse(day.toString()) ?? 0)
+          .where((day) => day > 0)
+          .toSet()
+          .toList()
+        ..sort();
+    }
+    if (value is! String) return null;
+    final normalized = value.trim();
+    if (normalized.isEmpty) return <int>[];
+    final unwrapped = normalized.startsWith('[') && normalized.endsWith(']')
+        ? normalized.substring(1, normalized.length - 1)
+        : normalized;
+    return unwrapped
+        .split(',')
+        .map((day) => int.tryParse(day.trim()) ?? 0)
+        .where((day) => day > 0)
+        .toSet()
+        .toList()
+      ..sort();
   }
 
   Widget _buildDaysDropdownTile() {

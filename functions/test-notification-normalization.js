@@ -1,4 +1,6 @@
 const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
 const {
   normalizeOrganizationEmail,
   getRecipientPlayerIds,
@@ -105,6 +107,35 @@ assert.strictEqual(canPerformActingNotificationAction(
 ), true);
 assert.strictEqual(isSettingEnabled({ toggle: "false" }, "toggle", true), false);
 assert.strictEqual(isSettingEnabled({}, "missing", true), true);
+
+// Keep the client-side alert gates aligned with the deployed server mapping.
+const clientAlertPreferenceKeys = {
+  invoice_overdue: "invoiceAlertOverdueEnabled",
+  invoice_unpaid: "invoiceAlertUnpaidEnabled",
+  customer_credit_limit: "customerAlertCreditLimitEnabled",
+  customer_high_debt: "customerAlertOverdueCreditEnabled",
+  inventory_out_of_stock: "inventoryAlertOutOfStockEnabled",
+  inventory_low_stock: "inventoryAlertLowStockEnabled",
+  maintenance_urgent: "maintenanceAlertUpcomingEnabled",
+  maintenance_overdue: "maintenanceAlertOverdueEnabled",
+  rental_expired: "rentalAlertOverdueEnabled",
+  rental_expiring_soon: "rentalAlertExpiringEnabled",
+  expense_pending: "expenses_alert_pending",
+};
+const functionSource = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+const preferenceMapMatch = functionSource.match(
+  /const typePreferenceKey = \{([\s\S]*?)\n    \};/,
+);
+assert(preferenceMapMatch, "Server alert preference mapping must exist");
+const serverAlertPreferenceKeys = Object.fromEntries(
+  [...preferenceMapMatch[1].matchAll(/(\w+): "([^"]+)"/g)].map((match) => [
+    match[1],
+    match[2],
+  ]),
+);
+for (const [type, key] of Object.entries(clientAlertPreferenceKeys)) {
+  assert.strictEqual(serverAlertPreferenceKeys[type], key, `${type} preference mapping`);
+}
 console.log("Permission resolution and settings parsing checks passed.");
 
 const activeOnlyRecipients = getRecipientPlayerIds([

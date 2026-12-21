@@ -169,20 +169,19 @@ class SectionNotificationSupport {
     String notificationType, {
     bool checkUserMaster = true,
   }) async {
-    final user = FirebaseAuth.instance.currentUser;
     final effectiveUid = await _effectiveUserId();
-    if (effectiveUid != null) {
-      final settings = await _effectiveUserSettings(effectiveUid);
-      final notificationsEnabled =
-          settings['enableNotifications'] as bool? ?? false;
-      if (checkUserMaster && !notificationsEnabled) return false;
-      final pushEnabled = settings['enablePushNotifications'] as bool? ?? false;
-      if (checkUserMaster && !pushEnabled) return false;
-      final typeEnabled = settings[notificationType] as bool?;
-      if (typeEnabled == false) return false;
+    if (effectiveUid == null) return false;
+    final userSettings = await _effectiveUserSettings(effectiveUid);
+    if (checkUserMaster &&
+        (!(userSettings['enableNotifications'] as bool? ?? false) ||
+            !(userSettings['enablePushNotifications'] as bool? ?? false))) {
+      return false;
     }
+    final aliases = await SettingsService.notificationKeyAliases();
+    final mappedType = aliases[notificationType] ?? notificationType;
+    if (!(userSettings[mappedType] as bool? ?? false)) return false;
     if (!await isSectionEnabled(sectionKey)) return false;
-    return SettingsService.isNotificationTypeEnabled(notificationType);
+    return true;
   }
 
   static Future<bool> isSectionEnabled(
@@ -228,21 +227,8 @@ class SectionNotificationSupport {
 
   static Future<bool> _isOrganizationPushEnabled() async {
     final settings = await SettingsService.getNotificationSettings();
-    final organizationPushEnabled =
-        (settings['enableNotifications'] as bool? ?? false) &&
+    return (settings['enableNotifications'] as bool? ?? false) &&
         (settings['enablePushNotifications'] as bool? ?? false);
-    if (!organizationPushEnabled) return false;
-
-    final switchedUser = await SessionService.getSwitchedUser();
-    final switchedUid = switchedUser?['id']?.toString();
-    final userId = switchedUid?.isNotEmpty == true
-        ? switchedUid
-        : FirebaseAuth.instance.currentUser?.uid;
-    if (userId == null) return false;
-
-    final userSettings = await _effectiveUserSettings(userId);
-    return (userSettings['enableNotifications'] as bool? ?? false) &&
-        (userSettings['enablePushNotifications'] as bool? ?? false);
   }
 
   static Future<void> clearSectionNotifications(String sectionKey) async {

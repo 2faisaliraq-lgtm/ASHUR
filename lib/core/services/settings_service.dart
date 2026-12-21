@@ -530,7 +530,8 @@ class SettingsService {
       'defaultSubscriptionPlan': settings['defaultSubscriptionPlan'] ?? 'مخصص',
       'subscriptionAlertsEnabled':
           settings['subscriptionAlertsEnabled'] ?? true,
-      'subscriptionWarningDays': settings['subscriptionWarningDays'] is List ||
+      'subscriptionWarningDays':
+          settings['subscriptionWarningDays'] is List ||
               settings['subscriptionWarningDays'] is String
           ? settings['subscriptionWarningDays']
           : const [1, 2, 3],
@@ -671,14 +672,16 @@ class SettingsService {
   }
 
   static Future<Map<String, dynamic>> getNotificationSettings() async {
-    // ⚠️ للمبرمجين المستقبليين:
-    // جميع الإشعارات الشخصية معطلة افتراضياً (enableNotifications = false,
-    // enablePushNotifications = false، وجميع إعدادات pushOn* = false).
-    // إذا احتاج المستخدم تفعيل أي نوع إشعار يقوم بتفعيله بنفسه من شاشة الإعدادات.
-    // لا تُغيّر القيم الافتراضية هنا إلى true إلا إذا تغير متطلبات المنتج.
+    // Organization-wide delivery switches are managed in system settings.
+    // Individual notification preferences remain under the notifications
+    // category and per-user notification_settings document.
     final settings = await _getSettingsByCategory('notifications');
+    final systemSettings = await _getSettingsByCategory('system');
     return {
-      'enableNotifications': settings['enableNotifications'] ?? false,
+      'enableNotifications':
+          settings['enableNotifications'] ??
+          systemSettings['enableNotifications'] ??
+          false,
       'enableSound': settings['enableSound'] ?? true,
       'enableVibration': settings['enableVibration'] ?? true,
       'notificationSound': settings['notificationSound'] ?? 'Default',
@@ -693,7 +696,10 @@ class SettingsService {
       'smsOnPaymentReceived': settings['smsOnPaymentReceived'] ?? false,
       'smsOnInvoiceDue': settings['smsOnInvoiceDue'] ?? false,
       'smsOnSystemAlert': settings['smsOnSystemAlert'] ?? false,
-      'enablePushNotifications': settings['enablePushNotifications'] ?? false,
+      'enablePushNotifications':
+          settings['enablePushNotifications'] ??
+          systemSettings['enablePushNotifications'] ??
+          false,
       'pushOnNewInvoice': settings['pushOnNewInvoice'] ?? false,
       'pushOnPaymentReceived': settings['pushOnPaymentReceived'] ?? false,
       'pushOnLowStock': settings['pushOnLowStock'] ?? false,
@@ -735,7 +741,7 @@ class SettingsService {
     await _saveSettingsByCategory('notifications', settings);
   }
 
-  static Future<Map<String, String>> _notificationKeyAliases() async {
+  static Future<Map<String, String>> notificationKeyAliases() async {
     return {
       'pushOnSubscriptionNew': 'subscription_notify_new',
       'pushOnSubscriptionUpdated': 'subscription_notify_updated',
@@ -823,7 +829,7 @@ class SettingsService {
 
       final settings = await getUserNotificationSettings(user.uid);
 
-      final aliases = await _notificationKeyAliases();
+      final aliases = await notificationKeyAliases();
       final mappedKey = aliases[key] ?? key;
       return settings[mappedKey] as bool? ?? defaultValue;
     } on Exception catch (_) {

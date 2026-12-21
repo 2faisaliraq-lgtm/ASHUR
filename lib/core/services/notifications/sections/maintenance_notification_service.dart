@@ -1,9 +1,8 @@
 import 'package:ashur/features/maintenance/domain/entities/maintenance_request_entity.dart';
 
+import '../../settings_service.dart';
 import '../push_notification_service.dart';
 import '../section_badge_service.dart';
-import '../section_notification_service.dart';
-import '../../settings_service.dart';
 import 'section_notification_support.dart';
 
 class MaintenanceNotificationService {
@@ -53,6 +52,7 @@ class MaintenanceNotificationService {
         message: overdue
             ? 'طلب الصيانة "${request.title}" للعميل ${request.customerName} متأخر عن موعده المجدول'
             : 'طلب الصيانة "${request.title}" للعميل ${request.customerName} بحالة عاجلة وبحاجة للمتابعة',
+        payload: request.id,
         notificationId: SectionNotificationSupport.generateId(
           request.id,
           'maint_$overdue',
@@ -79,6 +79,7 @@ class MaintenanceNotificationService {
       title: '🛠️ طلب صيانة جديد',
       message:
           'تم تسجيل طلب صيانة جديد "${request.title}" للعميل ${request.customerName}',
+      payload: request.id,
       notificationId: SectionNotificationSupport.generateId(
         request.id,
         'new_maint',
@@ -98,6 +99,7 @@ class MaintenanceNotificationService {
       title: '✅ اكتمال صيانة',
       message:
           'اكتملت أعمال الصيانة لطلب "${request.title}" للعميل ${request.customerName} وجاهز للتسليم',
+      payload: request.id,
       notificationId: SectionNotificationSupport.generateId(
         request.id,
         'comp_maint',
@@ -113,13 +115,7 @@ class MaintenanceNotificationService {
     required String actorEmail,
     required Map<String, dynamic> data,
   }) async {
-    final isSectionEnabled =
-        await SectionNotificationService.isSectionNotificationsEnabled(
-          'maintenance',
-        );
-    if (!isSectionEnabled) return;
-    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
-    if (!isTypeEnabled) return;
+    // Recipient-specific section and type preferences are checked server-side.
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
       title: title,
@@ -141,7 +137,11 @@ class MaintenanceNotificationService {
           'تم تسجيل طلب صيانة جديد "${request.title}" للعميل ${request.customerName}',
       type: 'maintenance_notify_new',
       actorEmail: actorEmail,
-      data: {'requestId': request.id},
+      data: {
+        'requestId': request.id,
+        'request_id': request.id,
+        'maintenance_id': request.id,
+      },
     );
   }
 
@@ -156,7 +156,7 @@ class MaintenanceNotificationService {
           'تم إنشاء طلب صيانة جديد: ${request.title} - ${request.equipmentName}',
       type: 'maintenance_created',
       actorEmail: actorEmail,
-      data: {'maintenanceId': request.id},
+      data: {'maintenanceId': request.id, 'maintenance_id': request.id},
     );
   }
 
@@ -171,7 +171,7 @@ class MaintenanceNotificationService {
           'تم تحديث طلب صيانة الجهاز ${request.equipmentName} - الحالة: ${request.status}',
       type: 'maintenance_updated',
       actorEmail: actorEmail,
-      data: {'maintenanceId': request.id},
+      data: {'maintenanceId': request.id, 'maintenance_id': request.id},
     );
   }
 
@@ -186,7 +186,7 @@ class MaintenanceNotificationService {
       body: 'تم حذف طلب صيانة من النظام',
       type: 'maintenance_deleted',
       actorEmail: actorEmail,
-      data: {'maintenanceId': maintenanceId},
+      data: {'maintenanceId': maintenanceId, 'maintenance_id': maintenanceId},
     );
   }
 }

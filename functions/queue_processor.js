@@ -78,10 +78,13 @@ function eligiblePlayerIds(users, userSettingsById, typeKey) {
     const data = user.data || {};
     if (data.isActive === false || data.notificationEnabled === false) continue;
     const settings = userSettingsById.get(user.id) || {};
-    if (!asBool(settings.enableNotifications, true) || !asBool(settings.enablePushNotifications, true)) continue;
+    // ⚠️ الإصلاح: الإشعارات الشخصية معطلة افتراضياً (false) — لا تُعامل
+    // إعدادات غير موجودة على أنها مفعلة. كان القيمة الافتراضية true
+    // تسبب إرسال الإشعارات للمستخدمين الذين عطّلوها أو لم يفعلوها أبداً.
+    if (!asBool(settings.enableNotifications, false) || !asBool(settings.enablePushNotifications, false)) continue;
     const preferenceKey = notificationPreferenceAliases[typeKey] || typeKey;
-    const preferredValue = settings[typeKey] ?? settings[preferenceKey];
-    if (preferredValue !== undefined && !asBool(preferredValue, true)) continue;
+    const preferredValue = settings[preferenceKey] ?? settings[typeKey];
+    if (preferredValue !== undefined && !asBool(preferredValue, false)) continue;
     const single = data.oneSignalPlayerId;
     if (typeof single === "string" && single.trim()) ids.add(single.trim());
     if (Array.isArray(data.oneSignalPlayerIds)) {

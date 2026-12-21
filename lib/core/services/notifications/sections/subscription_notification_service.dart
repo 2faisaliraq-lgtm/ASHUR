@@ -7,7 +7,6 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../session_service.dart';
 import '../../settings_service.dart';
 import '../push_notification_service.dart';
-import '../section_notification_service.dart';
 import 'section_notification_support.dart';
 
 class SubscriptionNotificationService {
@@ -102,12 +101,10 @@ class SubscriptionNotificationService {
           ? userSettings['subscriptionWarningDays']
           : userSettings['warningDays'],
     );
-    final configuredWarningDays = _readWarningDaysSetting(
-      settings['subscriptionWarningDays'],
-    ) ??
+    final configuredWarningDays =
+        _readWarningDaysSetting(settings['subscriptionWarningDays']) ??
         <int>{1, 2, 3};
     final warningDays = personalWarningDays ?? configuredWarningDays;
-
 
     if (!(settings['subscriptionAlertsEnabled'] as bool? ?? false) ||
         !(settings['subscriptionAlertRenewalEnabled'] as bool? ?? false) ||
@@ -134,7 +131,6 @@ class SubscriptionNotificationService {
       ...?SettingsService.getStringList(userKey),
     };
 
-
     for (final subscription in subscriptions) {
       if (subscription.status == 'cancelled' ||
           subscription.status == 'suspended' ||
@@ -142,7 +138,12 @@ class SubscriptionNotificationService {
         await _cancelScheduledNotifications(subscription.id);
         continue;
       }
-      final endDate = _normalizeDate(subscription.endDate);
+      // ✅ استخدام لحظة الانتهاء الكاملة (بالساعة والدقيقة) بدل تاريخ
+      // منتصف الليل، حتى تُحسب الأيام المتبقية والتذكيرات بالساعة
+      // الدقيقة المطابقة وقت الانش/الانتهاء الفعلي.
+      final endDate = subscription.endDate.isUtc
+          ? subscription.endDate.toLocal()
+          : subscription.endDate;
       final daysUntilEnd = endDate.difference(today).inDays;
       final subscriptionIsExpired =
           subscription.status == 'expired' || subscription.isExpired;
@@ -177,23 +178,18 @@ class SubscriptionNotificationService {
         continue;
       }
 
-      final alertHour = settings['subscriptionDefaultHour'] as int? ?? 9;
-      final alertMinute = settings['subscriptionDefaultMinute'] as int? ?? 0;
-
-
+      // ✅ التذكيرات تُجدول لحظة دقيقة مقابل لحظة الانتهاء نفسها:
+      // scheduledAt = وقت الانتهاء - أيام التحذير (نفس الساعة والدقيقة)،
+      // بدلاً من اعتماد "وقت الاشتراك الافتراضي" الثابت.
       if (subscription.status != 'active') {
         await _cancelScheduledNotifications(subscription.id);
         continue;
       }
 
-
-
       await _reconcileScheduledNotifications(
         subscription,
         warningDays,
         daysUntilEnd,
-        alertHour,
-        alertMinute,
         shown,
       );
       final idsKey = await _scheduledIdsKey(subscription.id);
@@ -203,16 +199,12 @@ class SubscriptionNotificationService {
       for (final daysBefore in warningDays) {
         final key =
             'expiring_${subscription.id}_${_dateKey(endDate)}_$daysBefore';
-        final scheduledAt = DateTime(
-          endDate.year,
-          endDate.month,
-          endDate.day,
-          alertHour,
-          alertMinute,
-        ).subtract(Duration(days: daysBefore));
+        // ✅ لحظة التذكير الدقيقة: وقت الانتهاء - أيام التحذير
+        // (نفس الساعة والدقيقة)، لا اعتماداً على وقت افتراضي ثابت.
+        final scheduledAt = endDate.subtract(Duration(days: daysBefore));
         final notificationId = _generateNotificationId(
           subscription.id,
-          '$key:$alertHour:$alertMinute',
+          '$key:${scheduledAt.millisecondsSinceEpoch}',
         );
         final notificationIdString = notificationId.toString();
         if (scheduledIds.contains(notificationIdString) ||
@@ -233,6 +225,7 @@ class SubscriptionNotificationService {
               title: 'اشتراك سينتهي قريباً',
               message:
                   'اشتراك ${subscription.customerName ?? 'المشترك'} سينتهي خلال $daysBefore يوم. يرجى مراجعة التجديد.',
+              payload: subscription.id,
               scheduledDate: scheduledAt.isAfter(DateTime.now())
                   ? scheduledAt
                   : DateTime.now().add(const Duration(seconds: 2)),
@@ -263,16 +256,18 @@ class SubscriptionNotificationService {
     SubscriptionEntity subscription,
     Set<int> warningDays,
     int daysUntilEnd,
-    int alertHour,
-    int alertMinute,
     Set<String> shown,
   ) async {
     final key = await _scheduledIdsKey(subscription.id);
     final scheduledIds = List<String>.from(
       SettingsService.getStringList(key) ?? const <String>[],
     );
-    final endDateKey = _dateKey(_normalizeDate(subscription.endDate));
-    final normalizedEndDate = _normalizeDate(subscription.endDate);
+    // ✅ لحظة الانتهاء الكاملة (بالساعة والدقيقة) هي المرجع نفسه
+    // المستخدم في جدولة التذكيرات، لضمان تطابق المفاتيح والمعرّفات.
+    final fullEndDate = subscription.endDate.isUtc
+        ? subscription.endDate.toLocal()
+        : subscription.endDate;
+    final endDateKey = _dateKey(fullEndDate);
     final validShownKeys = warningDays
         .map((day) => 'expiring_${subscription.id}_${endDateKey}_$day')
         .toSet();
@@ -283,13 +278,9 @@ class SubscriptionNotificationService {
     );
     final expectedIds = warningDays
         .where((daysBefore) {
-          final scheduledAt = DateTime(
-            normalizedEndDate.year,
-            normalizedEndDate.month,
-            normalizedEndDate.day,
-            alertHour,
-            alertMinute,
-          ).subtract(Duration(days: daysBefore));
+          final scheduledAt = fullEndDate.subtract(
+            Duration(days: daysBefore),
+          );
           return daysUntilEnd >= 0 &&
               (scheduledAt.isAfter(DateTime.now()) ||
                   daysUntilEnd == daysBefore);
@@ -297,7 +288,7 @@ class SubscriptionNotificationService {
         .map(
           (daysBefore) => _generateNotificationId(
             subscription.id,
-            'expiring_${subscription.id}_${endDateKey}_$daysBefore:$alertHour:$alertMinute',
+            'expiring_${subscription.id}_${endDateKey}_$daysBefore:${fullEndDate.subtract(Duration(days: daysBefore)).millisecondsSinceEpoch}',
           ).toString(),
         )
         .toSet();
@@ -394,11 +385,6 @@ class SubscriptionNotificationService {
         .toSet();
   }
 
-  static DateTime _normalizeDate(DateTime date) {
-    final local = date.isUtc ? date.toLocal() : date;
-    return DateTime(local.year, local.month, local.day);
-  }
-
   static String _dateKey(DateTime date) =>
       '${date.year}-${date.month}-${date.day}';
 
@@ -413,13 +399,7 @@ class SubscriptionNotificationService {
     required String actorEmail,
     required Map<String, dynamic> data,
   }) async {
-    final isSectionEnabled =
-        await SectionNotificationService.isSectionNotificationsEnabled(
-          'subscriptions',
-        );
-    if (!isSectionEnabled) return;
-    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
-    if (!isTypeEnabled) return;
+    // Recipient-specific section and type preferences are checked server-side.
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
       title: title,
@@ -441,7 +421,10 @@ class SubscriptionNotificationService {
           'تم إنشاء اشتراك جديد للعميل ${subscription.customerName} بخطة ${subscription.name}. البداية: ${subscription.startDate.toString()}، النهاية: ${subscription.endDate.toString()}',
       type: 'subscription_created',
       actorEmail: actorEmail,
-      data: {'subscriptionId': subscription.id},
+      data: {
+        'subscriptionId': subscription.id,
+        'subscription_id': subscription.id,
+      },
     );
   }
 
@@ -456,7 +439,10 @@ class SubscriptionNotificationService {
           'تم تحديث اشتراك العميل ${subscription.customerName}. البداية: ${subscription.startDate.toString()}، النهاية: ${subscription.endDate.toString()}',
       type: 'subscription_updated',
       actorEmail: actorEmail,
-      data: {'subscriptionId': subscription.id},
+      data: {
+        'subscriptionId': subscription.id,
+        'subscription_id': subscription.id,
+      },
     );
   }
 
@@ -471,7 +457,10 @@ class SubscriptionNotificationService {
           'تم تجديد اشتراك العميل ${subscription.customerName} بخطة ${subscription.name}. البداية: ${subscription.startDate.toString()}، النهاية: ${subscription.endDate.toString()}',
       type: 'subscription_renewed',
       actorEmail: actorEmail,
-      data: {'subscriptionId': subscription.id},
+      data: {
+        'subscriptionId': subscription.id,
+        'subscription_id': subscription.id,
+      },
     );
   }
 
@@ -486,7 +475,10 @@ class SubscriptionNotificationService {
       body: 'تم حذف اشتراك من النظام',
       type: 'subscription_deleted',
       actorEmail: actorEmail,
-      data: {'subscriptionId': subscriptionId},
+      data: {
+        'subscriptionId': subscriptionId,
+        'subscription_id': subscriptionId,
+      },
     );
   }
 }

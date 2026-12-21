@@ -17,6 +17,7 @@ import '../../core/services/role_request_settings_service.dart';
 import '../../core/services/session_service.dart';
 import '../../core/services/settings_service.dart';
 import '../../core/services/notifications/sections/subscription_notification_service.dart';
+import '../../core/services/notifications/push_notification_service.dart';
 import '../../core/services/notifications/notification_foreground_service.dart';
 import '../../core/services/notifications/one_signal_notification_service.dart';
 import '../../features/auth/auth_injection.dart';
@@ -101,7 +102,7 @@ class AppInitializer {
         _initFormattingService(),
         RoleRequestSettingsService.initialize(),
         _initFirebaseAppCheck(),
-        OneSignalNotificationService.initialize(),
+        PushNotificationService.initialize(),
         NotificationForegroundService.initialize(),
       ]);
     } on Exception catch (_) {

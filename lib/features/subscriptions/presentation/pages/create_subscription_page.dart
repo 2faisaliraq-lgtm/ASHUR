@@ -482,13 +482,10 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
   @override
   void initState() {
     super.initState();
-    _startDate = DateTime(
-      _createdAt.year,
-      _createdAt.month,
-      _createdAt.day,
-      _defaultSubscriptionHour,
-      _defaultSubscriptionMinute,
-    );
+    // ✅ وقت البداية الافتراضي هو الوقت الحالي بالضبط (ساعة ودقيقة)،
+    // وليس الساعة صفر. إعداد "وقت الاشتراك الافتراضي" يُستخدم فقط
+    // عند اختيار المستخدم يدوياً لتاريخ البداية (قيمة ابتدائية للمنتقي).
+    _startDate = _createdAt;
     _calculateDates();
     _nameController.addListener(_onNameChanged);
     _customDaysController.addListener(() {
@@ -592,6 +589,9 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
   }
 
   Future<void> _loadDefaultSubscriptionTime() async {
+    // ⚠️ لم يعد هذا الإعداد يُفرض على وقت البداية الافتراضي؛ البداية هي
+    // الوقت الحالي بالضبط (انظر initState). الوقت الافتراضي يُستخدم فقط
+    // كقيمة ابتدائية عند اختيار المستخدم لتاريخ البداية يدوياً.
     try {
       final settings = await SettingsService.getSubscriptionSettings();
       if (mounted) {
@@ -599,16 +599,6 @@ class _CreateSubscriptionPageState extends State<CreateSubscriptionPage>
           _defaultSubscriptionHour = settings['subscriptionDefaultHour'] ?? 0;
           _defaultSubscriptionMinute =
               settings['subscriptionDefaultMinute'] ?? 0;
-          if (!_isStartDateManual && _startDate != null) {
-            _startDate = DateTime(
-              _startDate!.year,
-              _startDate!.month,
-              _startDate!.day,
-              _defaultSubscriptionHour,
-              _defaultSubscriptionMinute,
-            );
-            _calculateDates();
-          }
         });
       }
     } on Exception {

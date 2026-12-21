@@ -2,7 +2,6 @@ import 'package:ashur/features/expenses/domain/entities/expense_entity.dart';
 
 import '../push_notification_service.dart';
 import '../section_badge_service.dart';
-import '../section_notification_service.dart';
 import '../../settings_service.dart';
 import 'section_notification_support.dart';
 
@@ -36,6 +35,7 @@ class ExpenseNotificationService {
         title: '💰 تنبيه مصروفات معلقة',
         message:
             'المصروف "${expense.title}" بمبلغ ${expense.amount.toStringAsFixed(0)} د.ع بانتظار المراجعة والاعتماد',
+        payload: expense.id,
         notificationId: SectionNotificationSupport.generateId(
           expense.id,
           'exp',
@@ -61,6 +61,7 @@ class ExpenseNotificationService {
       title: '💵 تسجيل سند صرف',
       message:
           'تم تسجيل مصروف جديد "${expense.title}" بمبلغ ${expense.amount.toStringAsFixed(0)} د.ع',
+      payload: expense.id,
       notificationId: SectionNotificationSupport.generateId(
         expense.id,
         'new_exp',
@@ -76,13 +77,7 @@ class ExpenseNotificationService {
     required String actorEmail,
     required Map<String, dynamic> data,
   }) async {
-    final isSectionEnabled =
-        await SectionNotificationService.isSectionNotificationsEnabled(
-          'expenses',
-        );
-    if (!isSectionEnabled) return;
-    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
-    if (!isTypeEnabled) return;
+    // Recipient-specific section and type preferences are checked server-side.
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
       title: title,
@@ -104,7 +99,7 @@ class ExpenseNotificationService {
           'تم تسجيل مصروف جديد "${expense.title}" بمبلغ ${expense.amount.toStringAsFixed(0)} د.ع',
       type: 'expenses_notify_new',
       actorEmail: actorEmail,
-      data: {'expenseId': expense.id},
+      data: {'expenseId': expense.id, 'expense_id': expense.id},
     );
   }
 

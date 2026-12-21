@@ -118,12 +118,20 @@ async function getOrganizationNotificationSettings(organizationEmail) {
   return byCategory;
 }
 
+// ✅ حساب اللحظة التي يجب إرسال تذكير "قرب الانتهاء" عندها بالساعة والدقيقة:
+// وقت الانتهاء نفسه مطروحاً منه أيام التحذير (مثال: انتهاء 15-3 الساعة
+// 14:30 وتحذير قبل 3 أيام → التذكير 12-3 الساعة 14:30).
+function momentOfDayMinusDays(endDate, days) {
+  return new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
+}
+
 async function sendScheduledOrganizationPush({
   organizationEmail,
   recipients,
   title,
   body,
   type,
+  data = {},
 }) {
   const restApiKey = process.env.ONESIGNAL_REST_API_KEY;
   if (!restApiKey) throw new Error("ONESIGNAL_REST_API_KEY is not configured");
@@ -142,7 +150,7 @@ async function sendScheduledOrganizationPush({
         target_channel: "push",
         headings: { en: title, ar: title },
         contents: { en: body, ar: body },
-        data: { type },
+        data: { ...data, type },
         android_sound: "default",
         android_priority: 10,
       }),
@@ -218,6 +226,7 @@ const onSubscriptionWrittenSendPush = functions
     const body = isCreated
       ? `تم إنشاء اشتراك جديد للعميل ${customerName} بخطة ${after.name || ""}.`
       : `تم تجديد اشتراك العميل ${customerName} بخطة ${after.name || ""}.`;
+    const subscriptionId = context.params.subscriptionId;
     const eventKey = isCreated
       ? "created"
       : String(
@@ -237,6 +246,7 @@ const onSubscriptionWrittenSendPush = functions
         title,
         body,
         type: isCreated ? "subscription_created" : "subscription_renewed",
+        data: { subscription_id: subscriptionId },
       });
       transaction.set(dedupeRef, {
         sentAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -4775,6 +4785,18 @@ exports.sendSelfOneSignalNotification = functions
     const notificationId = Number.isInteger(data?.notificationId)
       ? data.notificationId
       : null;
+    const additionalData = {};
+    if (data?.data && typeof data.data === "object" && !Array.isArray(data.data)) {
+      for (const [key, value] of Object.entries(data.data).slice(0, 30)) {
+        if (
+          typeof value === "string" &&
+          key.length <= 100 &&
+          value.length <= 500
+        ) {
+          additionalData[key] = value;
+        }
+      }
+    }
     if (
       !title ||
       title.length > 120 ||
@@ -4869,6 +4891,7 @@ exports.sendSelfOneSignalNotification = functions
       headings: { en: title, ar: title },
       contents: { en: body, ar: body },
       data: {
+        ...additionalData,
         type: notificationType,
         ...(notificationId === null
           ? {}
@@ -5402,7 +5425,10 @@ exports.sendOrganizationNotification = functions
       subscription_alert_expired: "subscription_alert_expired",
       subscription_alert_expiring_soon: "subscription_alert_expiring_soon",
     };
-    const notificationSettings = settingsByCategory.notifications || {};
+    const notificationSettings = {
+      ...(settingsByCategory.system || {}),
+      ...(settingsByCategory.notifications || {}),
+    };
     if (isSystemSubscriptionAlert) {
       const subscriptionSettings = settingsByCategory.subscriptions || {};
       const isEnabled =
@@ -5596,17 +5622,26 @@ exports.sendOrganizationNotification = functions
     const notificationPreferenceKey = typePreferenceKey[type];
     const isPersonalizableSystemAlert =
       isSystemAlert && !isSystemSubscriptionAlert && !isScheduledSystemAlert;
+    // ⚠️ الإصلاح: الإشعارات المجدولة (isSystemAlert) تُرسل مباشرة إلى
+    // جميع الأجهزة المسجلة دون التحقق من إعدادات المستخدم الشخصية.
+    // كان ذلك يوصل الإشعارات حتى لمستخدمين عطّلوا الإشعارات. الآن
+    // يُستثنى أي مستخدم عُطّلت إعداداته الشخصية دائماً، مع الحفاظ على
+    // تجاوز تفضيل النوع المحدد للتنبيهات المجدولة من النظام.
     const optedOutUserIds = new Set(
       allUsers
         .filter((user, index) => {
           const userSettings = userSettingsSnapshots[index].exists
             ? userSettingsSnapshots[index].data() || {}
             : {};
-          return (
-            (!isSystemAlert && user.id === authenticatedUserDoc.id) ||
+          if (
             user.data.notificationEnabled === false ||
             !isSettingEnabled(userSettings, "enableNotifications", false) ||
-            !isSettingEnabled(userSettings, "enablePushNotifications", false) ||
+            !isSettingEnabled(userSettings, "enablePushNotifications", false)
+          ) {
+            return true;
+          }
+          return (
+            (!isSystemAlert && user.id === authenticatedUserDoc.id) ||
             (notificationPreferenceKey &&
               isPersonalizableSystemAlert &&
               !isSettingEnabled(userSettings, notificationPreferenceKey, true))
@@ -5803,7 +5838,6 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         continue;
       }
 
-      const expiringRecipientsByDay = new Map();
       const expiredRecipients = new Set();
       const eligibleUsersById = new Map();
       const usersSnapshot = await db
@@ -5868,21 +5902,8 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         ) {
           for (const playerId of playerIds) expiredRecipients.add(playerId);
         }
-
-        if (!expirationEnabled || !expiringEnabled) {
-          continue;
-        }
-
-        if (userWarningDays.length === 0) continue;
-        for (const day of userWarningDays) {
-          if (!expiringRecipientsByDay.has(day)) {
-            expiringRecipientsByDay.set(day, new Set());
-          }
-          const dayRecipients = expiringRecipientsByDay.get(day);
-          for (const playerId of playerIds) dayRecipients.add(playerId);
-        }
       }
-      if (expiredRecipients.size === 0 && expiringRecipientsByDay.size === 0) {
+      if (expiredRecipients.size === 0 && eligibleUsersById.size === 0) {
         continue;
       }
 
@@ -5922,46 +5943,52 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           ? subscription.endDate.toDate()
           : new Date(subscription.endDate);
         if (!Number.isFinite(rawEndDate.getTime())) continue;
-        const endDay = baghdadDayNumber(rawEndDate);
-        const daysRemaining = endDay - baghdadDayNumber(now);
-        const isExpired =
-          subscription.status === "expired" || daysRemaining < 0;
+        // ✅ الحساب بالساعة والدقيقة: الاشتراك لا يُعتبر منتهياً إلا بعد
+        // بلوغ لحظة الاستحقاق نفسها (endDate الكامل بالساعة)، والتنبيهات
+        // تُجدول في لحظة دقيقة مقابل لحظة الانتهاء (وليس حسب اليوم فقط).
+        const msRemaining = rawEndDate.getTime() - now.getTime();
         if (
-          isExpired &&
           subscriptionSetting(
             "subscriptionAlertExpiredEnabled",
             expiredEnabled,
           ) &&
-          expiredRecipients.size > 0
+          expiredRecipients.size > 0 &&
+          subscription.status !== "cancelled" &&
+          subscription.status !== "suspended"
         ) {
-          const key = `subscription_expired_${subscriptionDoc.id}_${endDay}`;
+          // ✅ إشعار الانتهاء يُجدول لحظة الانتهاء بالضبط عبر send_after:
+          // إذا كان وقت الانتهاء في المستقبل يُجدول مسبقاً ليصل عند اللحظة
+          // نفسها بالضبط، وإذا حان الوقت يُرسل فوراً.
+          // مفتاح يتضمن ساعة/دقيقة الانتهاء: تجديد الاشتراك في نفس اليوم
+          // لا يمنع إشعار انتهاء الاشتراك الجديد.
+          const key = `subscription_expired_${subscriptionDoc.id}_${rawEndDate.toISOString()}`;
           expiredReminderRefByKey.set(key, subscriptionDoc.ref);
           const customerName = subscription.customerName || "المشترك";
+          const expiryDateTime = rawEndDate.toLocaleString("ar-IQ", { timeZone: "Asia/Baghdad" });
           schedules.push({
             key,
             recipients: [...expiredRecipients],
             type: "subscription_expired",
+            sendAt: rawEndDate,
             title: "انتهى الاشتراك",
-            body: `انتهى اشتراك ${customerName} بتاريخ ${rawEndDate.toLocaleDateString("ar-IQ", { timeZone: "Asia/Baghdad" })}. يرجى مراجعة التجديد.`,
+            body: `انتهى اشتراك ${customerName} بتاريخ ${expiryDateTime}. يرجى مراجعة التجديد.`,
           });
         } else if (
           subscription.status === "active" &&
-          daysRemaining >= 0 &&
+          msRemaining > 0 &&
+          expirationEnabled &&
           subscriptionSetting(
             "subscriptionAlertRenewalEnabled",
             expirationEnabled,
           )
         ) {
-          const recipientsForDay = expiringRecipientsByDay.get(daysRemaining);
-          if (!recipientsForDay || recipientsForDay.size === 0) continue;
-          const personalizedRecipients = new Set();
+          // ✅ تذكير "قرب الانتهاء" لكل مستخدم وفق أيام تحذيره الشخصية:
+          // التذكير يُرسل عند لحظة (وقت الانتهاء - أيام التحذير) بالساعة
+          // والدقيقة، ويُجدول عبر send_after في OneSignal عند المستقبل.
+          // نجمع المستلمين حسب لحظة التذكير الدقيقة نفسها لتجنب التكرار.
+          const remindersByMoment = new Map();
           for (const [userId, eligibleUser] of eligibleUsersById.entries()) {
-            if (
-              !eligibleUser.expiringEnabled ||
-              !eligibleUser.warningDays.includes(daysRemaining)
-            ) {
-              continue;
-            }
+            if (!eligibleUser.expiringEnabled) continue;
             const userSettings = currentUserSettingsById.get(userId) || {};
             if (
               !isNotificationSettingEnabled(
@@ -5983,23 +6010,37 @@ exports.sendDailySubscriptionExpiryNotifications = functions
               userSettings,
               warningDays,
             );
-            if (!currentUserDays.includes(daysRemaining)) continue;
-            for (const playerId of eligibleUser.playerIds) {
-              if (recipientsForDay.has(playerId)) {
-                personalizedRecipients.add(playerId);
+            for (const daysBefore of currentUserDays) {
+              const remindAt = momentOfDayMinusDays(rawEndDate, daysBefore);
+              // التذكير لم يحن وقته بعد → يُجدول عبر send_after.
+              if (remindAt.getTime() <= now.getTime()) continue;
+              const momentKey = remindAt.getTime();
+              if (!remindersByMoment.has(momentKey)) {
+                remindersByMoment.set(momentKey, {
+                  remindAt,
+                  daysBefore,
+                  recipients: new Set(),
+                });
+              }
+              const entry = remindersByMoment.get(momentKey);
+              for (const playerId of eligibleUser.playerIds) {
+                entry.recipients.add(playerId);
               }
             }
           }
-          if (personalizedRecipients.size === 0) continue;
-          const key = `subscription_expiring_${subscriptionDoc.id}_${endDay}_${daysRemaining}`;
-          expiringReminderRefByKey.set(key, subscriptionDoc.ref);
-          schedules.push({
-            key,
-            recipients: [...personalizedRecipients],
-            type: "subscription_expiring",
-            title: "اشتراك يقترب من الانتهاء",
-            body: `اشتراك ${subscription.customerName || "المشترك"} ينتهي خلال ${daysRemaining} يوم. يرجى مراجعة التجديد.`,
-          });
+          if (remindersByMoment.size === 0) continue;
+          for (const entry of remindersByMoment.values()) {
+            const remindKey = `subscription_expiring_${subscriptionDoc.id}_${entry.remindAt.toISOString()}_${entry.daysBefore}`;
+            expiringReminderRefByKey.set(remindKey, subscriptionDoc.ref);
+            schedules.push({
+              key: remindKey,
+              recipients: [...entry.recipients],
+              type: "subscription_expiring",
+              sendAt: entry.remindAt,
+              title: "اشتراك يقترب من الانتهاء",
+              body: `اشتراك ${subscription.customerName || "المشترك"} ينتهي خلال ${entry.daysBefore} يوم. يرجى مراجعة التجديد.`,
+            });
+          }
         }
       }
 
@@ -6018,14 +6059,26 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         const sourceSnapshot = await sourceRef.get();
         if (!sourceSnapshot.exists) continue;
         const currentSubscription = sourceSnapshot.data() || {};
+        // ✅ إعادة التحقق بالساعة والدقيقة (وليس حسب اليوم فقط):
+        // - تذكير "قرب الانتهاء" يُلغى إذا تغيّر وقت الانتهاء أو تم التجديد.
+        // - إشعار "انتهى الاشتراك" المجدول مسبقاً يُلغى إذا تغيّر وقت
+        //   الانتهاء (تجديد) أو أُلغي/أوقف الاشتراك.
+        const currentEndDate = toDate(currentSubscription.endDate);
         if (
           (reminder.type === "subscription_expiring" &&
-            currentSubscription.status !== "active") ||
+            (currentSubscription.status !== "active" ||
+              !currentEndDate ||
+              Math.abs(
+                currentEndDate.getTime() - reminder.sendAt.getTime(),
+              ) > 60 * 1000)) ||
           (reminder.type === "subscription_expired" &&
-            currentSubscription.status !== "expired" &&
-            baghdadDayNumber(
-              toDate(currentSubscription.endDate) || new Date(),
-            ) >= baghdadDayNumber(new Date()))
+            (["cancelled", "suspended"].includes(
+              currentSubscription.status,
+            ) ||
+              !currentEndDate ||
+              Math.abs(
+                currentEndDate.getTime() - reminder.sendAt.getTime(),
+              ) > 60 * 1000))
         ) {
           continue;
         }
@@ -6067,10 +6120,9 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           currentSubscriptionSettings.subscriptionWarningDays,
         );
         if (reminder.type === "subscription_expiring") {
-          const currentDaysRemaining =
-            baghdadDayNumber(
-              toDate(currentSubscription.endDate) || new Date(),
-            ) - baghdadDayNumber(new Date());
+          // إعادة حساب المستلمين وفق الإعدادات الحالية (نفس منطق البناء:
+          // لحظة تذكير دقيقة = وقت الانتهاء الحالي - أيام التحذير).
+          if (!currentEndDate) continue;
           const currentPersonalRecipients = new Set();
           for (const [userId, eligibleUser] of eligibleUsersById.entries()) {
             const currentUserSettings =
@@ -6095,15 +6147,24 @@ exports.sendDailySubscriptionExpiryNotifications = functions
               currentUserSettings,
               currentWarningDays,
             );
-            if (!currentUserDays.includes(currentDaysRemaining)) continue;
-            for (const playerId of eligibleUser.playerIds) {
-              currentPersonalRecipients.add(playerId);
+            for (const daysBefore of currentUserDays) {
+              const remindAtForUser = momentOfDayMinusDays(
+                currentEndDate,
+                daysBefore,
+              );
+              if (
+                Math.abs(
+                  remindAtForUser.getTime() - reminder.sendAt.getTime(),
+                ) > 60 * 1000
+              ) {
+                continue;
+              }
+              for (const playerId of eligibleUser.playerIds) {
+                currentPersonalRecipients.add(playerId);
+              }
             }
           }
-          if (
-            currentDaysRemaining !== daysRemaining ||
-            !currentPersonalRecipients.size
-          ) {
+          if (!currentPersonalRecipients.size) {
             continue;
           }
           reminder.recipients = [...currentPersonalRecipients];
@@ -6111,6 +6172,26 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         const existing = await scheduleRef.get();
         if (existing.exists) continue;
         const ids = reminder.recipients;
+        // ✅ الجدولة بالساعة الدقيقة عبر send_after:
+        // - تذكير "قرب الانتهاء": يُرسل عند لحظة التذكير نفسها.
+        // - إشعار "انتهى الاشتراك": لم يحن وقت الانتهاء بعد → يُجدول
+        //   ويُرسل عند لحظة الانتهاء بالضبط، فلا يُعتبر الاشتراك منتهياً
+        //   قبل آخر ساعة منه. إذا حان الوقت أرسل فوراً.
+        const futureSendAt =
+          reminder.sendAt instanceof Date &&
+          reminder.sendAt.getTime() > Date.now()
+            ? reminder.sendAt
+            : null;
+        if (
+          reminder.type === "subscription_expired" &&
+          !futureSendAt &&
+          currentSubscription.status !== "expired" &&
+          currentEndDate &&
+          currentEndDate.getTime() > Date.now()
+        ) {
+          // لم يحين وقت الانتهاء بعد والاشتراك ما زال سارياً → لا إرسال الآن.
+          continue;
+        }
         for (let index = 0; index < ids.length; index += 2000) {
           const response = await fetch(
             "https://api.onesignal.com/notifications",
@@ -6127,6 +6208,9 @@ exports.sendDailySubscriptionExpiryNotifications = functions
                 headings: { en: reminder.title, ar: reminder.title },
                 contents: { en: reminder.body, ar: reminder.body },
                 data: { type: reminder.type },
+                ...(futureSendAt
+                  ? { send_after: futureSendAt.toISOString() }
+                  : {}),
                 android_sound: "default",
                 android_priority: 10,
               }),

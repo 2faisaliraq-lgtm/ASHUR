@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,12 +9,90 @@ import 'notification_delivery_service.dart';
 import 'notification_queue_service.dart';
 import 'one_signal_notification_service.dart';
 import '../settings_service.dart';
+import 'notification_navigation_service.dart';
+import '../../../features/subscriptions/domain/entities/subscription_entity.dart';
+import '../../../features/subscriptions/subscription_feature.dart';
 
 class PushNotificationService {
   static const String _scheduledOneSignalIdsKey =
       'scheduled_onesignal_notification_ids';
+  static GlobalKey<NavigatorState>? _navigatorKey;
+  static final List<Map<String, dynamic>> _pendingNotificationClicks = [];
+  static StreamSubscription<User?>? _authStateSubscription;
+  static bool _handlingNotificationClick = false;
+  static bool _navigationReady = false;
 
-  static void setNavigatorKey(GlobalKey<NavigatorState> navigatorKey) {}
+  static void setNavigationReady(bool ready) {
+    _navigationReady = ready;
+    if (ready) unawaited(_processPendingNotificationClicks());
+  }
+
+  static void setNavigatorKey(GlobalKey<NavigatorState> navigatorKey) {
+    _navigatorKey = navigatorKey;
+    unawaited(_processPendingNotificationClicks());
+  }
+
+  /// يفتح الصفحة الملائمة للإشعار بعد استعادة الجلسة وجاهزية الملاحة.
+  static Future<void> handleNotificationClick(Map<String, dynamic> data) async {
+    final type = data['type']?.toString().toLowerCase() ?? '';
+    if (!_isRoutableNotificationType(type)) return;
+
+    _pendingNotificationClicks.add(Map<String, dynamic>.from(data));
+    _authStateSubscription ??= FirebaseAuth.instance.authStateChanges().listen((
+      user,
+    ) {
+      if (user == null) {
+        _navigationReady = false;
+      } else {
+        unawaited(_processPendingNotificationClicks());
+      }
+    });
+    await _processPendingNotificationClicks();
+  }
+
+  static bool _isRoutableNotificationType(String type) =>
+      type.startsWith('subscription') ||
+      type.startsWith('invoice') ||
+      type.startsWith('customer') ||
+      type.startsWith('inventory') ||
+      type.startsWith('rental') ||
+      type.startsWith('maintenance') ||
+      type.startsWith('expense');
+
+  static Future<void> _processPendingNotificationClicks() async {
+    if (_handlingNotificationClick ||
+        _pendingNotificationClicks.isEmpty ||
+        FirebaseAuth.instance.currentUser == null ||
+        !_navigationReady ||
+        _navigatorKey?.currentState == null) {
+      return;
+    }
+
+    _handlingNotificationClick = true;
+    try {
+      while (_pendingNotificationClicks.isNotEmpty &&
+          FirebaseAuth.instance.currentUser != null &&
+          _navigationReady) {
+        final data = _pendingNotificationClicks.removeAt(0);
+        final navigator = _navigatorKey?.currentState;
+        if (navigator == null || !navigator.mounted) return;
+        await NotificationNavigationService.openNotificationTarget(
+          navigator,
+          data,
+        );
+      }
+    } on Exception catch (_) {
+      // فشل تحميل سجل الإشعار لا ينبغي أن يعطّل التطبيق.
+    } finally {
+      _handlingNotificationClick = false;
+      if (_pendingNotificationClicks.isNotEmpty &&
+          FirebaseAuth.instance.currentUser != null &&
+          _navigationReady &&
+          _navigatorKey?.currentState != null) {
+        unawaited(_processPendingNotificationClicks());
+      }
+    }
+  }
 
   static Future<void> initialize() async {
     await OneSignalNotificationService.initialize();
@@ -28,6 +108,7 @@ class PushNotificationService {
     String type = 'subscription_notify_new',
     int? notificationId,
     DateTime? scheduledDate,
+    Map<String, String>? data,
     String? uid,
     String? organizationEmail,
   }) async {
@@ -44,15 +125,19 @@ class PushNotificationService {
       effectiveUid,
       organizationEmail: effectiveEmail,
     );
+    final typeKey = OneSignalNotificationService.notificationKeyForType(type);
     if (!(personalSettings['enableNotifications'] as bool? ?? false) ||
-        !(personalSettings['enablePushNotifications'] as bool? ?? false)) {
+        !(personalSettings['enablePushNotifications'] as bool? ?? false) ||
+        !(personalSettings[typeKey] as bool? ?? false)) {
+      return false;
+    }
+    final globalSettings = await SettingsService.getNotificationSettings();
+    if (!(globalSettings['enableNotifications'] as bool? ?? false) ||
+        !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
       return false;
     }
     final subscriptionId =
-        await OneSignalNotificationService.getCurrentUserPlayerId(
-          effectiveUid,
-          organizationEmail: effectiveEmail,
-        );
+        await OneSignalNotificationService.getCurrentDevicePlayerId();
     if (subscriptionId == null || subscriptionId.isEmpty) {
       return false;
     }
@@ -64,6 +149,7 @@ class PushNotificationService {
       subscriptionId: subscriptionId,
       scheduledDate: scheduledDate,
       notificationId: notificationId,
+      data: data,
       uid: effectiveUid,
       organizationEmail: effectiveEmail,
     );
@@ -84,28 +170,27 @@ class PushNotificationService {
     String section, {
     required String type,
     String? uid,
+    String? organizationEmail,
   }) async {
     final effectiveUid = await _effectiveNotificationUid(uid);
     final user = FirebaseAuth.instance.currentUser;
-    final userSettings = effectiveUid == null
-        ? <String, dynamic>{}
-        : await SettingsService.getUserNotificationSettings(
-            effectiveUid,
-            organizationEmail:
-                user?.email ?? await _switchedOrganizationEmail(),
-          );
+    final effectiveEmail =
+        organizationEmail ?? user?.email ?? await _switchedOrganizationEmail();
+    if (effectiveUid == null ||
+        effectiveEmail == null ||
+        effectiveEmail.isEmpty) {
+      return false;
+    }
+    final userSettings = await SettingsService.getUserNotificationSettings(
+      effectiveUid,
+      organizationEmail: effectiveEmail,
+    );
     if (!(userSettings['enableNotifications'] as bool? ?? false) ||
         !(userSettings['enablePushNotifications'] as bool? ?? false)) {
       return false;
     }
     final typeKey = OneSignalNotificationService.notificationKeyForType(type);
     if (!(userSettings[typeKey] as bool? ?? false)) return false;
-
-    final globalSettings = await SettingsService.getNotificationSettings();
-    if (!(globalSettings['enableNotifications'] as bool? ?? false) ||
-        !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
-      return false;
-    }
 
     final sectionSettings = switch (section) {
       'invoices' => await SettingsService.getInvoiceSettings(),
@@ -139,7 +224,8 @@ class PushNotificationService {
       'subscriptions' => 'subscriptionAlertPushEnabled',
       _ => '',
     };
-    return _sectionAlertEnabled(sectionSettings, masterKey, pushKey);
+    return (sectionSettings[masterKey] as bool? ?? false) &&
+        (sectionSettings[pushKey] as bool? ?? false);
   }
 
   static Future<String?> _effectiveNotificationUid(String? uid) async {
@@ -156,169 +242,6 @@ class PushNotificationService {
     return email?.isNotEmpty == true ? email : null;
   }
 
-  static bool _sectionAlertEnabled(
-    Map<String, dynamic> settings,
-    String masterKey,
-    String pushKey,
-  ) =>
-      (settings[masterKey] as bool? ?? false) &&
-      (settings[pushKey] as bool? ?? false);
-
-  static Future<bool> _isOrganizationPushEnabled(
-    String type, {
-    String? uid,
-  }) async {
-    final switchedUid = await _effectiveNotificationUid(uid);
-    final user = FirebaseAuth.instance.currentUser;
-    final personalSettings = switchedUid == null
-        ? <String, dynamic>{}
-        : await SettingsService.getUserNotificationSettings(
-            switchedUid,
-            organizationEmail:
-                user?.email ?? await _switchedOrganizationEmail(),
-          );
-    if (!(personalSettings['enableNotifications'] as bool? ?? false) ||
-        !(personalSettings['enablePushNotifications'] as bool? ?? false)) {
-      return false;
-    }
-
-    final globalSettings = await SettingsService.getNotificationSettings();
-    if (!(globalSettings['enableNotifications'] as bool? ?? false) ||
-        !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
-      return false;
-    }
-
-    // ✅ فحص إعدادات النوع الشخصية للمستخدم الفعلي.
-    if (switchedUid != null) {
-      final userSettings = personalSettings;
-      final typeKey = OneSignalNotificationService.notificationKeyForType(type);
-      if (!(userSettings[typeKey] as bool? ?? false)) return false;
-    }
-
-    final sectionKey = switch (type) {
-      'invoice_overdue' ||
-      'invoice_unpaid' ||
-      'invoice_created' ||
-      'invoice_updated' ||
-      'invoice_deleted' ||
-      'invoice_paid' ||
-      'invoice_cash' => 'invoices',
-      'inventory_out_of_stock' ||
-      'inventory_low_stock' ||
-      'inventory_product_created' ||
-      'inventory_product_deleted' ||
-      'inventory_quantity_updated' => 'inventory',
-      'customer_credit_limit' ||
-      'customer_high_debt' ||
-      'customer_created' ||
-      'customer_updated' ||
-      'customer_deleted' ||
-      'customer_zero_balance' ||
-      'customer_cash_invoice' => 'customers',
-      'maintenance_urgent' ||
-      'maintenance_overdue' ||
-      'maintenance_created' ||
-      'maintenance_updated' ||
-      'maintenance_deleted' ||
-      'maintenance_completed' => 'maintenance',
-      'rental_expired' ||
-      'rental_expiring_soon' ||
-      'rental_created' ||
-      'rental_updated' ||
-      'rental_deleted' ||
-      'rental_returned' => 'rentals',
-      'expense_pending' ||
-      'expense_created' ||
-      'expense_updated' ||
-      'expense_deleted' => 'expenses',
-      'subscription_created' ||
-      'subscription_updated' ||
-      'subscription_deleted' ||
-      'subscription_renewed' => 'subscriptions',
-      _ => null,
-    };
-    if (sectionKey == null) return true;
-
-    final section = switch (sectionKey) {
-      'invoices' => await SettingsService.getInvoiceSettings(),
-      'inventory' => await SettingsService.getInventorySettings(),
-      'customers' => await SettingsService.getCustomerSettings(),
-      'maintenance' => await SettingsService.getMaintenanceSettings(),
-      'rentals' => await SettingsService.getRentalSettings(),
-      'expenses' => await SettingsService.getExpensesSettings(),
-      'subscriptions' => await SettingsService.getSubscriptionSettings(),
-      _ => null,
-    };
-    if (section == null) return true;
-
-    final masterKey = switch (sectionKey) {
-      'invoices' => 'invoiceAlertsEnabled',
-      'inventory' => 'inventoryAlertsEnabled',
-      'customers' => 'customerAlertsEnabled',
-      'maintenance' => 'maintenanceAlertsEnabled',
-      'rentals' => 'rentalAlertsEnabled',
-      'expenses' => 'expensesAlertsEnabled',
-      'subscriptions' => 'subscriptionAlertsEnabled',
-      _ => '',
-    };
-    final pushKey = switch (sectionKey) {
-      'invoices' => 'invoiceAlertPushEnabled',
-      'inventory' => 'inventoryAlertPushEnabled',
-      'customers' => 'customerAlertPushEnabled',
-      'maintenance' => 'maintenanceAlertPushEnabled',
-      'rentals' => 'rentalAlertPushEnabled',
-      'expenses' => 'expensesAlertPushEnabled',
-      'subscriptions' => 'subscriptionAlertPushEnabled',
-      _ => '',
-    };
-    final typeKey = switch (type) {
-      'invoice_overdue' => 'invoiceAlertOverdueEnabled',
-      'invoice_unpaid' => 'invoiceAlertUnpaidEnabled',
-      'customer_credit_limit' => 'customerAlertCreditLimitEnabled',
-      'customer_high_debt' => 'customerAlertOverdueCreditEnabled',
-      'inventory_out_of_stock' => 'inventoryAlertOutOfStockEnabled',
-      'inventory_low_stock' => 'inventoryAlertLowStockEnabled',
-      'maintenance_urgent' => 'maintenanceAlertUpcomingEnabled',
-      'maintenance_overdue' => 'maintenanceAlertOverdueEnabled',
-      'rental_expired' => 'rentalAlertOverdueEnabled',
-      'rental_expiring_soon' => 'rentalAlertExpiringEnabled',
-      'expense_pending' => 'expenses_alert_pending',
-      'invoice_created' => 'invoice_notify_new',
-      'invoice_updated' => 'invoice_notify_updated',
-      'invoice_deleted' => 'invoice_notify_deleted',
-      'invoice_paid' => 'invoice_notify_paid',
-      'invoice_cash' => 'invoice_notify_cash',
-      'customer_cash_invoice' => 'customer_notify_cash_invoice',
-      'inventory_product_created' => 'inventory_notify_new',
-      'inventory_product_deleted' => 'inventory_notify_deleted',
-      'inventory_quantity_updated' => 'inventory_notify_quantity_update',
-      'customer_created' => 'customer_notify_new',
-      'customer_updated' => 'customer_notify_updated',
-      'customer_deleted' => 'customer_notify_deleted',
-      'customer_zero_balance' => 'customer_notify_zero_balance',
-      'maintenance_created' => 'maintenance_notify_new',
-      'maintenance_updated' => 'maintenance_notify_updated',
-      'maintenance_deleted' => 'maintenance_notify_deleted',
-      'maintenance_completed' => 'maintenance_notify_completed',
-      'rental_created' => 'rental_notify_new',
-      'rental_updated' => 'rental_notify_updated',
-      'rental_deleted' => 'rental_notify_deleted',
-      'rental_returned' => 'rental_notify_returned',
-      'expense_created' => 'expenses_notify_new',
-      'expense_updated' => 'expenses_notify_updated',
-      'expense_deleted' => 'expenses_notify_deleted',
-      'subscription_created' => 'subscription_notify_new',
-      'subscription_updated' => 'subscription_notify_updated',
-      'subscription_deleted' => 'subscription_notify_deleted',
-      'subscription_renewed' => 'subscription_notify_renewed',
-      _ => null,
-    };
-    return (section[masterKey] as bool? ?? false) &&
-        (section[pushKey] as bool? ?? false) &&
-        (typeKey == null ||
-            await SettingsService.isNotificationTypeEnabled(typeKey));
-  }
-
   static Future<void> sendOrganizationNotification({
     required String organizationEmail,
     required String title,
@@ -328,7 +251,11 @@ class PushNotificationService {
     Map<String, String>? data,
     String? uid,
   }) async {
-    if (!await _isOrganizationPushEnabled(type, uid: uid)) return;
+    final globalSettings = await SettingsService.getNotificationSettings();
+    if (!(globalSettings['enableNotifications'] as bool? ?? false) ||
+        !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
+      return;
+    }
     await NotificationDeliveryService.sendToOrganization(
       orgEmail: organizationEmail,
       title: title,
@@ -366,6 +293,7 @@ class PushNotificationService {
           'subscriptions',
           type: alertType,
           uid: effectiveNotificationUserId,
+          organizationEmail: effectiveOrganizationEmail,
         )) {
       return;
     }
@@ -443,6 +371,7 @@ class PushNotificationService {
           'subscriptions',
           type: type,
           uid: effectiveNotificationUserId,
+          organizationEmail: effectiveOrganizationEmail,
         )) {
       return false;
     }
@@ -463,6 +392,7 @@ class PushNotificationService {
       type: type,
       notificationId: id,
       scheduledDate: effectiveDate,
+      data: payload == null ? null : {'subscription_id': payload},
       uid: effectiveUid,
       organizationEmail: orgEmail,
     );
@@ -486,6 +416,8 @@ class PushNotificationService {
       title: title,
       message: message,
       type: type,
+      data: payload == null ? null : {'product_id': payload},
+      uid: uid,
     );
   }
 
@@ -504,6 +436,8 @@ class PushNotificationService {
       title: title,
       message: message,
       type: type,
+      data: payload == null ? null : {'maintenance_id': payload},
+      uid: uid,
     );
   }
 
@@ -522,6 +456,8 @@ class PushNotificationService {
       title: title,
       message: message,
       type: type,
+      data: payload == null ? null : {'rental_id': payload},
+      uid: uid,
     );
   }
 
@@ -537,6 +473,7 @@ class PushNotificationService {
       title: title,
       message: message,
       type: type,
+      data: payload == null ? null : {'invoice_id': payload},
     );
   }
 
@@ -555,6 +492,8 @@ class PushNotificationService {
       title: title,
       message: message,
       type: type,
+      data: payload == null ? null : {'expense_id': payload},
+      uid: uid,
     );
   }
 
@@ -573,6 +512,8 @@ class PushNotificationService {
       title: title,
       message: message,
       type: type,
+      data: payload == null ? null : {'customer_id': payload},
+      uid: uid,
     );
   }
 
@@ -632,20 +573,26 @@ class PushNotificationService {
     };
 
     final typeKey = OneSignalNotificationService.notificationKeyForType(type);
-    final notificationSettings =
-        await SettingsService.getUserNotificationSettings(
-          effectiveUid,
-          organizationEmail: normalizedEmail,
-        );
-    if (!(notificationSettings['enableNotifications'] as bool? ?? false) ||
-        !(notificationSettings['enablePushNotifications'] as bool? ?? false) ||
-        !(notificationSettings[typeKey] as bool? ?? false)) {
-      return;
-    }
-    final globalSettings = await SettingsService.getNotificationSettings();
-    if (!(globalSettings['enableNotifications'] as bool? ?? false) ||
-        !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
-      return;
+    final isPersonalSubscriptionAlert =
+        type == 'subscription_alert_expired' ||
+        type == 'subscription_alert_expiring_soon';
+    if (isPersonalSubscriptionAlert) {
+      final notificationSettings =
+          await SettingsService.getUserNotificationSettings(
+            effectiveUid,
+            organizationEmail: normalizedEmail,
+          );
+      if (!(notificationSettings['enableNotifications'] as bool? ?? false) ||
+          !(notificationSettings['enablePushNotifications'] as bool? ??
+              false) ||
+          !(notificationSettings[typeKey] as bool? ?? false)) {
+        return;
+      }
+      final globalSettings = await SettingsService.getNotificationSettings();
+      if (!(globalSettings['enableNotifications'] as bool? ?? false) ||
+          !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
+        return;
+      }
     }
 
     // Subscription expiry reminders are personal reminders, not organization
@@ -658,6 +605,7 @@ class PushNotificationService {
         message: body,
         type: type,
         scheduledDate: scheduledAt.isAfter(DateTime.now()) ? scheduledAt : null,
+        data: notificationData,
         uid: effectiveUid,
         organizationEmail: normalizedEmail,
       );

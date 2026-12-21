@@ -14,7 +14,29 @@ class NotificationDeliveryService {
     Map<String, String>? data,
     bool respectUserSettings = true,
   }) async {
-    // Keep in-app notification history; trusted server code sends the push.
+    final delivery =
+        await OneSignalNotificationService.sendOrganizationNotification(
+          organizationEmail: orgEmail,
+          title: title,
+          body: body,
+          type: type,
+          actorEmail: actorEmail,
+          data: data,
+          respectUserSettings: respectUserSettings,
+          currentUserId: currentUserId,
+        );
+    final sent = delivery['sent'] is num
+        ? (delivery['sent'] as num).toInt()
+        : 0;
+    if (sent <= 0) {
+      return {
+        'notificationId': null,
+        'sent': 0,
+        'skipped': 1,
+        if (delivery['error'] != null) 'error': delivery['error'],
+      };
+    }
+
     final notificationId = await NotificationQueueService.addNotification(
       orgEmail: orgEmail,
       title: title,
@@ -23,17 +45,6 @@ class NotificationDeliveryService {
       actorEmail: actorEmail,
       data: data,
     );
-
-    await OneSignalNotificationService.sendOrganizationNotification(
-      organizationEmail: orgEmail,
-      title: title,
-      body: body,
-      type: type,
-      actorEmail: actorEmail,
-      data: data,
-      respectUserSettings: respectUserSettings,
-      currentUserId: currentUserId,
-    );
-    return {'notificationId': notificationId, 'sent': 1, 'skipped': 0};
+    return {'notificationId': notificationId, 'sent': sent, 'skipped': 0};
   }
 }

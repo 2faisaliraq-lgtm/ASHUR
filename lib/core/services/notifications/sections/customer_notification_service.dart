@@ -3,7 +3,6 @@ import 'package:ashur/features/customers/domain/entities/customer_entity.dart';
 import '../../settings_service.dart';
 import '../push_notification_service.dart';
 import '../section_badge_service.dart';
-import '../section_notification_service.dart';
 import 'section_notification_support.dart';
 
 class CustomerNotificationService {
@@ -11,14 +10,6 @@ class CustomerNotificationService {
 
   static Future<void> checkAndNotify(List<CustomerEntity> customers) async {
     if (!await SectionNotificationSupport.isSectionEnabled('customers')) return;
-    if (!await SettingsService.isNotificationTypeEnabled(
-          'customer_alert_high_debt',
-        ) &&
-        !await SettingsService.isNotificationTypeEnabled(
-          'customer_alert_credit_limit',
-        )) {
-      return;
-    }
     final summary = SectionBadgeService.buildCustomerSummary(customers);
     if (!summary.hasUrgentItems) return;
     final shown = await SectionNotificationSupport.getShownList('customers');
@@ -55,6 +46,7 @@ class CustomerNotificationService {
         message: exceeded
             ? 'العميل "${customer.name}" تجاوز حد الائتمان (${limit.toStringAsFixed(0)}). إجمالي الدين: ${customer.totalDebt.toStringAsFixed(0)} د.ع'
             : 'العميل "${customer.name}" عليه مستحقات مرتفعة بمبلغ ${customer.totalDebt.toStringAsFixed(0)} د.ع',
+        payload: customer.id,
         notificationId: SectionNotificationSupport.generateId(
           customer.id,
           'cust_$exceeded',
@@ -73,8 +65,8 @@ class CustomerNotificationService {
     CustomerEntity customer, {
     String? createdBy,
   }) async {
-    if (!await SectionNotificationSupport.isSectionEnabled('customers')) return;
-    if (!await SettingsService.isNotificationTypeEnabled(
+    if (!await SectionNotificationSupport.isNotificationEnabled(
+      'customers',
       'customer_notify_new',
     )) {
       return;
@@ -83,6 +75,7 @@ class CustomerNotificationService {
       type: 'customer_notify_new',
       title: '👤 تسجيل عميل جديد',
       message: 'تمت إضافة العميل "${customer.name}" بنجاح إلى سجل العملاء',
+      payload: customer.id,
       notificationId: SectionNotificationSupport.generateId(
         customer.id,
         'new_cust',
@@ -106,6 +99,7 @@ class CustomerNotificationService {
       title: '🎉 تصفير حساب عميل',
       message:
           'تم تسديد كامل ديون العميل "${customer.name}" وأصبح رصيد حسابه 0.00 د.ع',
+      payload: customer.id,
       notificationId: SectionNotificationSupport.generateId(
         customer.id,
         'zero_cust',
@@ -117,10 +111,8 @@ class CustomerNotificationService {
     CustomerEntity customer, {
     String? createdBy,
   }) async {
-    if (!await SectionNotificationSupport.isSectionEnabled('customers')) {
-      return;
-    }
-    if (!await SettingsService.isNotificationTypeEnabled(
+    if (!await SectionNotificationSupport.isNotificationEnabled(
+      'customers',
       'customer_notify_updated',
     )) {
       return;
@@ -130,6 +122,7 @@ class CustomerNotificationService {
       title: '✏️ تعديل بيانات عميل',
       message:
           'تم تحديث بيانات العميل "${customer.name}" (الدين الحالي: ${customer.totalDebt.toStringAsFixed(0)} د.ع)',
+      payload: customer.id,
       notificationId: SectionNotificationSupport.generateId(
         customer.id,
         'upd_cust',
@@ -141,10 +134,8 @@ class CustomerNotificationService {
     CustomerEntity customer, {
     String? createdBy,
   }) async {
-    if (!await SectionNotificationSupport.isSectionEnabled('customers')) {
-      return;
-    }
-    if (!await SettingsService.isNotificationTypeEnabled(
+    if (!await SectionNotificationSupport.isNotificationEnabled(
+      'customers',
       'customer_alert_credit_limit',
     )) {
       return;
@@ -155,6 +146,7 @@ class CustomerNotificationService {
       title: '🚨 تجاوز حد الائتمان',
       message:
           'العميل "${customer.name}" تجاوز سقف الائتمان المسموح (${limit.toStringAsFixed(0)} د.ع). الدين الحالي: ${customer.totalDebt.toStringAsFixed(0)} د.ع',
+      payload: customer.id,
       notificationId: SectionNotificationSupport.generateId(
         customer.id,
         'limit_cust',
@@ -170,13 +162,7 @@ class CustomerNotificationService {
     required String actorEmail,
     required Map<String, dynamic> data,
   }) async {
-    final isSectionEnabled =
-        await SectionNotificationService.isSectionNotificationsEnabled(
-          'customers',
-        );
-    if (!isSectionEnabled) return;
-    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
-    if (!isTypeEnabled) return;
+    // Recipient-specific section and type settings are evaluated server-side.
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
       title: title,
@@ -197,7 +183,7 @@ class CustomerNotificationService {
       body: 'تمت إضافة العميل "${customer.name}" بنجاح إلى سجل العملاء',
       type: 'customer_notify_new',
       actorEmail: actorEmail,
-      data: {'customerId': customer.id},
+      data: {'customerId': customer.id, 'customer_id': customer.id},
     );
   }
 
@@ -211,7 +197,7 @@ class CustomerNotificationService {
       body: 'تمت إضافة العميل "${customer.name}" إلى سجل العملاء',
       type: 'customer_created',
       actorEmail: actorEmail,
-      data: {'customerId': customer.id},
+      data: {'customerId': customer.id, 'customer_id': customer.id},
     );
   }
 
@@ -226,7 +212,7 @@ class CustomerNotificationService {
           'تم تحديث بيانات العميل "${customer.name}" - رقم الهاتف: ${customer.phone}',
       type: 'customer_updated',
       actorEmail: actorEmail,
-      data: {'customerId': customer.id},
+      data: {'customerId': customer.id, 'customer_id': customer.id},
     );
   }
 
@@ -241,7 +227,7 @@ class CustomerNotificationService {
       body: 'تم حذف عميل من سجل العملاء',
       type: 'customer_deleted',
       actorEmail: actorEmail,
-      data: {'customerId': customerId},
+      data: {'customerId': customerId, 'customer_id': customerId},
     );
   }
 }

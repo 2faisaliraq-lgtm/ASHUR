@@ -4,7 +4,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../../settings_service.dart';
 import '../push_notification_service.dart';
 import '../section_badge_service.dart';
-import '../section_notification_service.dart';
 import 'section_notification_support.dart';
 
 class InventoryNotificationService {
@@ -51,6 +50,7 @@ class InventoryNotificationService {
         message: isOut
             ? 'المادة "${product.name}" نفدت تماماً من المخزون!'
             : 'المادة "${product.name}" متبقي منها ${product.quantity} فقط (الحد الأدنى: ${product.minQuantity.toStringAsFixed(0)})',
+        payload: product.id,
         notificationId: SectionNotificationSupport.generateId(
           product.id,
           'prod_$isOut',
@@ -83,6 +83,7 @@ class InventoryNotificationService {
       title: '📦 إضافة مادة جديدة',
       message:
           'تمت إضافة المادة "${product.name}" بكمية (${product.quantity}) إلى المخزون',
+      payload: product.id,
       notificationId: SectionNotificationSupport.generateId(
         product.id,
         'new_prod',
@@ -109,6 +110,7 @@ class InventoryNotificationService {
       type: 'inventory_alert_out_of_stock',
       title: '🚨 نفاد كمية مادة',
       message: 'المادة "${product.name}" نفدت تماماً من المستودع!',
+      payload: product.id,
       notificationId: SectionNotificationSupport.generateId(
         product.id,
         'out_prod',
@@ -128,6 +130,7 @@ class InventoryNotificationService {
       title: '⚠️ تنبيه مخزون منخفض',
       message:
           'المادة "${product.name}" متبقي منها ${product.quantity} فقط (الحد الأدنى: ${product.minQuantity.toStringAsFixed(0)})',
+      payload: product.id,
       notificationId: SectionNotificationSupport.generateId(
         product.id,
         'low_prod',
@@ -143,13 +146,7 @@ class InventoryNotificationService {
     required String actorEmail,
     required Map<String, dynamic> data,
   }) async {
-    final isSectionEnabled =
-        await SectionNotificationService.isSectionNotificationsEnabled(
-          'inventory',
-        );
-    if (!isSectionEnabled) return;
-    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
-    if (!isTypeEnabled) return;
+    // Recipient-specific section and type preferences are checked server-side.
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
       title: title,
@@ -171,7 +168,7 @@ class InventoryNotificationService {
           'تمت إضافة المادة "${product.name}" بكمية (${product.quantity}) إلى المخزون',
       type: 'inventory_notify_new',
       actorEmail: actorEmail,
-      data: {'productId': product.id},
+      data: {'productId': product.id, 'product_id': product.id},
     );
   }
 
@@ -186,7 +183,7 @@ class InventoryNotificationService {
           'تمت إضافة المادة "${product.name}" بكمية (${product.quantity}) إلى المخزون',
       type: 'inventory_product_created',
       actorEmail: actorEmail,
-      data: {'productId': product.id},
+      data: {'productId': product.id, 'product_id': product.id},
     );
   }
 
@@ -201,7 +198,7 @@ class InventoryNotificationService {
       body: 'تم حذف مادة من المخزون',
       type: 'inventory_product_deleted',
       actorEmail: actorEmail,
-      data: {'productId': productId},
+      data: {'productId': productId, 'product_id': productId},
     );
   }
 
@@ -215,7 +212,7 @@ class InventoryNotificationService {
       body: 'تم تعديل كمية "${product.name}" إلى (${product.quantity})',
       type: 'inventory_quantity_updated',
       actorEmail: actorEmail,
-      data: {'productId': product.id},
+      data: {'productId': product.id, 'product_id': product.id},
     );
   }
 }

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:onesignal_flutter/onesignal_flutter.dart';
 
 import '../../email/email_normalization_service.dart';
+import 'push_notification_service.dart';
 import '../session_service.dart';
 import '../settings_service.dart';
 
@@ -193,16 +194,12 @@ class OneSignalNotificationService {
         event.notification.display();
       });
       OneSignal.Notifications.addClickListener((event) {
-        final notification = event.notification;
-        final additionalData = notification.additionalData;
+        final additionalData = event.notification.additionalData;
         if (additionalData != null) {
-          final type = additionalData['type'] as String?;
-          final title = additionalData['title'] as String?;
-          final body = additionalData['body'] as String?;
-          // يمكن التوسع هنا لتوجيه المستخدم إلى الشاشة ذات العلاقة حسب النوع
-          // مثال: إذا كان type يحتوي على invoice_id، توجيه إلى شاشة الفاتورة
-          debugPrint(
-            'OneSignal notification clicked: type=$type, title=$title, body=$body',
+          unawaited(
+            PushNotificationService.handleNotificationClick(
+              Map<String, dynamic>.from(additionalData),
+            ),
           );
         }
       });
@@ -258,7 +255,7 @@ class OneSignalNotificationService {
     return completer.future;
   }
 
-  static Future<void> sendOrganizationNotification({
+  static Future<Map<String, dynamic>> sendOrganizationNotification({
     required String organizationEmail,
     required String title,
     required String body,
@@ -277,7 +274,7 @@ class OneSignalNotificationService {
       'sendOrganizationNotification',
     );
     try {
-      await callable.call({
+      final result = await callable.call({
         'organizationEmail': normalizedEmail,
         'title': title,
         'body': body,
@@ -293,8 +290,13 @@ class OneSignalNotificationService {
         if (scheduledDate != null)
           'scheduledAt': scheduledDate.toUtc().toIso8601String(),
       });
+      final response = result.data;
+      return response is Map
+          ? Map<String, dynamic>.from(response)
+          : <String, dynamic>{'sent': 0};
     } on Exception catch (e) {
       debugPrint('sendOrganizationNotification failed: $e');
+      return <String, dynamic>{'sent': 0, 'error': e.toString()};
     }
   }
 
@@ -305,6 +307,11 @@ class OneSignalNotificationService {
     return _getCurrentUserPlayerId(uid, organizationEmail: organizationEmail);
   }
 
+  static Future<String?> getCurrentDevicePlayerId() async {
+    final playerId = OneSignal.User.pushSubscription.id;
+    return playerId?.isNotEmpty == true ? playerId : null;
+  }
+
   static Future<String?> sendToCurrentDevice({
     required String title,
     required String body,
@@ -312,6 +319,7 @@ class OneSignalNotificationService {
     required String subscriptionId,
     DateTime? scheduledDate,
     int? notificationId,
+    Map<String, String>? data,
     String? uid,
     String? organizationEmail,
   }) async {
@@ -334,23 +342,10 @@ class OneSignalNotificationService {
       effectiveOrganizationEmail,
     );
 
-    // جلب اشتراك الجهاز المسجل للمستخدم الفعلي.
-    final userDoc = await FirebaseFirestore.instance
-        .collection(normalizedEmail)
-        .doc('users')
-        .collection('users')
-        .doc(effectiveUid)
-        .get();
-
-    final userData = userDoc.data();
-    final playerId =
-        userData?['oneSignalPlayerId'] as String? ??
-        (userData?['oneSignalPlayerIds'] as List<dynamic>?)
-            ?.whereType<String>()
-            .firstWhere((id) => id.isNotEmpty, orElse: () => '');
-    if (playerId == null || playerId.isEmpty) {
-      return null;
-    }
+    // Target the active OneSignal subscription directly; Firestore can contain
+    // stale device IDs after an app reinstall or a subscription refresh.
+    final playerId = await getCurrentDevicePlayerId();
+    if (playerId == null || playerId.isEmpty) return null;
 
     // ⚠️ فحص إعدادات الإشعارات الشخصية للمستخدم الحالي قبل الإرسال
     // ⚠️ الإشعارات الشخصية معطلة افتراضياً؛ يمكّن المستخدم ما يحتاجه بنفسه.
@@ -381,6 +376,7 @@ class OneSignalNotificationService {
             'notificationKey': typeKey,
             'subscriptionId': playerId,
             'notificationId': notificationId,
+            'data': data ?? <String, String>{},
             if (scheduledDate != null)
               'sendAfter': scheduledDate.toUtc().toIso8601String(),
           });

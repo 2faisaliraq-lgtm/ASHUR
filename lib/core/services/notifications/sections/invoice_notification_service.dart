@@ -1,8 +1,6 @@
 import 'package:ashur/features/invoices/domain/entities/invoice_entity.dart';
 
-import '../../settings_service.dart';
 import '../push_notification_service.dart';
-import '../section_notification_service.dart';
 import 'section_notification_support.dart';
 
 class InvoiceNotificationService {
@@ -20,6 +18,7 @@ class InvoiceNotificationService {
       title: '📄 فاتورة جديدة',
       message:
           'تم إصدار فاتورة جديدة للعميل ${invoice.customerName} بمبلغ ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
+      payload: invoice.id,
       notificationId: SectionNotificationSupport.generateId(
         invoice.id,
         'new_inv',
@@ -39,6 +38,7 @@ class InvoiceNotificationService {
       title: '✅ تم سداد الفاتورة بالكامل',
       message:
           'تم سداد فاتورة العميل ${invoice.customerName} بالكامل. المبلغ الإجمالي: ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
+      payload: invoice.id,
       notificationId: SectionNotificationSupport.generateId(
         invoice.id,
         'paid_inv',
@@ -58,6 +58,7 @@ class InvoiceNotificationService {
       title: '✏️ تعديل فاتورة',
       message:
           'تم تحديث بيانات فاتورة العميل ${invoice.customerName}. المتبقي الحالي: ${invoice.remainingAmount.toStringAsFixed(0)} د.ع',
+      payload: invoice.id,
       notificationId: SectionNotificationSupport.generateId(
         invoice.id,
         'upd_inv',
@@ -89,6 +90,7 @@ class InvoiceNotificationService {
         title: '💵 فاتورة نقدية',
         message:
             'تم إنشاء فاتورة نقدية للعميل $customerName بقيمة ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
+        payload: invoice.id,
         notificationId: SectionNotificationSupport.generateId(
           invoice.id,
           'cash_inv',
@@ -102,6 +104,7 @@ class InvoiceNotificationService {
       title: '💵 فاتورة نقدية',
       message:
           'تم إنشاء فاتورة نقدية للعميل $customerName بقيمة ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
+      payload: invoice.id,
       notificationId: SectionNotificationSupport.generateId(
         invoice.id,
         'cash_inv',
@@ -117,13 +120,7 @@ class InvoiceNotificationService {
     required String actorEmail,
     required Map<String, dynamic> data,
   }) async {
-    final isSectionEnabled =
-        await SectionNotificationService.isSectionNotificationsEnabled(
-          'invoices',
-        );
-    if (!isSectionEnabled) return;
-    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
-    if (!isTypeEnabled) return;
+    // Recipient preferences and section/type gates are evaluated by the server.
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
       title: title,
@@ -145,7 +142,11 @@ class InvoiceNotificationService {
           'تم إصدار فاتورة جديدة للعميل ${invoice.customerName} بمبلغ إجمالي ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
       type: 'invoice_created',
       actorEmail: actorEmail,
-      data: {'invoiceId': invoice.id, 'invoiceNumber': invoice.invoiceNumber},
+      data: {
+        'invoiceId': invoice.id,
+        'invoice_id': invoice.id,
+        'invoiceNumber': invoice.invoiceNumber,
+      },
     );
   }
 
@@ -160,7 +161,11 @@ class InvoiceNotificationService {
           'تم تسجيل فاتورة نقدية للعميل ${invoice.customerName} بمبلغ ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
       type: 'invoice_cash',
       actorEmail: actorEmail,
-      data: {'invoiceId': invoice.id, 'invoiceNumber': invoice.invoiceNumber},
+      data: {
+        'invoiceId': invoice.id,
+        'invoice_id': invoice.id,
+        'invoiceNumber': invoice.invoiceNumber,
+      },
     );
   }
 
@@ -175,7 +180,7 @@ class InvoiceNotificationService {
           'تم تحديث بيانات فاتورة العميل ${invoice.customerName}. المتبقي الحالي: ${invoice.remainingAmount.toStringAsFixed(0)} د.ع',
       type: 'invoice_updated',
       actorEmail: actorEmail,
-      data: {'invoiceId': invoice.id},
+      data: {'invoiceId': invoice.id, 'invoice_id': invoice.id},
     );
   }
 
@@ -190,7 +195,11 @@ class InvoiceNotificationService {
           'تم سداد فاتورة العميل ${invoice.customerName} بالكامل. المبلغ الإجمالي: ${invoice.totalAmount.toStringAsFixed(0)} د.ع',
       type: 'invoice_paid',
       actorEmail: actorEmail,
-      data: {'invoiceId': invoice.id, 'invoiceNumber': invoice.invoiceNumber},
+      data: {
+        'invoiceId': invoice.id,
+        'invoice_id': invoice.id,
+        'invoiceNumber': invoice.invoiceNumber,
+      },
     );
   }
 
@@ -209,7 +218,7 @@ class InvoiceNotificationService {
           'تم حذف فاتورة العميل $customerName بمبلغ ${totalAmount.toStringAsFixed(0)} د.ع',
       type: 'invoice_deleted',
       actorEmail: actorEmail,
-      data: {'invoiceId': invoiceId},
+      data: {'invoiceId': invoiceId, 'invoice_id': invoiceId},
     );
   }
 }

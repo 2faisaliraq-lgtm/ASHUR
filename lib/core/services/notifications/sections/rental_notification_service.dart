@@ -1,9 +1,8 @@
 import 'package:ashur/features/rentals/domain/entities/rental_entity.dart';
 
+import '../../settings_service.dart';
 import '../push_notification_service.dart';
 import '../section_badge_service.dart';
-import '../section_notification_service.dart';
-import '../../settings_service.dart';
 import 'section_notification_support.dart';
 
 class RentalNotificationService {
@@ -17,13 +16,7 @@ class RentalNotificationService {
     required String actorEmail,
     required Map<String, dynamic> data,
   }) async {
-    final isSectionEnabled =
-        await SectionNotificationService.isSectionNotificationsEnabled(
-          'rentals',
-        );
-    if (!isSectionEnabled) return;
-    final isTypeEnabled = await SettingsService.isNotificationTypeEnabled(type);
-    if (!isTypeEnabled) return;
+    // Recipient-specific section and type preferences are checked server-side.
     await PushNotificationService.sendOrganizationNotification(
       organizationEmail: organizationEmail,
       title: title,
@@ -44,6 +37,7 @@ class RentalNotificationService {
       title: '🔑 عقد تأجير جديد',
       message:
           'تم إبرام عقد تأجير جديد للمستأجر "${rental.renterName}" للمادة "${rental.itemName}"',
+      payload: rental.id,
       notificationId: _generateNotificationId(rental.id, 'new_rent'),
     );
   }
@@ -54,6 +48,7 @@ class RentalNotificationService {
       title: '✅ إرجاع تأجير',
       message:
           'تم تأكيد إرجاع المادة "${rental.itemName}" للمستأجر "${rental.renterName}" بنجاح',
+      payload: rental.id,
       notificationId: _generateNotificationId(rental.id, 'ret_rent'),
     );
   }
@@ -98,6 +93,7 @@ class RentalNotificationService {
         message: expired
             ? 'عقد تأجير $customer متأخر عن موعد الإرجاع (${SectionNotificationSupport.formatDate(rental.endDate)})'
             : 'عقد تأجير $customer سينتهي ${days == 0 ? 'اليوم' : 'خلال $days يوم'}',
+        payload: rental.id,
         notificationId: SectionNotificationSupport.generateId(
           rental.id,
           'rent_$expired',
@@ -122,7 +118,7 @@ class RentalNotificationService {
           'تم إنشاء عقد إيجار جديد: ${rental.itemName} للمستأجر ${rental.renterName}',
       type: 'rental_created',
       actorEmail: actorEmail,
-      data: {'rentalId': rental.id},
+      data: {'rentalId': rental.id, 'rental_id': rental.id},
     );
   }
 
@@ -137,7 +133,7 @@ class RentalNotificationService {
           'تم تحديث عقد إيجار ${rental.itemName} للمستأجر ${rental.renterName}',
       type: 'rental_updated',
       actorEmail: actorEmail,
-      data: {'rentalId': rental.id},
+      data: {'rentalId': rental.id, 'rental_id': rental.id},
     );
   }
 
@@ -152,7 +148,7 @@ class RentalNotificationService {
       body: 'تم حذف عقد إيجار من النظام',
       type: 'rental_deleted',
       actorEmail: actorEmail,
-      data: {'rentalId': rentalId},
+      data: {'rentalId': rentalId, 'rental_id': rentalId},
     );
   }
 
@@ -167,7 +163,7 @@ class RentalNotificationService {
       body: 'تم حذف عقد إيجار من النظام',
       type: 'rental_deleted',
       actorEmail: actorEmail,
-      data: {'rentalId': rentalId},
+      data: {'rentalId': rentalId, 'rental_id': rentalId},
     );
   }
 
@@ -182,7 +178,7 @@ class RentalNotificationService {
           'تم إرجاع عقد الإيجار: ${rental.itemName} للمستأجر ${rental.renterName}',
       type: 'rental_returned',
       actorEmail: actorEmail,
-      data: {'rentalId': rental.id},
+      data: {'rentalId': rental.id, 'rental_id': rental.id},
     );
   }
 }

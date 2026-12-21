@@ -19,6 +19,7 @@ import '../../core/navigation/navigation_service.dart';
 import '../../core/permissions/permission_checker.dart';
 import '../../core/services/auth_navigation_service.dart';
 import '../../core/services/notifications/one_signal_notification_service.dart';
+import '../../core/services/notifications/push_notification_service.dart';
 import '../../core/services/session_service.dart';
 import '../../core/services/enabled_modules_service.dart';
 import '../../core/theme/assyrian_theme.dart';
@@ -89,7 +90,8 @@ class _SplashScreenState extends State<SplashScreen>
           _isChecking = false;
           _nextScreen = _buildCheckErrorScreen(
             title: 'لا يوجد اتصال بالخادم',
-            message: 'لا يوجد اتصال بالإنترنت.\nيرجى التحقق من الاتصال والمحاولة مرة أخرى.',
+            message:
+                'لا يوجد اتصال بالإنترنت.\nيرجى التحقق من الاتصال والمحاولة مرة أخرى.',
           );
         });
       }
@@ -112,6 +114,7 @@ class _SplashScreenState extends State<SplashScreen>
             _isChecking = false;
             _nextScreen = nextScreen;
           });
+          PushNotificationService.setNavigationReady(true);
         }
         return;
       }
@@ -161,7 +164,10 @@ class _SplashScreenState extends State<SplashScreen>
     }
   }
 
-  Future<Widget?> _attemptChecks(DateTime startTime, Duration minDisplayDuration) async {
+  Future<Widget?> _attemptChecks(
+    DateTime startTime,
+    Duration minDisplayDuration,
+  ) async {
     try {
       await AppInitializer.ensureInitialized();
 
@@ -194,8 +200,9 @@ class _SplashScreenState extends State<SplashScreen>
       // البدء. التسجيل غير ضروري للتوجيه ومسجّل أيضاً
       // عبر مستمع authStateChanges داخل OneSignal.
       unawaited(
-        OneSignalNotificationService.registerCurrentUserPlayerId()
-            .catchError((Object _) {}),
+        OneSignalNotificationService.registerCurrentUserPlayerId().catchError(
+          (Object _) {},
+        ),
       );
 
       final userEntity = UserEntity(
@@ -204,7 +211,9 @@ class _SplashScreenState extends State<SplashScreen>
         name: user.displayName,
         phoneNumber: user.phoneNumber,
         photoUrl: user.photoURL,
-        provider: user.providerData.isEmpty ? null : user.providerData.first.providerId,
+        provider: user.providerData.isEmpty
+            ? null
+            : user.providerData.first.providerId,
         createdAt: user.metadata.creationTime ?? DateTime.now(),
         lastLoginAt: user.metadata.lastSignInTime,
       );
@@ -260,14 +269,16 @@ class _SplashScreenState extends State<SplashScreen>
             userName: result.user?.name ?? userEntity.name ?? '',
           );
         case AuthNavigationType.navigateToMain:
-// تحميل مسبق للبيانات في شاشة السبلش لتسريع opening MainNavigationPage
+          // تحميل مسبق للبيانات في شاشة السبلش لتسريع opening MainNavigationPage
           await _preloadNavigationData(userEntity);
           await _waitForMinTime(startTime, minDisplayDuration);
           return const MainNavigationPage();
         case AuthNavigationType.error:
           return _buildCheckErrorScreen(
             title: 'تعذر إتمام العملية',
-            message: result.errorMessage ?? 'حدث خطأ أثناء التحقق من الحالة.\nيرجى المحاولة مرة أخرى.',
+            message:
+                result.errorMessage ??
+                'حدث خطأ أثناء التحقق من الحالة.\nيرجى المحاولة مرة أخرى.',
           );
       }
     } on Exception catch (_) {
@@ -303,7 +314,8 @@ class _SplashScreenState extends State<SplashScreen>
       navigationService.switchedUser.value = switchedUserData;
 
       // تحميل مسبق لعناصر التنقل مع الصلاحيات
-      final isAdmin = permissions.contains('admin') ||
+      final isAdmin =
+          permissions.contains('admin') ||
           permissions.contains('ADMIN') ||
           permissions.contains('users_manage');
       await navigationService.initializeNavigation(
@@ -492,7 +504,7 @@ class _SplashScreenState extends State<SplashScreen>
                       SizedBox(
                         width: 40.w,
                         height: 40.h,
-                      child: LoadingWidget(size: 40),
+                        child: LoadingWidget(size: 40),
                       ),
 
                       SizedBox(height: 16.h),
@@ -521,7 +533,3 @@ class _SplashScreenState extends State<SplashScreen>
     );
   }
 }
-
-
-
-

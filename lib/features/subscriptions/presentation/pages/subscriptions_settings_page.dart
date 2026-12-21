@@ -1032,7 +1032,8 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
                   ),
                 ),
                 Text(
-                  'توقيت موحد لبداية ونهاية الاشتراك',
+                  'قيمة ابتدائية عند اختيار تاريخ البداية يدوياً؛ '
+                      'الإنشاء والتجديد يأخذان وقت الوقت الحالي دائماً',
                   style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
                 ),
               ],

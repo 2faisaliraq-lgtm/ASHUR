@@ -115,14 +115,16 @@ function eligiblePlayerIds(users, userSettingsById, typeKey) {
     const data = user.data || {};
     if (data.isActive === false || data.notificationEnabled === false) continue;
     const settings = userSettingsById.get(user.id) || {};
+    // ⚠️ الإصلاح: الإشعارات الشخصية معطلة افتراضياً (false) — كان الافتراضي
+    // true يسبب إرسال إشعارات لمستخدمين معطلين أو لم يفعلوها أبداً.
     if (
-      !asBool(settings.enableNotifications, true) ||
-      !asBool(settings.enablePushNotifications, true)
+      !asBool(settings.enableNotifications, false) ||
+      !asBool(settings.enablePushNotifications, false)
     )
       continue;
     const preferenceKey = notificationPreferenceAliases[typeKey] || typeKey;
     const preferredValue = settings[preferenceKey] ?? settings[typeKey];
-    if (preferredValue !== undefined && !asBool(preferredValue, true)) continue;
+    if (preferredValue !== undefined && !asBool(preferredValue, false)) continue;
     const single = data.oneSignalPlayerId;
     if (typeof single === "string" && single.trim()) ids.add(single.trim());
     if (Array.isArray(data.oneSignalPlayerIds)) {
@@ -134,7 +136,7 @@ function eligiblePlayerIds(users, userSettingsById, typeKey) {
   return ids;
 }
 
-async function sendOneSignal(ids, notification, apiKey) {
+async function sendOneSignal(ids, notification, apiKey, sendAfter) {
   const allIds = Array.from(ids);
   if (allIds.length === 0) return;
   for (let index = 0; index < allIds.length; index += 2000) {
@@ -152,6 +154,8 @@ async function sendOneSignal(ids, notification, apiKey) {
         headings: { en: notification.title, ar: notification.title },
         contents: { en: notification.body, ar: notification.body },
         data: notification.data,
+        // ✅ إرسال بتوقيت دقيق (send_after) عند توفره — الساعة والدقيقة.
+        ...(sendAfter ? { send_after: sendAfter.toISOString() } : {}),
         android_sound: "default",
         android_priority: 10,
       }),
@@ -302,6 +306,10 @@ async function processSubscriptions(
         const daysRemaining = Math.round(
           (utcDay(endDate) - utcDay(new Date())) / 86400000,
         );
+        // ✅ الحساب بالساعة والدقيقة: لحظة التذكير = وقت الانتهاء - أيام
+        // التحذير (نفس الساعة والدقيقة)، والإشعار يُرسل عبر send_after.
+        const remindMomentFor = (daysBefore) =>
+          new Date(endDate.getTime() - daysBefore * 86400000);
         const dateKey = utcDay(new Date()).toString();
         const latestSettingsSnapshot = await db
           .collection(orgEmail)
@@ -353,7 +361,9 @@ async function processSubscriptions(
             latestSettingsById.set(userDoc.id, settingsDoc.data() || {});
           }
         }
-        if (daysRemaining < 0 || item.status === "expired") {
+        if (endDate.getTime() <= Date.now() || item.status === "expired") {
+          // ✅ لا يُرسل إشعار الانتهاء قبل بلوغ لحظة الاستحقاق نفسها
+          // (الحالة هنا تعني أن اللحظة بلوغت أو تجاوزت).
           if (
             !latestAlertsEnabled ||
             !latestPushEnabled ||
@@ -394,10 +404,12 @@ async function processSubscriptions(
           latestAlertsEnabled &&
           latestPushEnabled &&
           latestRenewalEnabled &&
-          item.status === "active" &&
-          latestWarningDays.includes(daysRemaining)
+          item.status === "active"
         ) {
           const recipients = new Set();
+          // لحظة التذكير الدقيقة لهذا الاشتراك (إن حان وقتها مستقبلاً).
+          let remindMoment = null;
+          let remindDaysBefore = null;
           const latestUsers = latestUsersSnapshot.docs.map((userDoc) => ({
             id: userDoc.id,
             data: userDoc.data(),
@@ -430,7 +442,29 @@ async function processSubscriptions(
               personalDays,
               latestWarningDays,
             );
-            if (!userDays.includes(daysRemaining)) continue;
+            const momentForUser = (daysBefore) => {
+              const moment = remindMomentFor(daysBefore);
+              return moment.getTime() > Date.now() ? moment : null;
+            };
+            // التذكير عند أقرب لحظة تذكير مستقبلية تطابق أيام المستخدم.
+            let userMoment = null;
+            let userDay = null;
+            for (const daysBefore of userDays) {
+              const moment = momentForUser(daysBefore);
+              if (!moment) continue;
+              if (!userMoment || moment < userMoment) {
+                userMoment = moment;
+                userDay = daysBefore;
+              }
+            }
+            if (!userMoment) continue;
+            if (
+              !remindMoment ||
+              userMoment.getTime() < remindMoment.getTime()
+            ) {
+              remindMoment = userMoment;
+              remindDaysBefore = userDay;
+            }
             const deviceIds = [
               ...(typeof user.data.oneSignalPlayerId === "string"
                 ? [user.data.oneSignalPlayerId.trim()]
@@ -445,19 +479,24 @@ async function processSubscriptions(
               if (playerId) recipients.add(playerId);
             }
           }
-          if (recipients.size === 0) continue;
+          if (recipients.size === 0 || !remindMoment) continue;
+          // ✅ مفتاح فريد لكل لحظة تذكير دقيقة (ساعة/دقيقة) بدل المفتاح
+          // اليومي، حتى يُجدول التذكير عند اللحظة نفسها بالضبط ولا يُرسل
+          // مبكراً في يوم سابق. لو جُدّد الاشتراك يتغير وقت الانتهاء فيختفي
+          // المفتاح القديم وتُحسب لحظة جديدة.
+          const momentKey = remindMoment.toISOString();
           await sendOncePerDay(
             db,
             orgEmail,
             doc.id,
             "subscription_alert_expiring_soon",
-            dateKey,
+            momentKey,
             () =>
               sendOneSignal(
                 recipients,
                 {
                   title: "تذكير بانتهاء الاشتراك",
-                  body: `باقي ${daysRemaining} يوم على انتهاء اشتراك ${item.customerName || "المشترك"} (${item.name || ""}).`,
+                  body: `باقي ${remindDaysBefore} يوم على انتهاء اشتراك ${item.customerName || "المشترك"} (${item.name || ""}).`,
                   data: {
                     type: "subscription_alert_expiring_soon",
                     subscription_id: doc.id || "",
@@ -465,6 +504,7 @@ async function processSubscriptions(
                   },
                 },
                 apiKey,
+                remindMoment,
               ),
           );
         }

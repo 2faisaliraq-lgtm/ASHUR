@@ -10,6 +10,7 @@ import 'package:get_it/get_it.dart';
 
 import '../../../../core/error/failures.dart';
 import '../../../../core/services/invoice_numbering_service.dart';
+import '../../../../core/services/notifications/notification_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../core/services/pdf/invoice_pdf_automation_service.dart';
 import '../../../../core/services/notifications/push_notification_service.dart';
@@ -269,6 +270,28 @@ class RentalBloc extends Bloc<RentalEvent, RentalState> {
               );
             } on Exception catch (_) {
               // فشل الإشعار لا يمنع إنشاء عقد الإيجار.
+            }
+          }());
+        }
+
+        if (event.rental.renterPhone?.isNotEmpty == true) {
+          unawaited(() async {
+            try {
+              await NotificationService().sendRentalRequestNotification(
+                organizationEmail: event.rental.organizationEmail,
+                customerPhone: event.rental.renterPhone!,
+                customerName: event.rental.customerName ??
+                    event.rental.renterName,
+                itemName: event.rental.itemName,
+                rentalPrice: event.rental.rentalPrice,
+                deposit: event.rental.deposit,
+                startDate: event.rental.startDate,
+                endDate: event.rental.endDate,
+                paymentFrequency: event.rental.paymentFrequency,
+                itemDescription: event.rental.itemDescription,
+              );
+            } on Exception catch (error) {
+              debugPrint('Customer rental message failed: $error');
             }
           }());
         }

@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get_it/get_it.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../email/email_normalization_service.dart';
 import '../../../app/routes/route_paths.dart';
 import '../../../features/customers/customer_feature.dart';
 import '../../../features/customers/domain/repositories/customer_repository.dart';
@@ -34,7 +35,25 @@ class NotificationNavigationService {
     NavigatorState navigator,
     Map<String, dynamic> data,
   ) async {
+    final currentOrganizationEmail = FirebaseAuth.instance.currentUser?.email;
+    final notificationOrganizationEmail = data['organization_email']
+        ?.toString()
+        .trim();
+    if (currentOrganizationEmail == null ||
+        currentOrganizationEmail.trim().isEmpty ||
+        notificationOrganizationEmail == null ||
+        notificationOrganizationEmail.isEmpty ||
+        !EmailNormalizationService().areEqual(
+          currentOrganizationEmail,
+          notificationOrganizationEmail,
+        )) {
+      return false;
+    }
     final type = (data['type'] ?? '').toString().toLowerCase();
+    if (type.startsWith('user_') || type == 'user') {
+      _openRoute(navigator, RoutePaths.usersList);
+      return true;
+    }
     final target = _targetFromPayload(data, type);
     if (target == null) return false;
 

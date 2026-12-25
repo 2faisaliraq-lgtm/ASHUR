@@ -1,14 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Permissive configuration for development -->
-    <base-config cleartextTrafficPermitted="true">
+    <!-- Production trusts system roots and rejects unencrypted HTTP. -->
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system"/>
-            <certificates src="user"/>
         </trust-anchors>
     </base-config>
 
-    <!-- Debug overrides for development -->
+    <!-- User-installed certificates are trusted only in debug builds. -->
     <debug-overrides>
         <trust-anchors>
             <certificates src="system"/>

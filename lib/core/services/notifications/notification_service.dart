@@ -1,12 +1,10 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 import '../../email/email_normalization_service.dart';
+import '../settings_service.dart';
 import '../pdf/pdf_settings_service.dart';
 import '../whatsapp_service.dart';
 
 /// خدمة إدارة الإشعارات المركزية
 class NotificationService {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final _emailService = EmailNormalizationService();
   final _pdfSettingsService = PdfSettingsService();
 
@@ -28,19 +26,23 @@ class NotificationService {
   Future<bool> isWhatsAppNotificationEnabled(String organizationEmail) async {
     try {
       final normalizedEmail = _emailService.normalize(organizationEmail);
-      final doc = await _firestore
-          .collection(normalizedEmail)
-          .doc('settings')
-          .collection('notifications')
-          .doc('settings')
-          .get();
+      if (!normalizedEmail.contains('@')) return false;
+      final settings = await SettingsService.getCustomerMessageSettings(
+        organizationEmail: normalizedEmail,
+      );
+      final configuredValue = settings['whatsappEnabled'];
+      if (configuredValue != null) {
+        return configuredValue == true ||
+            configuredValue.toString().toLowerCase() == 'true';
+      }
 
-      if (!doc.exists) return true; // افتراضياً مفعل
-
-      final data = doc.data();
-      return data?['whatsappEnabled'] ?? true;
+      // Older customer settings are stored with the customer module settings.
+      final customerSettings = await SettingsService.getCustomerSettings(
+        rethrowOnError: true,
+      );
+      return customerSettings['enableWhatsAppNotifications'] as bool? ?? true;
     } on Exception catch (_) {
-      return true; // في حالة الخطأ، نفترض أنه مفعل
+      return false;
     }
   }
 
@@ -51,24 +53,20 @@ class NotificationService {
   ) async {
     try {
       final normalizedEmail = _emailService.normalize(organizationEmail);
-      final doc = await _firestore
-          .collection(normalizedEmail)
-          .doc('settings')
-          .collection('notifications')
-          .doc('settings')
-          .get();
-
-      if (!doc.exists) return true;
-
-      final data = doc.data();
-      final notificationTypes =
-          data?['notificationTypes'] as Map<String, dynamic>?;
+      if (!normalizedEmail.contains('@')) return false;
+      final data = await SettingsService.getCustomerMessageSettings(
+        organizationEmail: normalizedEmail,
+      );
+      final notificationTypes = data['notificationTypes'] as Map?;
 
       if (notificationTypes == null) return true;
 
-      return notificationTypes[notificationType] ?? true;
+      final configuredValue = notificationTypes[notificationType];
+      if (configuredValue == null) return true;
+      return configuredValue == true ||
+          configuredValue.toString().toLowerCase() == 'true';
     } on Exception catch (_) {
-      return true;
+      return false;
     }
   }
 
@@ -222,6 +220,12 @@ class NotificationService {
       final isEnabled = await isWhatsAppNotificationEnabled(normalizedEmail);
       if (!isEnabled) return false;
 
+      final isTypeEnabled = await isNotificationTypeEnabled(
+        normalizedEmail,
+        'subscriptionRenewal',
+      );
+      if (!isTypeEnabled) return false;
+
       if (customerPhone.isEmpty) return false;
 
       // جلب اسم المؤسسة من الإعدادات
@@ -269,6 +273,12 @@ class NotificationService {
 
       final isEnabled = await isWhatsAppNotificationEnabled(normalizedEmail);
       if (!isEnabled) return false;
+
+      final isTypeEnabled = await isNotificationTypeEnabled(
+        normalizedEmail,
+        'paymentUpdate',
+      );
+      if (!isTypeEnabled) return false;
 
       if (customerPhone.isEmpty) return false;
 
@@ -357,6 +367,12 @@ class NotificationService {
       final isEnabled = await isWhatsAppNotificationEnabled(normalizedEmail);
       if (!isEnabled || customerPhone.isEmpty) return false;
 
+      final isTypeEnabled = await isNotificationTypeEnabled(
+        normalizedEmail,
+        'maintenanceRequest',
+      );
+      if (!isTypeEnabled) return false;
+
       // جلب اسم المؤسسة من الإعدادات
       final organizationName = await _getOrganizationName(organizationEmail);
 
@@ -400,6 +416,12 @@ class NotificationService {
       final isEnabled = await isWhatsAppNotificationEnabled(normalizedEmail);
       if (!isEnabled || customerPhone.isEmpty) return false;
 
+      final isTypeEnabled = await isNotificationTypeEnabled(
+        normalizedEmail,
+        'rentalRequest',
+      );
+      if (!isTypeEnabled) return false;
+
       final organizationName = await _getOrganizationName(organizationEmail);
 
       final message = WhatsAppService.createRentalRequestMessage(
@@ -436,6 +458,12 @@ class NotificationService {
 
       final isEnabled = await isWhatsAppNotificationEnabled(normalizedEmail);
       if (!isEnabled || customerPhone.isEmpty) return false;
+
+      final isTypeEnabled = await isNotificationTypeEnabled(
+        normalizedEmail,
+        'accountClearance',
+      );
+      if (!isTypeEnabled) return false;
 
       final organizationName = await _getOrganizationName(organizationEmail);
 

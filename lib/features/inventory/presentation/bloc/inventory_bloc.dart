@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:ashur/core/services/notifications/push_notification_service.dart';
 import 'package:ashur/core/services/notifications/sections/inventory_notification_service.dart';
 
-import 'package:ashur/core/services/settings_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:equatable/equatable.dart';
@@ -13,7 +12,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/error/failures.dart';
 import '../../../../core/permissions/permission_checker.dart';
-import '../../../../../core/services/notifications/sections/section_notification_support.dart';
 import '../../domain/entities/category_entity.dart';
 import '../../domain/entities/inventory_log_entity.dart';
 import '../../domain/entities/inventory_movement_entity.dart';
@@ -541,16 +539,6 @@ class InventoryBloc extends Bloc<InventoryEvent, InventoryState> {
           if (productActorEmail.isNotEmpty) {
             unawaited(() async {
               try {
-                final isSectionEnabled =
-                    await SectionNotificationSupport.isSectionEnabled(
-                      'inventory',
-                    );
-                if (!isSectionEnabled) return;
-                final isTypeEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'inventory_notify_new',
-                    );
-                if (!isTypeEnabled) return;
                 await InventoryNotificationService.notifyProductCreatedOrg(
                   newProduct,
                   actorEmail: productActorEmail,
@@ -715,16 +703,6 @@ class InventoryBloc extends Bloc<InventoryEvent, InventoryState> {
           if (deleteProductActorEmail.isNotEmpty) {
             unawaited(() async {
               try {
-                final isSectionEnabled =
-                    await SectionNotificationSupport.isSectionEnabled(
-                      'inventory',
-                    );
-                if (!isSectionEnabled) return;
-                final isTypeEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'inventory_notify_deleted',
-                    );
-                if (!isTypeEnabled) return;
                 await InventoryNotificationService.notifyProductDeletedOrg(
                   organizationEmail: event.organizationEmail,
                   productId: event.productId,
@@ -859,16 +837,6 @@ class InventoryBloc extends Bloc<InventoryEvent, InventoryState> {
           if (productActorEmail.isNotEmpty) {
             unawaited(() async {
               try {
-                final isSectionEnabled =
-                    await SectionNotificationSupport.isSectionEnabled(
-                      'inventory',
-                    );
-                if (!isSectionEnabled) return;
-                final isTypeEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'inventory_notify_quantity_update',
-                    );
-                if (!isTypeEnabled) return;
                 await InventoryNotificationService.notifyProductQuantityUpdated(
                   updatedProduct,
                   actorEmail: productActorEmail,

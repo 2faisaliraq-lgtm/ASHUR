@@ -11,10 +11,9 @@ import '../../../../core/error/failures.dart';
 import '../../../../../core/services/invoice_numbering_service.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../../core/services/pdf/invoice_pdf_automation_service.dart';
+import '../../../../../core/services/notifications/notification_service.dart';
 import '../../../../../core/services/notifications/push_notification_service.dart';
-import '../../../../../core/services/notifications/section_notification_service.dart';
 import '../../../../../core/services/notifications/sections/maintenance_notification_service.dart';
-import '../../../../../core/services/settings_service.dart';
 import '../../../../core/usecases/usecase.dart';
 import '../../../customers/domain/entities/customer_entity.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
@@ -437,6 +436,8 @@ class MaintenanceBloc extends Bloc<MaintenanceEvent, MaintenanceState> {
         return;
       }
 
+      unawaited(_sendCustomerMaintenanceMessage(event.request));
+
       // 3. إنشاء الفاتورة التلقائية (التسجيل تم ذرياً في المستودع)
       final shouldCreateInvoice =
           event.request.customerId != null &&
@@ -458,16 +459,6 @@ class MaintenanceBloc extends Bloc<MaintenanceEvent, MaintenanceState> {
       if (maintenanceActorEmail.isNotEmpty) {
         unawaited(() async {
           try {
-            final isSectionEnabled =
-                await SectionNotificationService.isSectionNotificationsEnabled(
-                  'maintenance',
-                );
-            if (!isSectionEnabled) return;
-            final isTypeEnabled =
-                await SettingsService.isNotificationTypeEnabled(
-                  'maintenance_notify_new',
-                );
-            if (!isTypeEnabled) return;
             await MaintenanceNotificationService.notifyMaintenanceCreatedOrg(
               event.request,
               actorEmail: maintenanceActorEmail,
@@ -504,6 +495,36 @@ class MaintenanceBloc extends Bloc<MaintenanceEvent, MaintenanceState> {
       await _reloadMaintenanceData(event.request.organizationEmail, emit);
     } on Exception catch (_) {
       emit(MaintenanceError('حدث خطأ غير متوقع'));
+    }
+  }
+
+  Future<void> _sendCustomerMaintenanceMessage(
+    MaintenanceRequestEntity request,
+  ) async {
+    final customerId = request.customerId;
+    if (customerId == null || customerId.isEmpty) return;
+
+    try {
+      final customerResult = await GetIt.instance<CustomerRepository>()
+          .getCustomerById(customerId);
+      CustomerEntity? customer;
+      customerResult.fold((_) {}, (value) => customer = value);
+      if (customer == null || customer!.phone.isEmpty) return;
+
+      await NotificationService().sendMaintenanceRequestNotification(
+        organizationEmail: request.organizationEmail,
+        customerPhone: customer!.phone,
+        customerName: request.customerName ?? customer!.name,
+        title: request.title,
+        priority: request.priority,
+        requestDate: request.requestDate,
+        description: request.description,
+        equipmentName: request.equipmentName,
+        scheduledDate: request.scheduledDate,
+        estimatedCost: request.estimatedCost,
+      );
+    } on Exception catch (error) {
+      debugPrint('Customer maintenance message failed: $error');
     }
   }
 
@@ -632,16 +653,6 @@ class MaintenanceBloc extends Bloc<MaintenanceEvent, MaintenanceState> {
               if (updateMaintenanceActorEmail.isNotEmpty) {
                 unawaited(() async {
                   try {
-                    final isSectionEnabled =
-                        await SectionNotificationService.isSectionNotificationsEnabled(
-                          'maintenance',
-                        );
-                    if (!isSectionEnabled) return;
-                    final isTypeEnabled =
-                        await SettingsService.isNotificationTypeEnabled(
-                          'maintenance_notify_updated',
-                        );
-                    if (!isTypeEnabled) return;
                     await MaintenanceNotificationService.notifyMaintenanceUpdatedOrg(
                       event.request,
                       actorEmail: updateMaintenanceActorEmail,
@@ -713,16 +724,6 @@ class MaintenanceBloc extends Bloc<MaintenanceEvent, MaintenanceState> {
               if (deleteMaintenanceActorEmail.isNotEmpty) {
                 unawaited(() async {
                   try {
-                    final isSectionEnabled =
-                        await SectionNotificationService.isSectionNotificationsEnabled(
-                          'maintenance',
-                        );
-                    if (!isSectionEnabled) return;
-                    final isTypeEnabled =
-                        await SettingsService.isNotificationTypeEnabled(
-                          'maintenance_notify_deleted',
-                        );
-                    if (!isTypeEnabled) return;
                     await MaintenanceNotificationService.notifyMaintenanceDeletedOrg(
                       organizationEmail: event.organizationEmail,
                       maintenanceId: event.id,

@@ -7,6 +7,7 @@ import 'package:get_it/get_it.dart';
 import '../../../features/invoices/domain/entities/invoice_entity.dart';
 import '../../../features/invoices/domain/repositories/invoice_repository.dart';
 import '../../../features/settings/domain/entities/pdf_settings_entity.dart';
+import '../notifications/notification_service.dart';
 import '../../utils/smart_number_formatter.dart';
 import 'pdf_service.dart';
 import 'pdf_settings_service.dart';
@@ -31,6 +32,7 @@ class InvoicePdfAutomationService {
     required InvoiceEntity invoice,
     required String organizationEmail,
     bool sendToCustomer = true,
+    String? customerMessageType,
   }) async {
     try {
       // 1. جلب إعدادات الفاتورة
@@ -86,6 +88,11 @@ class InvoicePdfAutomationService {
               invoice: invoice,
               pdfFile: pdfFile,
               settings: settings,
+              customerMessageType:
+                  customerMessageType ??
+                  (invoice.type == 'subscription'
+                      ? 'subscriptionCreated'
+                      : 'invoiceCreated'),
             );
           }
 
@@ -120,10 +127,15 @@ class InvoicePdfAutomationService {
     required InvoiceEntity invoice,
     required File pdfFile,
     required PdfSettingsEntity settings,
+    required String customerMessageType,
   }) async {
     try {
       // إرسال عبر واتساب (إذا تم تمكين الإرسال)
-      if (settings.sendViaWhatsApp) {
+      if (settings.sendViaWhatsApp &&
+          await _isCustomerMessageEnabled(
+            invoice.organizationEmail,
+            customerMessageType,
+          )) {
         await _sendViaWhatsApp(invoice, pdfFile, settings);
       }
 
@@ -195,7 +207,11 @@ class InvoicePdfAutomationService {
   ) async {
     try {
       // إرسال رسالة نصية فقط (إذا كان الإرسال عبر واتساب مفعلاً)
-      if (!settings.sendViaWhatsApp) {
+      if (!settings.sendViaWhatsApp ||
+          !await _isCustomerMessageEnabled(
+            invoice.organizationEmail,
+            'paymentUpdate',
+          )) {
         return; // إذا كان الإرسال عبر واتساب غير مفعل
       }
 
@@ -205,10 +221,27 @@ class InvoicePdfAutomationService {
         organizationName: settings.organizationName,
       );
 
-      // إرسال رسالة نصية عبر واتساب
+      await WhatsAppService.sendMessage(
+        phoneNumber: invoice.customerPhone,
+        message: message,
+      );
     } on Exception catch (_) {
       // فشل في إرسال رسالة إيصال نقدي
     }
+  }
+
+  Future<bool> _isCustomerMessageEnabled(
+    String organizationEmail,
+    String messageType,
+  ) async {
+    final notificationService = NotificationService();
+    return await notificationService.isWhatsAppNotificationEnabled(
+          organizationEmail,
+        ) &&
+        await notificationService.isNotificationTypeEnabled(
+          organizationEmail,
+          messageType,
+        );
   }
 
   /// مشاركة فاتورة PDF عبر واتساب (طريقة احتياطية)

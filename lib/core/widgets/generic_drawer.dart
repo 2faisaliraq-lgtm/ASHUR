@@ -230,10 +230,10 @@ class _GenericDrawerState extends State<GenericDrawer> {
       ),
       selected: item.isSelected,
       selectedTileColor: AssyrianTheme.primaryGold.withValues(alpha: 0.1),
-      onTap: () {
-        Navigator.of(context).pop();
-        item.onTap();
-      },
+      // Drawer item callbacks close the drawer themselves before navigating.
+      // Closing it again here popped the underlying page, which made section
+      // settings look like the user had pressed Back.
+      onTap: item.onTap,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       dense: true,
     );

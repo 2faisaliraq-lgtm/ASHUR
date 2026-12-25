@@ -3,6 +3,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
 
 import '../../../../../core/services/formatting_service.dart';
+import '../../../../../core/services/notifications/notification_service.dart';
 import '../../../../../core/services/pdf/pdf_settings_service.dart';
 import '../../../../../core/services/whatsapp_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
@@ -42,6 +43,26 @@ class SubscriptionCard extends StatelessWidget {
   /// إرسال رسالة تذكير بقرب انتهاء الاشتراك
   Future<void> _sendExpirationReminder(BuildContext context) async {
     try {
+      final notificationService = NotificationService();
+      final organizationEmail = subscription.organizationEmail;
+      final messagesEnabled = await notificationService
+          .isWhatsAppNotificationEnabled(organizationEmail);
+      final reminderEnabled = await notificationService.isNotificationTypeEnabled(
+        organizationEmail,
+        'subscriptionReminder',
+      );
+      if (!messagesEnabled || !reminderEnabled) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('رسائل تذكير الاشتراك للعملاء معطلة في الإعدادات'),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
+        return;
+      }
+
       // جلب رقم هاتف العميل من قاعدة البيانات (مثل التجديد)
       String? customerPhone = subscription.customerPhone;
       double? currentBalance;

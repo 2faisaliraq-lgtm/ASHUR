@@ -358,14 +358,15 @@ class CustomerCard extends StatelessWidget {
   /// إرسال رسالة تذكير بالدين عبر الواتساب
   Future<void> _sendDebtReminderWhatsApp(BuildContext context) async {
     try {
-      // الحصول على البريد الإلكتروني للمؤسسة
-      final user = FirebaseAuth.instance.currentUser;
-      if (user?.email == null) return;
+      final organizationEmail = customer.organizationEmail.isNotEmpty
+          ? customer.organizationEmail
+          : FirebaseAuth.instance.currentUser?.email;
+      if (organizationEmail == null || organizationEmail.isEmpty) return;
 
       // التحقق من تفعيل الإشعارات
       final notificationService = NotificationService();
       final isEnabled = await notificationService.isWhatsAppNotificationEnabled(
-        user!.email!,
+        organizationEmail,
       );
 
       if (!isEnabled) {
@@ -381,7 +382,7 @@ class CustomerCard extends StatelessWidget {
       }
 
       final isTypeEnabled = await notificationService.isNotificationTypeEnabled(
-        user.email!,
+        organizationEmail,
         'debtReminder',
       );
 

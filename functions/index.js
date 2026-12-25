@@ -1,68 +1,24 @@
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
+const crypto = require("crypto");
 const {
   normalizeOrganizationEmail,
+  resolveUserPermissions,
   getRecipientPlayerIds,
   canPerformActingNotificationAction,
   isSettingEnabled,
+  notificationCategoryPreferenceKey,
+  notificationPreferenceKeyForType,
+  personalAlertPreferenceKey,
 } = require("./notification_utils");
-
-function baghdadDateParts(date) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Baghdad",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const values = Object.fromEntries(
-    parts.map(({ type, value }) => [type, value]),
-  );
-  return {
-    year: Number(values.year),
-    month: Number(values.month),
-    day: Number(values.day),
-  };
-}
-
-function baghdadDayNumber(date) {
-  const { year, month, day } = baghdadDateParts(date);
-  return Date.UTC(year, month - 1, day) / 86400000;
-}
-
-function parseWarningDays(value) {
-  let parsed = value;
-  if (typeof parsed === "string") {
-    try {
-      parsed = JSON.parse(parsed);
-    } catch (_error) {
-      parsed = parsed.replace(/^\[/, "").replace(/\]$/, "").split(",");
-    }
-  }
-  if (!Array.isArray(parsed)) return [1, 2, 3];
-  return [
-    ...new Set(
-      parsed
-        .map((day) => Number.parseInt(String(day).trim(), 10))
-        .filter((day) => Number.isInteger(day) && day > 0),
-    ),
-  ];
-}
-
-function readPersonalWarningDays(settings, fallback) {
-  const hasNewKey = Object.prototype.hasOwnProperty.call(
-    settings,
-    "subscriptionWarningDays",
-  );
-  const hasLegacyKey = Object.prototype.hasOwnProperty.call(
-    settings,
-    "warningDays",
-  );
-  if (!hasNewKey && !hasLegacyKey) return fallback;
-  const value = hasNewKey
-    ? settings.subscriptionWarningDays
-    : settings.warningDays;
-  return value === null ? fallback : parseWarningDays(value);
-}
+const {
+  baghdadDateKey,
+  parseWarningDays,
+  readPersonalWarningDays,
+  momentOfDayMinusDays,
+  isReminderForCurrentExpiry,
+  shouldReplaceScheduledReminder,
+} = require("./subscription_expiry_utils");
 
 function isNotificationSettingEnabled(settings, key, defaultValue = false) {
   if (!settings || settings[key] === undefined || settings[key] === null) {
@@ -77,6 +33,119 @@ const db = admin.firestore();
 const ONESIGNAL_APP_ID = "e309b00d-2d36-4285-ac55-f7b5831d731d";
 const notificationSettingsCache = new Map();
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 دقائق
+
+// Callable methods use the Admin SDK, which bypasses Firestore Rules. Bind
+// every client supplied tenant to the authenticated owner or a live member
+// record before constructing any tenant document references.
+async function requireOrganizationAccess(context, requestedEmail) {
+  if (!context?.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "يجب تسجيل الدخول");
+  }
+
+  const organizationEmail = normalizeOrganizationEmail(requestedEmail);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(organizationEmail)) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "بريد المؤسسة غير صالح",
+    );
+  }
+
+  const callerEmail = normalizeOrganizationEmail(context.auth.token?.email);
+  if (!callerEmail) {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "لا يملك المستخدم بريداً إلكترونياً صالحاً",
+    );
+  }
+  if (callerEmail === organizationEmail) return organizationEmail;
+
+  const memberRef = db
+    .collection(organizationEmail)
+    .doc("users")
+    .collection("users")
+    .doc(context.auth.uid);
+  const memberSnapshot = await memberRef.get();
+  const member = memberSnapshot.exists ? memberSnapshot.data() : null;
+  if (
+    !member ||
+    member.isActive === false ||
+    normalizeOrganizationEmail(member.email) !== callerEmail
+  ) {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "ليس لديك صلاحية للوصول لهذه المؤسسة",
+    );
+  }
+  return organizationEmail;
+}
+
+async function getOrganizationPermissions(context, organizationEmail) {
+  const normalizedEmail = await requireOrganizationAccess(
+    context,
+    organizationEmail,
+  );
+  const callerEmail = normalizeOrganizationEmail(context.auth.token?.email);
+  if (callerEmail === normalizedEmail) {
+    return { organizationEmail: normalizedEmail, permissions: new Set(["admin"]) };
+  }
+
+  const memberSnapshot = await db
+    .collection(normalizedEmail)
+    .doc("users")
+    .collection("users")
+    .doc(context.auth.uid)
+    .get();
+  const member = memberSnapshot.data() || {};
+  const rolesSnapshot = await db
+    .collection(normalizedEmail)
+    .doc("users")
+    .collection("roles")
+    .get();
+  const rolesById = new Map(rolesSnapshot.docs.map((doc) => [doc.id, doc.data()]));
+  return {
+    organizationEmail: normalizedEmail,
+    permissions: resolveUserPermissions(member, rolesById),
+  };
+}
+
+async function requireOrganizationPermission(context, organizationEmail, allowed) {
+  const result = await getOrganizationPermissions(context, organizationEmail);
+  const permissions = result.permissions;
+  if (
+    !permissions.has("admin") &&
+    !permissions.has("super_admin") &&
+    !allowed.some((permission) => permissions.has(permission))
+  ) {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "ليس لديك الصلاحية المطلوبة",
+    );
+  }
+  return result.organizationEmail;
+}
+
+async function organizationHasPermission(context, organizationEmail, permission) {
+  const { permissions } = await getOrganizationPermissions(
+    context,
+    organizationEmail,
+  );
+  return (
+    permissions.has("admin") ||
+    permissions.has("super_admin") ||
+    permissions.has(permission)
+  );
+}
+
+function invoicePermissionForType(type) {
+  const permissions = {
+    sales: "invoices_sales_manage",
+    purchase: "invoices_purchase_manage",
+    cash: "invoices_cash_manage",
+    subscription: "invoices_subscription_manage",
+    sales_return: "invoices_sales_return_manage",
+  };
+  return permissions[type] || null;
+}
 
 function getCachedSettings(organizationEmail) {
   const entry = notificationSettingsCache.get(organizationEmail);
@@ -99,9 +168,14 @@ function clearNotificationSettingsCache(organizationEmail) {
   notificationSettingsCache.delete(organizationEmail);
 }
 
-async function getOrganizationNotificationSettings(organizationEmail) {
-  const cached = getCachedSettings(organizationEmail);
-  if (cached) return cached;
+async function getOrganizationNotificationSettings(
+  organizationEmail,
+  { useCache = true } = {},
+) {
+  if (useCache) {
+    const cached = getCachedSettings(organizationEmail);
+    if (cached) return cached;
+  }
   const snapshot = await db
     .collection(organizationEmail)
     .doc("settings")
@@ -114,15 +188,8 @@ async function getOrganizationNotificationSettings(organizationEmail) {
     byCategory[setting.category] = byCategory[setting.category] || {};
     byCategory[setting.category][setting.key] = setting.value;
   }
-  setCachedSettings(organizationEmail, byCategory);
+  if (useCache) setCachedSettings(organizationEmail, byCategory);
   return byCategory;
-}
-
-// ✅ حساب اللحظة التي يجب إرسال تذكير "قرب الانتهاء" عندها بالساعة والدقيقة:
-// وقت الانتهاء نفسه مطروحاً منه أيام التحذير (مثال: انتهاء 15-3 الساعة
-// 14:30 وتحذير قبل 3 أيام → التذكير 12-3 الساعة 14:30).
-function momentOfDayMinusDays(endDate, days) {
-  return new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
 }
 
 async function sendScheduledOrganizationPush({
@@ -150,7 +217,7 @@ async function sendScheduledOrganizationPush({
         target_channel: "push",
         headings: { en: title, ar: title },
         contents: { en: body, ar: body },
-        data: { ...data, type },
+        data: { ...data, type, organization_email: organizationEmail },
         android_sound: "default",
         android_priority: 10,
       }),
@@ -731,10 +798,11 @@ exports.createSubscriptionAtomic = functions.https.onCall(
       );
     }
 
-    const normalizedEmail = organizationEmail
-      .toLowerCase()
-      .replace(/\./g, "")
-      .replace(/\+.*/, "");
+    const normalizedEmail = await requireOrganizationPermission(
+      context,
+      organizationEmail,
+      ["subscriptions_create"],
+    );
     const subscriptionDocRef = db
       .collection(normalizedEmail)
       .doc("subscriptions")
@@ -745,14 +813,14 @@ exports.createSubscriptionAtomic = functions.https.onCall(
     // (إصلاح تحقق يدوي 2026-10-11): كان هذا الفحص داخل
     // المعاملة ويكتب سجل الرفض عبر transaction.set ثم
     // يرمي خطأ — لكن رمي الخطأ يُلغي المعاملة فيُلغى
-    // سجل الرفض معها فلا يُحفظ أبداً (النية كانت توثيق
-    // الرفض). الفحص يعتمد فقط على بيانات الطلب (صلاحيات
-    // الرمز ووجود الفاتورة) لا على بيانات المعاملة، لذلك
-    // نُقل قبل المعاملة ويُكتب السجل خارجها فيُحفظ فعلاً.
-    const hasInvoicePermission =
-      context.token.permissions &&
-      context.token.permissions.includes("invoices_subscription_manage");
-    if (!hasInvoicePermission && !invoice) {
+    // سجل الرفض معها فلا يُحفظ أبداً. افحص صلاحيات المستخدم
+    // قبل بدء المعاملة حتى لا تعتمد على claims قديمة في الرمز.
+    const hasInvoicePermission = await organizationHasPermission(
+      context,
+      normalizedEmail,
+      "invoices_subscription_manage",
+    );
+    if (invoice && !hasInvoicePermission) {
       const logDocRef = db
         .collection(normalizedEmail)
         .doc("subscriptions")
@@ -1242,10 +1310,11 @@ exports.renewSubscriptionAtomic = functions.https.onCall(
       );
     }
 
-    const normalizedEmail = organizationEmail
-      .toLowerCase()
-      .replace(/\./g, "")
-      .replace(/\+.*/, "");
+    const normalizedEmail = await requireOrganizationPermission(
+      context,
+      organizationEmail,
+      ["subscriptions_edit"],
+    );
     const subDocRef = db
       .collection(normalizedEmail)
       .doc("subscriptions")
@@ -1592,10 +1661,11 @@ exports.deleteSubscriptionAtomic = functions.https.onCall(
       );
     }
 
-    const normalizedEmail = organizationEmail
-      .toLowerCase()
-      .replace(/\./g, "")
-      .replace(/\+.*/, "");
+    const normalizedEmail = await requireOrganizationPermission(
+      context,
+      organizationEmail,
+      ["subscriptions_delete"],
+    );
     const subscriptionDocRef = db
       .collection(normalizedEmail)
       .doc("subscriptions")
@@ -1806,10 +1876,11 @@ exports.updateSubscriptionStatusAtomic = functions.https.onCall(
       );
     }
 
-    const normalizedEmail = organizationEmail
-      .toLowerCase()
-      .replace(/\./g, "")
-      .replace(/\+.*/, "");
+    const normalizedEmail = await requireOrganizationPermission(
+      context,
+      organizationEmail,
+      ["subscriptions_edit"],
+    );
     const subscriptionDocRef = db
       .collection(normalizedEmail)
       .doc("subscriptions")
@@ -2035,10 +2106,11 @@ exports.rechargeActivationsAtomic = functions.https.onCall(
       );
     }
 
-    const normalizedEmail = organizationEmail
-      .toLowerCase()
-      .replace(/\./g, "")
-      .replace(/\+.*/, "");
+    const normalizedEmail = await requireOrganizationPermission(
+      context,
+      organizationEmail,
+      ["subscriptions_settings_manage"],
+    );
 
     const totalPrice = quantity * pricePerActivation;
     const rechargeId = Date.now().toString();
@@ -2236,26 +2308,11 @@ exports.clearSubscriptionLogsAtomic = functions.https.onCall(
       );
     }
 
-    // فحص أمني: يجب أن يطابق بريد المستخدم الحالي بريد المؤسسة
-    // (نفس _canAccessOrganization في جانب Dart) — يمنع مستخدماً
-    // من حذف سجلات مؤسسة أخرى.
-    const userEmail = context.token.email;
-    if (!userEmail) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "لا يملك المستخدم بريداً إلكترونياً",
-      );
-    }
-    const normalizeEmail = (email) =>
-      email.toLowerCase().replace(/\./g, "").replace(/\+.*/, "");
-    if (normalizeEmail(userEmail) !== normalizeEmail(organizationEmail)) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "ليس لديك صلاحية للوصول لهذه المؤسسة",
-      );
-    }
-
-    const normalizedEmail = normalizeEmail(organizationEmail);
+    const normalizedEmail = await requireOrganizationPermission(
+      context,
+      organizationEmail,
+      ["subscriptions_settings_manage"],
+    );
 
     // بناء الاستعلام (خارج المعاملة — Firestore Transactions
     // لا تدعم queries). نفس فلاتر جانب Dart بالضبط.
@@ -2787,10 +2844,11 @@ exports.createCustomerAtomic = functions.https.onCall(async (data, context) => {
     );
   }
 
-  const normalizedEmail = organizationEmail
-    .toLowerCase()
-    .replace(/\./g, "")
-    .replace(/\+.*/, "");
+  const normalizedEmail = await requireOrganizationPermission(
+    context,
+    organizationEmail,
+    ["customers_create"],
+  );
   const customersCollection = db
     .collection(normalizedEmail)
     .doc("customers")
@@ -3080,10 +3138,11 @@ exports.updateCustomerAtomic = functions.https.onCall(async (data, context) => {
     );
   }
 
-  const normalizedEmail = organizationEmail
-    .toLowerCase()
-    .replace(/\./g, "")
-    .replace(/\+.*/, "");
+  const normalizedEmail = await requireOrganizationPermission(
+    context,
+    organizationEmail,
+    ["customers_edit"],
+  );
   const customersCollection = db
     .collection(normalizedEmail)
     .doc("customers")
@@ -3487,10 +3546,11 @@ exports.deleteCustomerAtomic = functions.https.onCall(async (data, context) => {
     );
   }
 
-  const normalizedEmail = organizationEmail
-    .toLowerCase()
-    .replace(/\./g, "")
-    .replace(/\+.*/, "");
+  const normalizedEmail = await requireOrganizationPermission(
+    context,
+    organizationEmail,
+    ["customers_delete"],
+  );
   const customerDocRef = db
     .collection(normalizedEmail)
     .doc("customers")
@@ -3768,10 +3828,18 @@ exports.createInvoiceAtomic = functions.https.onCall(async (data, context) => {
     );
   }
 
-  const normalizedEmail = organizationEmail
-    .toLowerCase()
-    .replace(/\./g, "")
-    .replace(/\+.*/, "");
+  const invoicePermission = invoicePermissionForType(invoice?.type);
+  if (!invoicePermission) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "نوع الفاتورة غير صالح",
+    );
+  }
+  const normalizedEmail = await requireOrganizationPermission(
+    context,
+    organizationEmail,
+    [invoicePermission],
+  );
   const invoiceDocRef = db
     .collection(normalizedEmail)
     .doc("invoices")
@@ -3784,16 +3852,6 @@ exports.createInvoiceAtomic = functions.https.onCall(async (data, context) => {
       const docSnapshot = await transaction.get(invoiceDocRef);
       if (docSnapshot.exists) {
         throw new Error("الفاتورة موجودة مسبقاً");
-      }
-
-      // Check invoice permission
-      const hasInvoicePermission =
-        context.token.permissions &&
-        (context.token.permissions.includes("invoices_sales_manage") ||
-          context.token.permissions.includes("invoices_purchase_manage") ||
-          context.token.permissions.includes("invoices_cash_manage"));
-      if (!hasInvoicePermission) {
-        throw new Error("ليس لديك صلاحية إنشاء فاتورة");
       }
 
       // ✅ إصلاح ذري (2026-10-08): قراءة مستندي العميل والصندوق
@@ -4015,10 +4073,18 @@ exports.updateInvoiceAtomic = functions.https.onCall(async (data, context) => {
     );
   }
 
-  const normalizedEmail = organizationEmail
-    .toLowerCase()
-    .replace(/\./g, "")
-    .replace(/\+.*/, "");
+  const invoicePermission = invoicePermissionForType(invoice?.type);
+  if (!invoicePermission) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "نوع الفاتورة غير صالح",
+    );
+  }
+  const normalizedEmail = await requireOrganizationPermission(
+    context,
+    organizationEmail,
+    [invoicePermission],
+  );
   const invoiceDocRef = db
     .collection(normalizedEmail)
     .doc("invoices")
@@ -4033,6 +4099,10 @@ exports.updateInvoiceAtomic = functions.https.onCall(async (data, context) => {
         throw new Error("الفاتورة غير موجودة");
       }
 
+      if (invoice.type !== docSnapshot.data()?.["type"]) {
+        throw new Error("لا يمكن تغيير نوع الفاتورة أثناء التعديل");
+      }
+
       // Check for concurrent modification
       if (expectedUpdatedAt) {
         const existingUpdatedAt = docSnapshot.data()?.["updatedAt"]?.toDate();
@@ -4044,16 +4114,6 @@ exports.updateInvoiceAtomic = functions.https.onCall(async (data, context) => {
             "تم تعديل الفاتورة من قبل مستخدم آخر، يرجى إعادة المحاولة",
           );
         }
-      }
-
-      // Check invoice permission
-      const hasInvoicePermission =
-        context.token.permissions &&
-        (context.token.permissions.includes("invoices_sales_manage") ||
-          context.token.permissions.includes("invoices_purchase_manage") ||
-          context.token.permissions.includes("invoices_cash_manage"));
-      if (!hasInvoicePermission) {
-        throw new Error("ليس لديك صلاحية تحديث فاتورة");
       }
 
       const prevInvoice = docSnapshot.data();
@@ -4263,10 +4323,11 @@ exports.deleteInvoiceAtomic = functions.https.onCall(async (data, context) => {
     );
   }
 
-  const normalizedEmail = organizationEmail
-    .toLowerCase()
-    .replace(/\./g, "")
-    .replace(/\+.*/, "");
+  const normalizedEmail = await requireOrganizationPermission(
+    context,
+    organizationEmail,
+    ["invoices_delete"],
+  );
   const invoiceDocRef = db
     .collection(normalizedEmail)
     .doc("invoices")
@@ -4294,16 +4355,6 @@ exports.deleteInvoiceAtomic = functions.https.onCall(async (data, context) => {
             "تم تعديل الفاتورة من قبل مستخدم آخر، يرجى إعادة المحاولة",
           );
         }
-      }
-
-      // Check invoice permission
-      const hasInvoicePermission =
-        context.token.permissions &&
-        (context.token.permissions.includes("invoices_sales_manage") ||
-          context.token.permissions.includes("invoices_purchase_manage") ||
-          context.token.permissions.includes("invoices_cash_manage"));
-      if (!hasInvoicePermission) {
-        throw new Error("ليس لديك صلاحية حذف فاتورة");
       }
 
       // ✅ إصلاح ذري (2026-10-08): قراءة مستندي العميل والصندوق
@@ -4448,14 +4499,8 @@ exports.subscriptionsHealth = functions.https.onCall(async () => {
 // تعيين كلمة مرور أي حساب آخر. لا تُجزّئها ولا تُزل
 // هذا التحقق أبداً.
 //
-// ⚠️ إعداد SMTP: أضف متغيرات البيئة في Firebase:
-//   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM
-// بدونها يعمل sendEmailOTP في وضع التطوير (يسجّل الرمز
-// بدلاً من إرساله) ولا يُرسل بريداً فعلياً.
-//
-// ⚠️ ملاحظة أمان: الرمز 6 أرقام — لحمايته من القوة العمياء
-// أضف عدّاد محاولات فاشلة في مستند الرمز وقفله بعد
-// عدد محدد (تحسين مستقبلي اختياري).
+// إعداد SMTP مطلوب للإرسال. الرموز تُنشأ وتُحفظ مجزأة على الخادم،
+// مع حد زمني للإرسال وحد أقصى للمحاولات الخاطئة.
 
 const nodemailer = require("nodemailer");
 
@@ -4503,38 +4548,145 @@ function buildMailTransporter() {
   });
 }
 
-// إرسال بريد رمز التحقق — تُستدعى من العميل بعد حفظ الرمز
-// في Firestore. تتحقق أن الرمز محفوظ فعلاً ويطابق قبل
-// الإرسال (يمنع إرسال رموز مزيفة). لا تتطلب تسجيل دخول
-// (تدفق التسجيل ونسيان كلمة المرور لمستخدم غير مسجّل).
-exports.sendEmailOTP = functions.https.onCall(async (data, context) => {
-  const email = data && data.email;
-  const otpCode = data && data.otpCode;
-  if (!email || !otpCode) {
-    throw new functions.https.HttpsError(
-      "invalid-argument",
-      "البريد الإلكتروني ورمز التحقق مطلوبان",
-    );
-  }
+function hashOtp(code, salt) {
+  return crypto.createHash("sha256").update(`${salt}:${code}`).digest("hex");
+}
 
-  const normalizedEmail = normalizeEmail(email);
-  const otpRef = db.collection(normalizedEmail).doc("otp_codes");
-
-  // تحقق أن الرمز محفوظ فعلاً ويطابق — يمنع إرسال رموز مزيفة
-  const snapshot = await otpRef.get();
-  if (!snapshot.exists) {
-    throw new functions.https.HttpsError(
-      "not-found",
-      "رمز التحقق غير موجود، اطلب رمزاً جديداً",
-    );
+function matchesOtpHash(actualHash, expectedHash) {
+  if (typeof actualHash !== "string" || typeof expectedHash !== "string") {
+    return false;
   }
-  const otpData = snapshot.data();
-  if (!otpData || otpData.otpCode !== otpCode) {
+  const actual = Buffer.from(actualHash, "hex");
+  const expected = Buffer.from(expectedHash, "hex");
+  return (
+    actual.length === expected.length &&
+    actual.length > 0 &&
+    crypto.timingSafeEqual(actual, expected)
+  );
+}
+
+async function consumeEmailOTP(email, otpCode) {
+  if (typeof otpCode !== "string" || !/^\d{6}$/.test(otpCode)) {
     throw new functions.https.HttpsError(
       "invalid-argument",
       "رمز التحقق غير صحيح",
     );
   }
+
+  const otpRef = db.collection(email).doc("otp_codes");
+  let failure = null;
+  await db.runTransaction(async (transaction) => {
+    failure = null;
+    const snapshot = await transaction.get(otpRef);
+    if (!snapshot.exists) {
+      failure = { code: "not-found", message: "رمز التحقق غير موجود أو منتهي الصلاحية" };
+      return;
+    }
+
+    const otpData = snapshot.data() || {};
+    const expiresAt = otpData.expiresAt?.toDate?.();
+    if (
+      otpData.used === true ||
+      !expiresAt ||
+      expiresAt.getTime() <= Date.now()
+    ) {
+      failure = {
+        code: "failed-precondition",
+        message: "رمز التحقق غير موجود أو منتهي الصلاحية أو تم استخدامه",
+      };
+      return;
+    }
+
+    const failedAttempts = Number.isInteger(otpData.failedAttempts)
+      ? otpData.failedAttempts
+      : 0;
+    if (failedAttempts >= 5) {
+      failure = {
+        code: "resource-exhausted",
+        message: "تجاوزت عدد المحاولات، اطلب رمزاً جديداً بعد قليل",
+      };
+      return;
+    }
+
+    const suppliedHash = hashOtp(otpCode, otpData.otpSalt);
+    if (!matchesOtpHash(suppliedHash, otpData.otpHash)) {
+      const nextAttempts = failedAttempts + 1;
+      transaction.update(otpRef, {
+        failedAttempts: nextAttempts,
+        ...(nextAttempts >= 5 ? { used: true } : {}),
+      });
+      failure = {
+        code: nextAttempts >= 5 ? "resource-exhausted" : "invalid-argument",
+        message:
+          nextAttempts >= 5
+            ? "تم إيقاف الرمز بعد محاولات خاطئة متعددة، اطلب رمزاً جديداً"
+            : "رمز التحقق غير صحيح",
+      };
+      return;
+    }
+
+    transaction.update(otpRef, {
+      used: true,
+      usedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  });
+
+  if (failure) {
+    throw new functions.https.HttpsError(failure.code, failure.message);
+  }
+}
+
+// Generates and emails the OTP on the server; the client never writes or
+// supplies the code stored in Firestore.
+exports.sendEmailOTP = functions.https.onCall(async (data) => {
+  const email = data && data.email;
+  if (typeof email !== "string" || !email.trim()) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "البريد الإلكتروني مطلوب",
+    );
+  }
+
+  const normalizedEmail = normalizeEmail(email);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalizedEmail)) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "البريد الإلكتروني غير صالح",
+    );
+  }
+
+  const otpRef = db.collection(normalizedEmail).doc("otp_codes");
+  const transporter = buildMailTransporter();
+  if (!transporter) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "خدمة البريد الإلكتروني غير مهيأة حالياً",
+    );
+  }
+
+  const otpCode = crypto.randomInt(0, 1000000).toString().padStart(6, "0");
+  const otpSalt = crypto.randomBytes(16).toString("hex");
+  const now = Date.now();
+  await db.runTransaction(async (transaction) => {
+    const current = await transaction.get(otpRef);
+    const lastSentAt = current.data()?.lastSentAt?.toMillis?.() || 0;
+    if (lastSentAt && now - lastSentAt < 60 * 1000) {
+      throw new functions.https.HttpsError(
+        "resource-exhausted",
+        "انتظر دقيقة قبل طلب رمز جديد",
+      );
+    }
+    transaction.set(otpRef, {
+      email: normalizedEmail,
+      otpHash: hashOtp(otpCode, otpSalt),
+      otpSalt,
+      expiresAt: admin.firestore.Timestamp.fromMillis(now + 10 * 60 * 1000),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      lastSentAt: admin.firestore.FieldValue.serverTimestamp(),
+      failedAttempts: 0,
+      used: false,
+    });
+  });
 
   const subject = "رمز التحقق - نظام آشور";
   const text = "رمز التحقق الخاص بك هو: " + otpCode + "\nصالح لمدة 10 دقائق.";
@@ -4543,16 +4695,6 @@ exports.sendEmailOTP = functions.https.onCall(async (data, context) => {
     otpCode +
     "</b></p><p>صالح لمدة 10 دقائق.</p>";
 
-  const transporter = buildMailTransporter();
-  if (!transporter) {
-    // وضع التطوير: لا توجد بيانات SMTP — سجّل الرمز بدلاً من الإرسال
-    functions.logger.warn("sendEmailOTP: SMTP غير مُعدّ — الرمز", {
-      email: normalizedEmail,
-      otpCode: otpCode,
-    });
-    return { sent: false, devMode: true };
-  }
-
   const mailOptions = {
     from: process.env.SMTP_FROM || process.env.SMTP_USER,
     to: normalizedEmail,
@@ -4560,25 +4702,64 @@ exports.sendEmailOTP = functions.https.onCall(async (data, context) => {
     text: text,
     html: html,
   };
-  await transporter.sendMail(mailOptions);
-  return { sent: true };
+  try {
+    await transporter.sendMail(mailOptions);
+    return { sent: true, expiresInSeconds: 600 };
+  } catch (error) {
+    await otpRef.update({ used: true }).catch(() => {});
+    functions.logger.error("sendEmailOTP failed", {
+      email: normalizedEmail,
+      error: error?.message,
+    });
+    throw new functions.https.HttpsError(
+      "internal",
+      "تعذر إرسال رمز التحقق، حاول مرة أخرى",
+    );
+  }
+});
+
+exports.verifyEmailOTP = functions.https.onCall(async (data) => {
+  const email = data && data.email;
+  const otpCode = data && data.otpCode;
+  if (typeof email !== "string" || !email.trim()) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "البريد الإلكتروني مطلوب",
+    );
+  }
+  const normalizedEmail = normalizeEmail(email);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalizedEmail)) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "البريد الإلكتروني غير صالح",
+    );
+  }
+  await consumeEmailOTP(normalizedEmail, otpCode);
+  return { verified: true };
 });
 
 // إعادة تعيين كلمة المرور عبر رمز OTP — تتحقق من الرمز وتستهلكه
 // ذرياً على الخادم (runTransaction واحدة) قبل تغيير كلمة
 // المرور عبر Firebase Auth. العميل يرسل {email, otpCode,
 // newPassword} فقط — لا يُثق بأي تحقق سابق من العميل.
-exports.resetPasswordWithOTP = functions.https.onCall(async (data, context) => {
+exports.resetPasswordWithOTP = functions.https.onCall(async (data) => {
   const email = data && data.email;
   const otpCode = data && data.otpCode;
   const newPassword = data && data.newPassword;
-  if (!email || !otpCode || !newPassword) {
+  if (
+    typeof email !== "string" ||
+    !email.trim() ||
+    typeof otpCode !== "string" ||
+    !otpCode ||
+    typeof newPassword !== "string" ||
+    !newPassword
+  ) {
     throw new functions.https.HttpsError(
       "invalid-argument",
       "البريد الإلكتروني ورمز التحقق وكلمة المرور الجديدة مطلوبون",
     );
   }
-  if (typeof newPassword !== "string" || newPassword.length < 6) {
+  if (newPassword.length < 6) {
     throw new functions.https.HttpsError(
       "invalid-argument",
       "كلمة المرور يجب أن تكون 6 أحرف على الأقل",
@@ -4586,52 +4767,13 @@ exports.resetPasswordWithOTP = functions.https.onCall(async (data, context) => {
   }
 
   const normalizedEmail = normalizeEmail(email);
-  const otpRef = db.collection(normalizedEmail).doc("otp_codes");
-
-  // 1. استهلاك الرمز ذرياً: التحقق + تعليم used:true في معاملة
-  //    واحدة قبل تغيير كلمة المرور (يمنع الاستهلاك المزدوج
-  //    TOCTOU). ⚠️ لا تُرمِ خطأ داخل المعاملة (يُعيد Firestore
-  //    تنفيذها) — استخدم متغير فشل وارمِ بعد اكتمالها.
-  let otpFailure = null;
-  await db.runTransaction(async (transaction) => {
-    otpFailure = null; // إعادة تعيين عند إعادة تنفيذ المعاملة
-    const snapshot = await transaction.get(otpRef);
-    if (!snapshot.exists) {
-      otpFailure = {
-        code: "not-found",
-        message: "رمز التحقق غير موجود أو منتهي الصلاحية",
-      };
-      return;
-    }
-    const otpData = snapshot.data();
-    if (!otpData || otpData.used === true) {
-      otpFailure = {
-        code: "failed-precondition",
-        message: "تم استخدام رمز التحقق بالفعل",
-      };
-      return;
-    }
-    const expiresAt = otpData.expiresAt ? otpData.expiresAt.toDate() : null;
-    if (expiresAt && expiresAt.getTime() <= Date.now()) {
-      otpFailure = {
-        code: "failed-precondition",
-        message: "انتهت صلاحية رمز التحقق",
-      };
-      return;
-    }
-    if (otpData.otpCode !== otpCode) {
-      otpFailure = {
-        code: "invalid-argument",
-        message: "رمز التحقق غير صحيح",
-      };
-      return;
-    }
-    transaction.update(otpRef, { used: true });
-  });
-
-  if (otpFailure) {
-    throw new functions.https.HttpsError(otpFailure.code, otpFailure.message);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalizedEmail)) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "البريد الإلكتروني غير صالح",
+    );
   }
+  await consumeEmailOTP(normalizedEmail, otpCode);
 
   // 2. تغيير كلمة المرور عبر Firebase Auth (أثر جانبي بعد
   //    استهلاك الرمز — عبر خدمتين لا يمكن أن تكونا في معاملة
@@ -4757,8 +4899,8 @@ exports.preventInvoicesForDeletedCustomers = functions.firestore
 // ✅ نهاية التحقق من العمليات الذرية في قسم الاشتراكات ✅
 // ════════════════════════════════════════════════════════════════════════
 
-// Send OneSignal alerts to the authenticated user's own registered device.
-// This is used for reminders that used to be scheduled/displayed locally.
+// Send OneSignal alerts to the active app user’s registered device. The
+// Firebase owner can act for a verified role-switched member in the same org.
 exports.sendSelfOneSignalNotification = functions
   .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"] })
   .https.onCall(async (data, context) => {
@@ -4775,6 +4917,8 @@ exports.sendSelfOneSignalNotification = functions
       typeof data?.subscriptionId === "string"
         ? data.subscriptionId.trim()
         : "";
+    const requestedUserId =
+      typeof data?.userId === "string" ? data.userId.trim() : "";
     const sendAfter = typeof data?.sendAfter === "string" ? data.sendAfter : "";
     const notificationType =
       typeof data?.type === "string" ? data.type.trim() : "";
@@ -4805,6 +4949,8 @@ exports.sendSelfOneSignalNotification = functions
       !notificationType ||
       !notificationKey ||
       !subscriptionId ||
+      requestedUserId.length > 128 ||
+      requestedUserId.includes("/") ||
       notificationKey.length > 100 ||
       !/^[a-zA-Z0-9_]+$/.test(notificationKey)
     ) {
@@ -4832,16 +4978,40 @@ exports.sendSelfOneSignalNotification = functions
       );
     }
     const organizationEmail = normalizeOrganizationEmail(callerEmail);
-    const userRef = db
+    const userId = requestedUserId || context.auth.uid;
+    const usersRef = db
       .collection(organizationEmail)
       .doc("users")
-      .collection("users")
-      .doc(context.auth.uid);
-    const userSnapshot = await userRef.get();
+      .collection("users");
+    const authenticatedUserRef = usersRef.doc(context.auth.uid);
+    const userRef = usersRef.doc(userId);
+    const [authenticatedUserSnapshot, userSnapshot] = await Promise.all([
+      authenticatedUserRef.get(),
+      userRef.get(),
+    ]);
+    if (
+      !authenticatedUserSnapshot.exists ||
+      authenticatedUserSnapshot.data().isActive === false
+    ) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "حساب المؤسسة غير نشط أو غير مسجل",
+      );
+    }
+    const authenticatedUserData = authenticatedUserSnapshot.data() || {};
+    const isOrganizationOwner =
+      normalizeOrganizationEmail(String(authenticatedUserData.email ?? "")) ===
+      organizationEmail;
+    if (userId !== context.auth.uid && !isOrganizationOwner) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "لا يمكن إرسال إشعار نيابة عن هذا المستخدم",
+      );
+    }
     if (!userSnapshot.exists || userSnapshot.data().isActive === false) {
       throw new functions.https.HttpsError(
         "permission-denied",
-        "حساب المستخدم غير نشط",
+        "حساب المستخدم غير نشط أو غير مسجل",
       );
     }
     const userData = userSnapshot.data();
@@ -4852,12 +5022,461 @@ exports.sendSelfOneSignalNotification = functions
     const userSettings = userSettingsSnapshot.exists
       ? userSettingsSnapshot.data() || {}
       : {};
+    const categoryPreferenceKey = notificationCategoryPreferenceKey(
+      notificationType,
+    ) || notificationCategoryPreferenceKey(notificationKey);
+    const expectedNotificationKey = notificationPreferenceKeyForType(
+      notificationType,
+    );
+    if (notificationKey !== expectedNotificationKey) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "مفتاح تفضيل الإشعار لا يطابق نوعه",
+      );
+    }
     if (
       !isSettingEnabled(userSettings, "enableNotifications", false) ||
       !isSettingEnabled(userSettings, "enablePushNotifications", false) ||
-      !isSettingEnabled(userSettings, notificationKey, false)
+      !isSettingEnabled(userSettings, expectedNotificationKey, false) ||
+      (categoryPreferenceKey &&
+        !isSettingEnabled(userSettings, categoryPreferenceKey, true))
     ) {
       return { sent: 0, message: "إشعارات هذا المستخدم متوقفة" };
+    }
+    const organizationSettingsByCategory =
+      await getOrganizationNotificationSettings(organizationEmail, {
+        useCache: false,
+      });
+    const organizationDeliverySettings = {
+      ...(organizationSettingsByCategory.system || {}),
+      ...(organizationSettingsByCategory.notifications || {}),
+    };
+    if (
+      !isSettingEnabled(
+        organizationDeliverySettings,
+        "enableNotifications",
+        false,
+      ) ||
+      !isSettingEnabled(
+        organizationDeliverySettings,
+        "enablePushNotifications",
+        false,
+      )
+    ) {
+      return { sent: 0, message: "إشعارات المؤسسة متوقفة" };
+    }
+    const selfNotificationSections = [
+      {
+        prefixes: ["invoice_"],
+        category: "invoices",
+        masterKey: "invoiceAlertsEnabled",
+        pushKey: "invoiceAlertPushEnabled",
+      },
+      {
+        prefixes: ["customer_", "customer"],
+        category: "customers",
+        masterKey: "customerAlertsEnabled",
+        pushKey: "customerAlertPushEnabled",
+      },
+      {
+        prefixes: ["inventory_", "inventory"],
+        category: "inventory",
+        masterKey: "inventoryAlertsEnabled",
+        pushKey: "inventoryAlertPushEnabled",
+      },
+      {
+        prefixes: ["subscription_", "subscription"],
+        category: "subscriptions",
+        masterKey: "subscriptionAlertsEnabled",
+        pushKey: "subscriptionAlertPushEnabled",
+      },
+      {
+        prefixes: ["maintenance_", "maintenance"],
+        category: "maintenance",
+        masterKey: "maintenanceAlertsEnabled",
+        pushKey: "maintenanceAlertPushEnabled",
+      },
+      {
+        prefixes: ["rental_", "rental"],
+        category: "rentals",
+        masterKey: "rentalAlertsEnabled",
+        pushKey: "rentalAlertPushEnabled",
+      },
+      {
+        prefixes: ["expense_", "expenses_", "expenses"],
+        category: "expenses",
+        masterKey: "expensesAlertsEnabled",
+        pushKey: "expensesAlertPushEnabled",
+      },
+      {
+        prefixes: ["user_", "user"],
+        category: "users",
+        masterKey: "enableUserNotifications",
+      },
+    ];
+    const sectionConfig = selfNotificationSections.find((section) =>
+      section.prefixes.some(
+        (prefix) =>
+          notificationType.startsWith(prefix) ||
+          notificationKey.startsWith(prefix),
+      ),
+    );
+    if (sectionConfig) {
+      let sectionSettings =
+        organizationSettingsByCategory[sectionConfig.category] || {};
+      if (sectionConfig.category === "users") {
+        const userModuleSettings = await db
+          .collection(organizationEmail)
+          .doc("settings")
+          .collection("users")
+          .doc("config")
+          .get();
+        sectionSettings = userModuleSettings.exists
+          ? userModuleSettings.data() || {}
+          : {};
+      }
+      if (
+        !isSettingEnabled(sectionSettings, sectionConfig.masterKey, true) ||
+        (sectionConfig.pushKey &&
+          !isSettingEnabled(sectionSettings, sectionConfig.pushKey, true))
+      ) {
+        return { sent: 0, message: "إشعارات هذا القسم متوقفة" };
+      }
+    }
+    const selfOrganizationPreferenceByType = {
+      invoice_overdue: { category: "invoices", key: "invoiceAlertOverdueEnabled" },
+      invoice_alert_overdue: {
+        category: "invoices",
+        key: "invoiceAlertOverdueEnabled",
+      },
+      invoice_unpaid: { category: "invoices", key: "invoiceAlertUnpaidEnabled" },
+      invoice_alert_unpaid: {
+        category: "invoices",
+        key: "invoiceAlertUnpaidEnabled",
+      },
+      customer_credit_limit: {
+        category: "customers",
+        key: "customerAlertCreditLimitEnabled",
+      },
+      customer_alert_credit_limit: {
+        category: "customers",
+        key: "customerAlertCreditLimitEnabled",
+      },
+      customer_high_debt: {
+        category: "customers",
+        key: "customerAlertOverdueCreditEnabled",
+      },
+      customer_alert_high_debt: {
+        category: "customers",
+        key: "customerAlertOverdueCreditEnabled",
+      },
+      inventory_out_of_stock: {
+        category: "inventory",
+        key: "inventoryAlertOutOfStockEnabled",
+      },
+      inventory_alert_out_of_stock: {
+        category: "inventory",
+        key: "inventoryAlertOutOfStockEnabled",
+      },
+      inventory_low_stock: {
+        category: "inventory",
+        key: "inventoryAlertLowStockEnabled",
+      },
+      inventory_alert_low_stock: {
+        category: "inventory",
+        key: "inventoryAlertLowStockEnabled",
+      },
+      maintenance_urgent: {
+        category: "maintenance",
+        key: "maintenanceAlertUpcomingEnabled",
+      },
+      maintenance_alert_urgent: {
+        category: "maintenance",
+        key: "maintenanceAlertUpcomingEnabled",
+      },
+      maintenance_overdue: {
+        category: "maintenance",
+        key: "maintenanceAlertOverdueEnabled",
+      },
+      maintenance_alert_overdue: {
+        category: "maintenance",
+        key: "maintenanceAlertOverdueEnabled",
+      },
+      rental_expired: {
+        category: "rentals",
+        key: "rentalAlertOverdueEnabled",
+      },
+      rental_alert_expired: {
+        category: "rentals",
+        key: "rentalAlertOverdueEnabled",
+      },
+      rental_expiring_soon: {
+        category: "rentals",
+        key: "rentalAlertExpiringEnabled",
+      },
+      rental_alert_expiring_soon: {
+        category: "rentals",
+        key: "rentalAlertExpiringEnabled",
+      },
+      expense_pending: { category: "expenses", key: "expenses_alert_pending" },
+      expenses_alert_pending: {
+        category: "expenses",
+        key: "expenses_alert_pending",
+      },
+      subscription_alert_expired: {
+        category: "subscriptions",
+        key: "subscriptionAlertExpiredEnabled",
+      },
+      subscription_alert_expiring_soon: {
+        category: "subscriptions",
+        key: "subscriptionAlertRenewalEnabled",
+      },
+      invoice_created: { category: "notifications", key: "invoice_notify_new" },
+      invoice_notify_new: { category: "notifications", key: "invoice_notify_new" },
+      invoice_updated: {
+        category: "notifications",
+        key: "invoice_notify_updated",
+      },
+      invoice_notify_updated: {
+        category: "notifications",
+        key: "invoice_notify_updated",
+      },
+      invoice_deleted: {
+        category: "notifications",
+        key: "invoice_notify_deleted",
+      },
+      invoice_notify_deleted: {
+        category: "notifications",
+        key: "invoice_notify_deleted",
+      },
+      invoice_paid: { category: "notifications", key: "invoice_notify_paid" },
+      invoice_notify_paid: {
+        category: "notifications",
+        key: "invoice_notify_paid",
+      },
+      invoice_cash: { category: "notifications", key: "invoice_notify_cash" },
+      invoice_notify_cash: {
+        category: "notifications",
+        key: "invoice_notify_cash",
+      },
+      customer_created: {
+        category: "notifications",
+        key: "customer_notify_new",
+      },
+      customer_notify_new: {
+        category: "notifications",
+        key: "customer_notify_new",
+      },
+      customer_updated: {
+        category: "notifications",
+        key: "customer_notify_updated",
+      },
+      customer_notify_updated: {
+        category: "notifications",
+        key: "customer_notify_updated",
+      },
+      customer_deleted: {
+        category: "notifications",
+        key: "customer_notify_deleted",
+      },
+      customer_notify_deleted: {
+        category: "notifications",
+        key: "customer_notify_deleted",
+      },
+      customer_zero_balance: {
+        category: "notifications",
+        key: "customer_notify_zero_balance",
+      },
+      customer_notify_zero_balance: {
+        category: "notifications",
+        key: "customer_notify_zero_balance",
+      },
+      customer_cash_invoice: {
+        category: "notifications",
+        key: "customer_notify_cash_invoice",
+      },
+      customer_notify_cash_invoice: {
+        category: "notifications",
+        key: "customer_notify_cash_invoice",
+      },
+      inventory_product_created: {
+        category: "notifications",
+        key: "inventory_notify_new",
+      },
+      inventory_notify_new: {
+        category: "notifications",
+        key: "inventory_notify_new",
+      },
+      inventory_product_deleted: {
+        category: "notifications",
+        key: "inventory_notify_deleted",
+      },
+      inventory_notify_deleted: {
+        category: "notifications",
+        key: "inventory_notify_deleted",
+      },
+      inventory_quantity_updated: {
+        category: "notifications",
+        key: "inventory_notify_quantity_update",
+      },
+      inventory_notify_quantity_update: {
+        category: "notifications",
+        key: "inventory_notify_quantity_update",
+      },
+      maintenance_created: {
+        category: "notifications",
+        key: "maintenance_notify_new",
+      },
+      maintenance_notify_new: {
+        category: "notifications",
+        key: "maintenance_notify_new",
+      },
+      maintenance_updated: {
+        category: "notifications",
+        key: "maintenance_notify_updated",
+      },
+      maintenance_notify_updated: {
+        category: "notifications",
+        key: "maintenance_notify_updated",
+      },
+      maintenance_deleted: {
+        category: "notifications",
+        key: "maintenance_notify_deleted",
+      },
+      maintenance_notify_deleted: {
+        category: "notifications",
+        key: "maintenance_notify_deleted",
+      },
+      maintenance_completed: {
+        category: "notifications",
+        key: "maintenance_notify_completed",
+      },
+      maintenance_notify_completed: {
+        category: "notifications",
+        key: "maintenance_notify_completed",
+      },
+      rental_created: { category: "notifications", key: "rental_notify_new" },
+      rental_notify_new: { category: "notifications", key: "rental_notify_new" },
+      rental_updated: {
+        category: "notifications",
+        key: "rental_notify_updated",
+      },
+      rental_notify_updated: {
+        category: "notifications",
+        key: "rental_notify_updated",
+      },
+      rental_deleted: {
+        category: "notifications",
+        key: "rental_notify_deleted",
+      },
+      rental_notify_deleted: {
+        category: "notifications",
+        key: "rental_notify_deleted",
+      },
+      rental_returned: {
+        category: "notifications",
+        key: "rental_notify_returned",
+      },
+      rental_notify_returned: {
+        category: "notifications",
+        key: "rental_notify_returned",
+      },
+      expense_created: {
+        category: "notifications",
+        key: "expenses_notify_new",
+      },
+      expenses_notify_new: {
+        category: "notifications",
+        key: "expenses_notify_new",
+      },
+      expense_updated: {
+        category: "notifications",
+        key: "expenses_notify_updated",
+      },
+      expenses_notify_updated: {
+        category: "notifications",
+        key: "expenses_notify_updated",
+      },
+      expense_deleted: {
+        category: "notifications",
+        key: "expenses_notify_deleted",
+      },
+      expenses_notify_deleted: {
+        category: "notifications",
+        key: "expenses_notify_deleted",
+      },
+      subscription_created: {
+        category: "notifications",
+        key: "subscription_notify_new",
+      },
+      subscription_notify_new: {
+        category: "notifications",
+        key: "subscription_notify_new",
+      },
+      subscription_updated: {
+        category: "notifications",
+        key: "subscription_notify_updated",
+      },
+      subscription_notify_updated: {
+        category: "notifications",
+        key: "subscription_notify_updated",
+      },
+      subscription_deleted: {
+        category: "notifications",
+        key: "subscription_notify_deleted",
+      },
+      subscription_notify_deleted: {
+        category: "notifications",
+        key: "subscription_notify_deleted",
+      },
+      subscription_renewed: {
+        category: "notifications",
+        key: "subscription_notify_renewed",
+      },
+      subscription_notify_renewed: {
+        category: "notifications",
+        key: "subscription_notify_renewed",
+      },
+      user_created: { category: "notifications", key: "user_notify_new" },
+      user_notify_new: { category: "notifications", key: "user_notify_new" },
+      user_updated: {
+        category: "notifications",
+        key: "user_notify_updated",
+      },
+      user_notify_updated: {
+        category: "notifications",
+        key: "user_notify_updated",
+      },
+      user_deleted: {
+        category: "notifications",
+        key: "user_notify_deleted",
+      },
+      user_notify_deleted: {
+        category: "notifications",
+        key: "user_notify_deleted",
+      },
+      user_status_changed: {
+        category: "notifications",
+        key: "user_notify_status",
+      },
+      user_notify_status: {
+        category: "notifications",
+        key: "user_notify_status",
+      },
+    };
+    const organizationPreference =
+      selfOrganizationPreferenceByType[notificationType] ||
+      selfOrganizationPreferenceByType[notificationKey];
+    if (organizationPreference) {
+      const preferenceSettings =
+        organizationPreference.category === "notifications"
+          ? organizationDeliverySettings
+          : organizationSettingsByCategory[organizationPreference.category] || {};
+      if (
+        !isSettingEnabled(preferenceSettings, organizationPreference.key, true)
+      ) {
+        return { sent: 0, message: "نوع الإشعار متوقف من إعدادات المؤسسة" };
+      }
     }
     const ownedIds = new Set([
       ...(typeof userData.oneSignalPlayerId === "string"
@@ -4866,7 +5485,10 @@ exports.sendSelfOneSignalNotification = functions
       ...(Array.isArray(userData.oneSignalPlayerIds)
         ? userData.oneSignalPlayerIds
         : []),
-    ]);
+    ]
+      .filter((id) => typeof id === "string")
+      .map((id) => id.trim())
+      .filter(Boolean));
     if (userData.notificationEnabled === false) {
       return { sent: 0, message: "إشعارات هذا المستخدم متوقفة" };
     }
@@ -4893,6 +5515,7 @@ exports.sendSelfOneSignalNotification = functions
       data: {
         ...additionalData,
         type: notificationType,
+        organization_email: organizationEmail,
         ...(notificationId === null
           ? {}
           : { notificationId: String(notificationId) }),
@@ -4925,32 +5548,59 @@ exports.sendSelfOneSignalNotification = functions
 
     if (sendAfter && typeof responseBody.id === "string") {
       const scheduleKey =
-        notificationId === null ? "" : `local_${notificationId}`;
-      await userRef
+        notificationId === null
+          ? ""
+          : `local_${userId}_${notificationId}_${responseBody.id}`;
+      const userScheduleRef = userRef
         .collection("oneSignalScheduledNotifications")
-        .doc(responseBody.id)
-        .set({
-          subscriptionId,
-          notificationId,
-          scheduleKey,
-          sendAfter: admin.firestore.Timestamp.fromDate(new Date(sendAfter)),
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        .doc(responseBody.id);
+      const userScheduleData = {
+        subscriptionId,
+        notificationId,
+        scheduleKey,
+        sendAfter: admin.firestore.Timestamp.fromDate(new Date(sendAfter)),
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      const scheduleBatch = db.batch();
+      scheduleBatch.set(userScheduleRef, userScheduleData);
       if (scheduleKey) {
-        await db
+        const organizationScheduleRef = db
           .collection(organizationEmail)
           .doc("system")
           .collection("notificationSchedules")
-          .doc(scheduleKey)
-          .set({
-            userId: context.auth.uid,
-            messageId: responseBody.id,
-            scheduledAt: admin.firestore.Timestamp.fromDate(
-              new Date(sendAfter),
-            ),
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
+          .doc(scheduleKey);
+        scheduleBatch.set(organizationScheduleRef, {
+          userId,
+          messageId: responseBody.id,
+          scheduledAt: admin.firestore.Timestamp.fromDate(
+            new Date(sendAfter),
+          ),
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
       }
+      try {
+        await scheduleBatch.commit();
+      } catch (error) {
+        try {
+          await fetch(
+            `https://api.onesignal.com/notifications/${encodeURIComponent(responseBody.id)}?app_id=${ONESIGNAL_APP_ID}`,
+            {
+              method: "DELETE",
+              headers: { Authorization: `Key ${restApiKey}` },
+            },
+          );
+        } catch (cancelError) {
+          console.error(
+            `Failed to clean up untracked OneSignal schedule ${responseBody.id}: ${cancelError}`,
+          );
+        }
+        throw error;
+      }
+    } else if (sendAfter) {
+      throw new functions.https.HttpsError(
+        "internal",
+        "لم تُرجع خدمة الإشعارات معرّف الجدولة",
+      );
     }
     return { sent: 1, messageId: responseBody.id ?? null };
   });
@@ -4966,9 +5616,13 @@ exports.cancelSelfOneSignalNotification = functions
     }
     const messageId =
       typeof data?.messageId === "string" ? data.messageId.trim() : "";
+    const requestedUserId =
+      typeof data?.userId === "string" ? data.userId.trim() : "";
     const callerEmail = context.auth.token.email;
     if (
       !messageId ||
+      requestedUserId.length > 128 ||
+      requestedUserId.includes("/") ||
       typeof callerEmail !== "string" ||
       !callerEmail.includes("@")
     ) {
@@ -4978,21 +5632,47 @@ exports.cancelSelfOneSignalNotification = functions
       );
     }
     const organizationEmail = normalizeOrganizationEmail(callerEmail);
-    const userRef = db
+    const userId = requestedUserId || context.auth.uid;
+    const usersRef = db
       .collection(organizationEmail)
       .doc("users")
-      .collection("users")
-      .doc(context.auth.uid);
-    const userSnapshot = await userRef.get();
+      .collection("users");
+    const authenticatedUserRef = usersRef.doc(context.auth.uid);
+    const userRef = usersRef.doc(userId);
+    const [authenticatedUserSnapshot, userSnapshot] = await Promise.all([
+      authenticatedUserRef.get(),
+      userRef.get(),
+    ]);
+    if (
+      !authenticatedUserSnapshot.exists ||
+      authenticatedUserSnapshot.data().isActive === false
+    ) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "حساب المؤسسة غير نشط أو غير مسجل",
+      );
+    }
+    const authenticatedUserData = authenticatedUserSnapshot.data() || {};
+    const isOrganizationOwner =
+      normalizeOrganizationEmail(String(authenticatedUserData.email ?? "")) ===
+      organizationEmail;
+    if (userId !== context.auth.uid && !isOrganizationOwner) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "لا يمكن إلغاء إشعار نيابة عن هذا المستخدم",
+      );
+    }
     if (!userSnapshot.exists || userSnapshot.data().isActive === false) {
       throw new functions.https.HttpsError(
         "permission-denied",
-        "حساب المستخدم غير نشط",
+        "حساب المستخدم غير نشط أو غير مسجل",
       );
     }
     const schedulesRef = userRef.collection("oneSignalScheduledNotifications");
     let scheduleRef = schedulesRef.doc(messageId);
     let scheduleSnapshot = await scheduleRef.get();
+    let scheduleData = scheduleSnapshot.exists ? scheduleSnapshot.data() : null;
+    let organizationScheduleRef = null;
     if (!scheduleSnapshot.exists) {
       const scheduleQuery = await schedulesRef
         .where("notificationId", "==", Number.parseInt(messageId, 10))
@@ -5000,18 +5680,47 @@ exports.cancelSelfOneSignalNotification = functions
       if (!scheduleQuery.empty) {
         scheduleSnapshot = scheduleQuery.docs[0];
         scheduleRef = scheduleSnapshot.ref;
+        scheduleData = scheduleSnapshot.data();
       }
     }
-    if (!scheduleSnapshot.exists) return { canceled: false };
-    const scheduleData = scheduleSnapshot.data();
-    if (scheduleData?.scheduleKey) {
-      await db
+    if (!scheduleSnapshot.exists) {
+      // Recover schedules created before the user and organization metadata
+      // writes were made atomic, while still proving ownership of the ID.
+      const organizationSchedulesRef = db
         .collection(organizationEmail)
         .doc("system")
-        .collection("notificationSchedules")
-        .doc(scheduleData.scheduleKey)
-        .delete();
+        .collection("notificationSchedules");
+      const organizationSchedules = await organizationSchedulesRef
+        .where("messageId", "==", messageId)
+        .get();
+      const ownedSchedule = organizationSchedules.docs.find(
+        (schedule) => schedule.data()?.userId === userId,
+      );
+      if (!ownedSchedule) return { canceled: true, alreadyAbsent: true };
+      organizationScheduleRef = ownedSchedule.ref;
+      scheduleData = ownedSchedule.data();
     }
+    const deleteScheduleMetadata = async () => {
+      if (scheduleSnapshot.exists) await scheduleRef.delete();
+      const organizationScheduleToDelete =
+        organizationScheduleRef ||
+        (scheduleData?.scheduleKey
+          ? db
+              .collection(organizationEmail)
+              .doc("system")
+              .collection("notificationSchedules")
+              .doc(scheduleData.scheduleKey)
+          : null);
+      if (!organizationScheduleToDelete) return;
+      const organizationSchedule = await organizationScheduleToDelete.get();
+      if (
+        organizationSchedule.exists &&
+        organizationSchedule.data()?.messageId === messageId &&
+        organizationSchedule.data()?.userId === userId
+      ) {
+        await organizationScheduleToDelete.delete();
+      }
+    };
     const restApiKey = process.env.ONESIGNAL_REST_API_KEY;
     if (!restApiKey) {
       throw new functions.https.HttpsError(
@@ -5025,8 +5734,8 @@ exports.cancelSelfOneSignalNotification = functions
     );
     const responseBody = await response.json().catch(() => ({}));
     if (response.status === 404) {
-      await scheduleRef.delete();
-      return { canceled: false };
+      await deleteScheduleMetadata();
+      return { canceled: true, alreadyAbsent: true };
     }
     if (!response.ok) {
       console.error(
@@ -5037,8 +5746,251 @@ exports.cancelSelfOneSignalNotification = functions
         "تعذر إلغاء الإشعار المجدول",
       );
     }
-    await scheduleRef.delete();
+    await deleteScheduleMetadata();
     return { canceled: true };
+  });
+
+// Cancel group subscription-expiry schedules that still target the device
+// being signed out. These OneSignal schedules can outlive the user's session.
+exports.cancelSubscriptionExpirySchedulesForDevice = functions
+  .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"] })
+  .https.onCall(async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError(
+        "unauthenticated",
+        "يجب تسجيل الدخول",
+      );
+    }
+    const subscriptionId =
+      typeof data?.subscriptionId === "string"
+        ? data.subscriptionId.trim()
+        : "";
+    const requestedUserId =
+      typeof data?.userId === "string" ? data.userId.trim() : "";
+    const callerEmail = context.auth.token.email;
+    if (
+      !subscriptionId ||
+      subscriptionId.length > 128 ||
+      requestedUserId.length > 128 ||
+      requestedUserId.includes("/") ||
+      typeof callerEmail !== "string" ||
+      !callerEmail.includes("@")
+    ) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "بيانات إلغاء الجدولة غير صالحة",
+      );
+    }
+
+    const organizationEmail = normalizeOrganizationEmail(callerEmail);
+    const userId = requestedUserId || context.auth.uid;
+    const usersRef = db
+      .collection(organizationEmail)
+      .doc("users")
+      .collection("users");
+    const [authenticatedUserSnapshot, targetUserSnapshot] = await Promise.all([
+      usersRef.doc(context.auth.uid).get(),
+      usersRef.doc(userId).get(),
+    ]);
+    if (
+      !authenticatedUserSnapshot.exists ||
+      authenticatedUserSnapshot.data()?.isActive === false ||
+      !targetUserSnapshot.exists ||
+      targetUserSnapshot.data()?.isActive === false
+    ) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "حساب المؤسسة أو المستخدم غير نشط",
+      );
+    }
+    const authenticatedUserData = authenticatedUserSnapshot.data() || {};
+    const isOrganizationOwner =
+      normalizeOrganizationEmail(String(authenticatedUserData.email ?? "")) ===
+      organizationEmail;
+    if (userId !== context.auth.uid && !isOrganizationOwner) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "لا يمكن إلغاء جدولة مستخدم آخر",
+      );
+    }
+    const targetUserData = targetUserSnapshot.data() || {};
+    const registeredIds = new Set([
+      ...(typeof targetUserData.oneSignalPlayerId === "string"
+        ? [targetUserData.oneSignalPlayerId]
+        : []),
+      ...(Array.isArray(targetUserData.oneSignalPlayerIds)
+        ? targetUserData.oneSignalPlayerIds
+        : []),
+    ]);
+    if (!registeredIds.has(subscriptionId)) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "الجهاز غير مرتبط بحسابك",
+      );
+    }
+
+    const schedulesSnapshot = await db
+      .collection(organizationEmail)
+      .doc("system")
+      .collection("notificationSchedules")
+      .where("recipients", "array-contains", subscriptionId)
+      .get();
+    const now = Date.now();
+    let canceledSchedules = 0;
+    for (const scheduleDoc of schedulesSnapshot.docs) {
+      const schedule = scheduleDoc.data() || {};
+      const sendAt = schedule.sendAt?.toDate
+        ? schedule.sendAt.toDate()
+        : new Date(schedule.sendAt);
+      if (
+        schedule.managedBy !== "subscription-expiry" ||
+        schedule.scheduled !== true ||
+        !Number.isFinite(sendAt.getTime()) ||
+        sendAt.getTime() <= now
+      ) {
+        continue;
+      }
+      const messageIds = Array.isArray(schedule.oneSignalIds)
+        ? schedule.oneSignalIds.filter(
+            (messageId) => typeof messageId === "string" && messageId.trim(),
+          )
+        : [];
+      for (const messageId of messageIds) {
+        const response = await fetch(
+          `https://api.onesignal.com/notifications/${encodeURIComponent(messageId)}?app_id=${ONESIGNAL_APP_ID}`,
+          {
+            method: "DELETE",
+            headers: {
+              Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
+            },
+          },
+        );
+        const responseBody = await response.json().catch(() => ({}));
+        if (!response.ok && response.status !== 404) {
+          throw new functions.https.HttpsError(
+            "internal",
+            `تعذر إلغاء تذكير الاشتراك المجدول: ${response.status} ${JSON.stringify(responseBody).slice(0, 500)}`,
+          );
+        }
+      }
+      const remainingRecipients = Array.isArray(schedule.recipients)
+        ? schedule.recipients.filter(
+            (recipientId) =>
+              typeof recipientId === "string" && recipientId !== subscriptionId,
+          )
+        : [];
+      let replacementTitle = schedule.title;
+      let replacementBody = schedule.body;
+      if (
+        (typeof replacementTitle !== "string" ||
+          typeof replacementBody !== "string") &&
+        typeof schedule.subscriptionId === "string" &&
+        ["subscription_expired", "subscription_expiring"].includes(schedule.type)
+      ) {
+        const subscriptionSnapshot = await db
+          .collection(organizationEmail)
+          .doc("subscriptions")
+          .collection("subscriptions")
+          .doc(schedule.subscriptionId)
+          .get();
+        const subscriptionData = subscriptionSnapshot.exists
+          ? subscriptionSnapshot.data() || {}
+          : {};
+        const customerName = subscriptionData.customerName || "المشترك";
+        if (schedule.type === "subscription_expired") {
+          replacementTitle = "انتهى الاشتراك";
+          replacementBody = `انتهى اشتراك ${customerName} بتاريخ ${sendAt.toLocaleString("ar-IQ", { timeZone: "Asia/Baghdad" })}. يرجى مراجعة التجديد.`;
+        } else {
+          const endDate = toDateValue(subscriptionData.endDate);
+          const daysBefore = endDate
+            ? Math.max(
+                0,
+                Math.round((endDate.getTime() - sendAt.getTime()) / 86400000),
+              )
+            : null;
+          replacementTitle = "اشتراك يقترب من الانتهاء";
+          replacementBody = daysBefore === null
+            ? `اشتراك ${customerName} يقترب من الانتهاء. يرجى مراجعة التجديد.`
+            : `اشتراك ${customerName} ينتهي خلال ${daysBefore} يوم. يرجى مراجعة التجديد.`;
+        }
+      }
+      if (
+        remainingRecipients.length > 0 &&
+        typeof schedule.subscriptionId === "string" &&
+        typeof schedule.type === "string" &&
+        typeof replacementTitle === "string" &&
+        typeof replacementBody === "string"
+      ) {
+        const replacementMessageIds = [];
+        try {
+          for (
+            let index = 0;
+            index < remainingRecipients.length;
+            index += 2000
+          ) {
+            const response = await fetch(
+              "https://api.onesignal.com/notifications",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json; charset=utf-8",
+                  Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
+                },
+                body: JSON.stringify({
+                  app_id: ONESIGNAL_APP_ID,
+                  include_subscription_ids: remainingRecipients.slice(
+                    index,
+                    index + 2000,
+                  ),
+                  target_channel: "push",
+                  headings: { en: replacementTitle, ar: replacementTitle },
+                  contents: { en: replacementBody, ar: replacementBody },
+                  data: {
+                    type: schedule.type,
+                    subscription_id: schedule.subscriptionId,
+                    organization_email: organizationEmail,
+                  },
+                  send_after: sendAt.toISOString(),
+                  android_sound: "default",
+                  android_priority: 10,
+                }),
+              },
+            );
+            const responseBody = await response.json().catch(() => ({}));
+            if (!response.ok || typeof responseBody.id !== "string") {
+              throw new functions.https.HttpsError(
+                "internal",
+                `تعذر إعادة جدولة تذكير بقية المستخدمين: ${response.status} ${JSON.stringify(responseBody).slice(0, 500)}`,
+              );
+            }
+            replacementMessageIds.push(responseBody.id);
+          }
+          await scheduleDoc.ref.update({
+            recipients: remainingRecipients,
+            title: replacementTitle,
+            body: replacementBody,
+            oneSignalIds: replacementMessageIds,
+          });
+        } catch (error) {
+          for (const messageId of replacementMessageIds) {
+            await fetch(
+              `https://api.onesignal.com/notifications/${encodeURIComponent(messageId)}?app_id=${ONESIGNAL_APP_ID}`,
+              {
+                method: "DELETE",
+                headers: {
+                  Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
+                },
+              },
+            ).catch(() => {});
+          }
+          throw error;
+        }
+      } else {
+        await scheduleDoc.ref.delete();
+      }
+      canceledSchedules++;
+    }
+    return { canceledSchedules };
   });
 
 // Organization push notifications are sent from trusted server code so the
@@ -5104,15 +6056,12 @@ exports.sendOrganizationNotification = functions
       subscription_notify_updated: "subscription_updated",
       subscription_notify_deleted: "subscription_deleted",
       subscription_notify_renewed: "subscription_renewed",
+      user_notify_new: "user_created",
+      user_notify_updated: "user_updated",
+      user_notify_deleted: "user_deleted",
+      user_notify_status: "user_status_changed",
     };
     const type = typeAliases[requestedType] || requestedType;
-    const isSystemSubscriptionAlert =
-      type === "subscription_expiring" || type === "subscription_expired";
-    const isScheduledSystemAlert =
-      Boolean(data?.scheduleKey) &&
-      typeof data.scheduleKey === "string" &&
-      data.scheduleKey.startsWith("system_");
-    const respectUserSettings = data?.respectUserSettings !== false;
     const systemGeneratedAlertTypes = new Set([
       "invoice_overdue",
       "invoice_unpaid",
@@ -5128,7 +6077,7 @@ exports.sendOrganizationNotification = functions
     ]);
     const isSystemGeneratedAlert = systemGeneratedAlertTypes.has(type);
     if (
-      (isSystemSubscriptionAlert || isSystemGeneratedAlert) &&
+      isSystemGeneratedAlert &&
       normalizeOrganizationEmail(callerEmail) !== organizationEmail
     ) {
       throw new functions.https.HttpsError(
@@ -5137,8 +6086,6 @@ exports.sendOrganizationNotification = functions
       );
     }
     const allowedTypes = new Set([
-      "subscription_expiring",
-      "subscription_expired",
       "invoice_overdue",
       "invoice_unpaid",
       "customer_credit_limit",
@@ -5178,8 +6125,10 @@ exports.sendOrganizationNotification = functions
       "subscription_updated",
       "subscription_deleted",
       "subscription_renewed",
-      "subscription_expiring",
-      "subscription_expired",
+      "user_created",
+      "user_updated",
+      "user_deleted",
+      "user_status_changed",
     ]);
 
     if (
@@ -5264,8 +6213,6 @@ exports.sendOrganizationNotification = functions
       );
     }
     const requiredPermissions = {
-      subscription_expiring: [],
-      subscription_expired: [],
       invoice_overdue: [],
       invoice_unpaid: [],
       customer_credit_limit: [],
@@ -5332,16 +6279,13 @@ exports.sendOrganizationNotification = functions
       subscription_updated: ["subscriptions_edit"],
       subscription_deleted: ["subscriptions_delete"],
       subscription_renewed: ["subscriptions_renew"],
-      subscription_expiring: [],
-      subscription_expired: [],
+      user_created: ["users_create"],
+      user_updated: ["users_edit"],
+      user_deleted: ["users_delete"],
+      user_status_changed: ["users_manage_status", "users_edit"],
     };
-    const isSystemAlert =
-      isSystemSubscriptionAlert ||
-      isScheduledSystemAlert ||
-      (isSystemGeneratedAlert && !respectUserSettings);
     const allowedPermissions = requiredPermissions[type];
     if (
-      !isSystemAlert &&
       !canPerformActingNotificationAction(
         actorDoc.data(),
         authenticatedUserDoc.data(),
@@ -5422,6 +6366,10 @@ exports.sendOrganizationNotification = functions
       subscription_updated: "subscription_notify_updated",
       subscription_deleted: "subscription_notify_deleted",
       subscription_renewed: "subscription_notify_renewed",
+      user_created: "user_notify_new",
+      user_updated: "user_notify_updated",
+      user_deleted: "user_notify_deleted",
+      user_status_changed: "user_notify_status",
       subscription_alert_expired: "subscription_alert_expired",
       subscription_alert_expiring_soon: "subscription_alert_expiring_soon",
     };
@@ -5429,36 +6377,7 @@ exports.sendOrganizationNotification = functions
       ...(settingsByCategory.system || {}),
       ...(settingsByCategory.notifications || {}),
     };
-    if (isSystemSubscriptionAlert) {
-      const subscriptionSettings = settingsByCategory.subscriptions || {};
-      const isEnabled =
-        isSettingEnabled(
-          subscriptionSettings,
-          "subscriptionAlertsEnabled",
-          true,
-        ) &&
-        isSettingEnabled(
-          subscriptionSettings,
-          "subscriptionAlertPushEnabled",
-          true,
-        ) &&
-        isSettingEnabled(
-          subscriptionSettings,
-          type === "subscription_expiring"
-            ? "subscriptionAlertRenewalEnabled"
-            : "subscriptionAlertExpiredEnabled",
-          true,
-        ) &&
-        isSettingEnabled(notificationSettings, "enableNotifications", false) &&
-        isSettingEnabled(
-          notificationSettings,
-          "enablePushNotifications",
-          false,
-        );
-      if (!isEnabled) return { sent: 0, message: "تنبيهات الاشتراك متوقفة" };
-    }
     if (
-      !isSystemAlert &&
       (!isSettingEnabled(notificationSettings, "enableNotifications", false) ||
         !isSettingEnabled(
           notificationSettings,
@@ -5508,11 +6427,31 @@ exports.sendOrganizationNotification = functions
       subscription_updated: "subscriptions",
       subscription_deleted: "subscriptions",
       subscription_renewed: "subscriptions",
+      user_created: "users",
+      user_updated: "users",
+      user_deleted: "users",
+      user_status_changed: "users",
     };
     const section = sectionForType[type];
-    if (!isSystemAlert) {
-      const sectionSettings = settingsByCategory[section] || {};
-      const [masterKey, pushKey] = sectionKeys[section];
+    if (section) {
+      let sectionSettings = settingsByCategory[section] || {};
+      let masterKey;
+      let pushKey;
+      if (section === "users") {
+        const userModuleSettings = await db
+          .collection(organizationEmail)
+          .doc("settings")
+          .collection("users")
+          .doc("config")
+          .get();
+        sectionSettings = userModuleSettings.exists
+          ? userModuleSettings.data() || {}
+          : {};
+        masterKey = "enableUserNotifications";
+        pushKey = null;
+      } else {
+        [masterKey, pushKey] = sectionKeys[section] || [];
+      }
       const sectionMasterDefaults = {
         invoices: true,
         inventory: true,
@@ -5521,6 +6460,7 @@ exports.sendOrganizationNotification = functions
         rentals: true,
         expenses: true,
         subscriptions: true,
+        users: true,
       };
       if (
         !isSettingEnabled(
@@ -5528,7 +6468,7 @@ exports.sendOrganizationNotification = functions
           masterKey,
           sectionMasterDefaults[section],
         ) ||
-        !isSettingEnabled(sectionSettings, pushKey, true)
+        (pushKey && !isSettingEnabled(sectionSettings, pushKey, true))
       ) {
         return { sent: 0, message: "إشعارات هذا القسم متوقفة" };
       }
@@ -5561,34 +6501,38 @@ exports.sendOrganizationNotification = functions
         rental_expired: true,
         rental_expiring_soon: true,
         expense_pending: true,
-        invoice_created: false,
-        invoice_updated: false,
-        invoice_deleted: false,
-        invoice_paid: false,
-        invoice_cash: false,
-        customer_cash_invoice: false,
-        inventory_product_created: false,
-        inventory_product_deleted: false,
-        inventory_quantity_updated: false,
-        customer_created: false,
-        customer_updated: false,
-        customer_deleted: false,
-        customer_zero_balance: false,
-        maintenance_created: false,
-        maintenance_updated: false,
-        maintenance_deleted: false,
-        maintenance_completed: false,
-        rental_created: false,
-        rental_updated: false,
-        rental_deleted: false,
-        rental_returned: false,
-        expense_created: false,
-        expense_updated: false,
-        expense_deleted: false,
-        subscription_created: false,
-        subscription_updated: false,
-        subscription_deleted: false,
-        subscription_renewed: false,
+        invoice_created: true,
+        invoice_updated: true,
+        invoice_deleted: true,
+        invoice_paid: true,
+        invoice_cash: true,
+        customer_cash_invoice: true,
+        inventory_product_created: true,
+        inventory_product_deleted: true,
+        inventory_quantity_updated: true,
+        customer_created: true,
+        customer_updated: true,
+        customer_deleted: true,
+        customer_zero_balance: true,
+        maintenance_created: true,
+        maintenance_updated: true,
+        maintenance_deleted: true,
+        maintenance_completed: true,
+        rental_created: true,
+        rental_updated: true,
+        rental_deleted: true,
+        rental_returned: true,
+        expense_created: true,
+        expense_updated: true,
+        expense_deleted: true,
+        subscription_created: true,
+        subscription_updated: true,
+        subscription_deleted: true,
+        subscription_renewed: true,
+        user_created: true,
+        user_updated: true,
+        user_deleted: true,
+        user_status_changed: true,
       };
       if (
         preferenceKey &&
@@ -5609,7 +6553,10 @@ exports.sendOrganizationNotification = functions
       id: doc.id,
       data: doc.data(),
     }));
-    const excludedActorIds = new Set([authenticatedUserDoc.id]);
+    const excludedActorIds = new Set([
+      authenticatedUserDoc.id,
+      actorDoc.id,
+    ]);
     const userSettingsSnapshots = await Promise.all(
       allUsers.map((user) =>
         usersRef
@@ -5620,13 +6567,9 @@ exports.sendOrganizationNotification = functions
       ),
     );
     const notificationPreferenceKey = typePreferenceKey[type];
-    const isPersonalizableSystemAlert =
-      isSystemAlert && !isSystemSubscriptionAlert && !isScheduledSystemAlert;
-    // ⚠️ الإصلاح: الإشعارات المجدولة (isSystemAlert) تُرسل مباشرة إلى
-    // جميع الأجهزة المسجلة دون التحقق من إعدادات المستخدم الشخصية.
-    // كان ذلك يوصل الإشعارات حتى لمستخدمين عطّلوا الإشعارات. الآن
-    // يُستثنى أي مستخدم عُطّلت إعداداته الشخصية دائماً، مع الحفاظ على
-    // تجاوز تفضيل النوع المحدد للتنبيهات المجدولة من النظام.
+    const categoryPreferenceKey = notificationCategoryPreferenceKey(type);
+    const personalPreferenceKey =
+      personalAlertPreferenceKey(type) || notificationPreferenceKey;
     const optedOutUserIds = new Set(
       allUsers
         .filter((user, index) => {
@@ -5640,19 +6583,29 @@ exports.sendOrganizationNotification = functions
           ) {
             return true;
           }
+          if (
+            categoryPreferenceKey &&
+            !isSettingEnabled(userSettings, categoryPreferenceKey, true)
+          ) {
+            return true;
+          }
+          if (
+            personalPreferenceKey &&
+            !isSettingEnabled(userSettings, personalPreferenceKey, false)
+          ) {
+            return true;
+          }
           return (
-            (!isSystemAlert && user.id === authenticatedUserDoc.id) ||
-            (notificationPreferenceKey &&
-              isPersonalizableSystemAlert &&
-              !isSettingEnabled(userSettings, notificationPreferenceKey, true))
+            user.id === authenticatedUserDoc.id ||
+            user.id === actorDoc.id
           );
         })
         .map((user) => user.id),
     );
-    if (!isSystemAlert) optedOutUserIds.add(authenticatedUserDoc.id);
+    optedOutUserIds.add(authenticatedUserDoc.id);
     const recipientPlayerIds = getRecipientPlayerIds(
       allUsers,
-      isSystemAlert ? new Set() : excludedActorIds,
+      excludedActorIds,
       optedOutUserIds,
     );
 
@@ -5691,6 +6644,7 @@ exports.sendOrganizationNotification = functions
     notificationData.type = type;
     notificationData.title = title;
     notificationData.body = body;
+    notificationData.organization_email = organizationEmail;
     const scheduleAt =
       data?.scheduledAt instanceof admin.firestore.Timestamp
         ? data.scheduledAt.toDate()
@@ -5785,6 +6739,43 @@ exports.sendDailySubscriptionExpiryNotifications = functions
     }
     const now = new Date();
     const summary = { organizations: 0, notifications: 0 };
+    const cancelScheduledMessage = async (messageId) => {
+      const response = await fetch(
+        `https://api.onesignal.com/notifications/${encodeURIComponent(messageId)}?app_id=e309b00d-2d36-4285-ac55-f7b5831d731d`,
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
+          },
+        },
+      );
+      const responseBody = await response.json().catch(() => ({}));
+      if (response.status === 404) return;
+      if (!response.ok) {
+        throw new Error(
+          `OneSignal rejected scheduled reminder cancellation: ${response.status} ${JSON.stringify(responseBody).slice(0, 500)}`,
+        );
+      }
+    };
+    const cancelFutureSubscriptionSchedules = async (organizationEmail) => {
+      const schedulesRef = db
+        .collection(organizationEmail)
+        .doc("system")
+        .collection("notificationSchedules");
+      const snapshot = await schedulesRef
+        .where("managedBy", "==", "subscription-expiry")
+        .get();
+      for (const scheduleDoc of snapshot.docs) {
+        const existing = scheduleDoc.data() || {};
+        if (!shouldReplaceScheduledReminder(existing, null, now)) continue;
+        for (const messageId of existing.oneSignalIds || []) {
+          if (typeof messageId === "string" && messageId.trim()) {
+            await cancelScheduledMessage(messageId.trim());
+          }
+        }
+        await scheduleDoc.ref.delete();
+      }
+    };
 
     for (const organizationEmail of organizationEmails) {
       const settingsSnapshot = await db
@@ -5835,6 +6826,7 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           true,
         )
       ) {
+        await cancelFutureSubscriptionSchedules(organizationEmail);
         continue;
       }
 
@@ -5903,10 +6895,6 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           for (const playerId of playerIds) expiredRecipients.add(playerId);
         }
       }
-      if (expiredRecipients.size === 0 && eligibleUsersById.size === 0) {
-        continue;
-      }
-
       const subscriptionSnapshot = await db
         .collection(organizationEmail)
         .doc("subscriptions")
@@ -5967,6 +6955,7 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           const expiryDateTime = rawEndDate.toLocaleString("ar-IQ", { timeZone: "Asia/Baghdad" });
           schedules.push({
             key,
+            subscriptionId: subscriptionDoc.id,
             recipients: [...expiredRecipients],
             type: "subscription_expired",
             sendAt: rawEndDate,
@@ -6012,8 +7001,14 @@ exports.sendDailySubscriptionExpiryNotifications = functions
             );
             for (const daysBefore of currentUserDays) {
               const remindAt = momentOfDayMinusDays(rawEndDate, daysBefore);
-              // التذكير لم يحن وقته بعد → يُجدول عبر send_after.
-              if (remindAt.getTime() <= now.getTime()) continue;
+              // Schedule future reminders. If the exact moment was missed,
+              // catch up once on the same Iraq calendar day.
+              if (
+                remindAt.getTime() <= now.getTime() &&
+                baghdadDateKey(remindAt) !== baghdadDateKey(now)
+              ) {
+                continue;
+              }
               const momentKey = remindAt.getTime();
               if (!remindersByMoment.has(momentKey)) {
                 remindersByMoment.set(momentKey, {
@@ -6034,9 +7029,11 @@ exports.sendDailySubscriptionExpiryNotifications = functions
             expiringReminderRefByKey.set(remindKey, subscriptionDoc.ref);
             schedules.push({
               key: remindKey,
+              subscriptionId: subscriptionDoc.id,
               recipients: [...entry.recipients],
               type: "subscription_expiring",
               sendAt: entry.remindAt,
+              daysBefore: entry.daysBefore,
               title: "اشتراك يقترب من الانتهاء",
               body: `اشتراك ${subscription.customerName || "المشترك"} ينتهي خلال ${entry.daysBefore} يوم. يرجى مراجعة التجديد.`,
             });
@@ -6044,13 +7041,42 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         }
       }
 
+      const desiredSchedulesByKey = new Map(
+        schedules.map((reminder) => [
+          reminder.key,
+          { ...reminder, organizationEmail },
+        ]),
+      );
+      const notificationSchedulesRef = db
+        .collection(organizationEmail)
+        .doc("system")
+        .collection("notificationSchedules");
+      const existingSchedulesSnapshot = await notificationSchedulesRef
+        .where("managedBy", "==", "subscription-expiry")
+        .get();
+      // Remove or replace future schedules whose recipients or preferences
+      // changed since the previous hourly run. Each saved OneSignal ID can be
+      // canceled before it reaches the device.
+      for (const scheduleDoc of existingSchedulesSnapshot.docs) {
+        const existing = scheduleDoc.data() || {};
+        if (!shouldReplaceScheduledReminder(
+          existing,
+          desiredSchedulesByKey.get(scheduleDoc.id),
+          now,
+        )) {
+          continue;
+        }
+        for (const messageId of existing.oneSignalIds || []) {
+          if (typeof messageId === "string" && messageId.trim()) {
+            await cancelScheduledMessage(messageId.trim());
+          }
+        }
+        await scheduleDoc.ref.delete();
+      }
+
       for (const reminder of schedules) {
         if (reminder.recipients.length === 0) continue;
-        const scheduleRef = db
-          .collection(organizationEmail)
-          .doc("system")
-          .collection("notificationSchedules")
-          .doc(reminder.key);
+        const scheduleRef = notificationSchedulesRef.doc(reminder.key);
         const sourceRef =
           reminder.type === "subscription_expired"
             ? expiredReminderRefByKey.get(reminder.key)
@@ -6063,14 +7089,16 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         // - تذكير "قرب الانتهاء" يُلغى إذا تغيّر وقت الانتهاء أو تم التجديد.
         // - إشعار "انتهى الاشتراك" المجدول مسبقاً يُلغى إذا تغيّر وقت
         //   الانتهاء (تجديد) أو أُلغي/أوقف الاشتراك.
-        const currentEndDate = toDate(currentSubscription.endDate);
+        const currentEndDate = toDateValue(currentSubscription.endDate);
         if (
           (reminder.type === "subscription_expiring" &&
             (currentSubscription.status !== "active" ||
               !currentEndDate ||
-              Math.abs(
-                currentEndDate.getTime() - reminder.sendAt.getTime(),
-              ) > 60 * 1000)) ||
+              !isReminderForCurrentExpiry(
+                currentEndDate,
+                reminder.sendAt,
+                reminder.daysBefore,
+              ))) ||
           (reminder.type === "subscription_expired" &&
             (["cancelled", "suspended"].includes(
               currentSubscription.status,
@@ -6192,41 +7220,75 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           // لم يحين وقت الانتهاء بعد والاشتراك ما زال سارياً → لا إرسال الآن.
           continue;
         }
-        for (let index = 0; index < ids.length; index += 2000) {
-          const response = await fetch(
-            "https://api.onesignal.com/notifications",
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json; charset=utf-8",
-                Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
+        const oneSignalIds = [];
+        try {
+          for (let index = 0; index < ids.length; index += 2000) {
+            const response = await fetch(
+              "https://api.onesignal.com/notifications",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json; charset=utf-8",
+                  Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
+                },
+                body: JSON.stringify({
+                  app_id: "e309b00d-2d36-4285-ac55-f7b5831d731d",
+                  include_subscription_ids: ids.slice(index, index + 2000),
+                  target_channel: "push",
+                  headings: { en: reminder.title, ar: reminder.title },
+                  contents: { en: reminder.body, ar: reminder.body },
+                  data: {
+                    type: reminder.type,
+                    subscription_id: reminder.subscriptionId,
+                    organization_email: organizationEmail,
+                  },
+                  ...(futureSendAt
+                    ? { send_after: futureSendAt.toISOString() }
+                    : {}),
+                  android_sound: "default",
+                  android_priority: 10,
+                }),
               },
-              body: JSON.stringify({
-                app_id: "e309b00d-2d36-4285-ac55-f7b5831d731d",
-                include_subscription_ids: ids.slice(index, index + 2000),
-                target_channel: "push",
-                headings: { en: reminder.title, ar: reminder.title },
-                contents: { en: reminder.body, ar: reminder.body },
-                data: { type: reminder.type },
-                ...(futureSendAt
-                  ? { send_after: futureSendAt.toISOString() }
-                  : {}),
-                android_sound: "default",
-                android_priority: 10,
-              }),
-            },
-          );
-          const responseBody = await response.json().catch(() => ({}));
-          if (!response.ok) {
+            );
+            const responseBody = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              throw new Error(
+                `OneSignal rejected scheduled reminder: ${response.status} ${JSON.stringify(responseBody).slice(0, 500)}`,
+              );
+            }
+            if (futureSendAt && typeof responseBody.id === "string") {
+              oneSignalIds.push(responseBody.id);
+            }
+          }
+          if (futureSendAt && oneSignalIds.length === 0) {
             throw new Error(
-              `OneSignal rejected scheduled reminder: ${response.status} ${JSON.stringify(responseBody).slice(0, 500)}`,
+              "OneSignal did not return an ID for a future subscription reminder",
             );
           }
+          await scheduleRef.set({
+            managedBy: "subscription-expiry",
+            type: reminder.type,
+            subscriptionId: reminder.subscriptionId,
+            organizationEmail,
+            daysBefore: reminder.daysBefore ?? null,
+            recipients: ids,
+            title: reminder.title,
+            body: reminder.body,
+            sendAt: admin.firestore.Timestamp.fromDate(reminder.sendAt),
+            scheduled: Boolean(futureSendAt),
+            oneSignalIds,
+            sentAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        } catch (error) {
+          for (const messageId of oneSignalIds) {
+            await cancelScheduledMessage(messageId).catch((cancelError) => {
+              console.error(
+                `Failed to cancel partial subscription reminder: ${cancelError}`,
+              );
+            });
+          }
+          throw error;
         }
-        await scheduleRef.set({
-          type: reminder.type,
-          sentAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
         summary.notifications++;
       }
       summary.organizations++;
@@ -6245,16 +7307,27 @@ exports.sendTestNotification = functions
       );
     }
 
-    const { organizationEmail, title, body, type } = data;
-    if (!organizationEmail || !title || !body || !type) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new functions.https.HttpsError("invalid-argument", "معاملات ناقصة");
     }
 
-    const normalizedEmail = normalizeOrganizationEmail(organizationEmail);
-    if (!normalizedEmail.includes("@")) {
+    const normalizedEmail = normalizeOrganizationEmail(data.organizationEmail);
+    const callerEmail = normalizeOrganizationEmail(context.auth.token?.email);
+    const title = typeof data.title === "string" ? data.title.trim() : "";
+    const body = typeof data.body === "string" ? data.body.trim() : "";
+    const type = typeof data.type === "string" ? data.type.trim() : "";
+    if (
+      !normalizedEmail.includes("@") ||
+      !title ||
+      title.length > 120 ||
+      !body ||
+      body.length > 2000 ||
+      !type ||
+      type.length > 80
+    ) {
       throw new functions.https.HttpsError(
         "invalid-argument",
-        "بريد المؤسسة غير صالح",
+        "بيانات الإشعار غير صالحة",
       );
     }
 
@@ -6266,54 +7339,57 @@ exports.sendTestNotification = functions
       );
     }
 
-    // جلب جميع المستخدمين(Player IDs) مع فحص إعدادات الإشعارات الشخصية
+    // A test notification must only target the authenticated member's devices.
     const usersSnapshot = await db
       .collection(normalizedEmail)
       .doc("users")
       .collection("users")
       .get();
-
-    const playerIds = new Set();
-
-    for (const doc of usersSnapshot.docs) {
-      const uid = doc.id;
-      const userData = doc.data() || {};
-
-      // فحص إعدادات الإشعارات الشخصية للمستخدم
-      const userSettingsDoc = await db
-        .collection(normalizedEmail)
-        .doc("users")
-        .collection("users")
-        .doc(uid)
-        .collection("notification_settings")
-        .doc("settings")
-        .get();
-
-      const userSettings = userSettingsDoc.exists
-        ? userSettingsDoc.data() || {}
-        : {};
-
-      const notificationsEnabled = userSettings.enableNotifications === true;
-      const pushEnabled = userSettings.enablePushNotifications === true;
-
-      if (!notificationsEnabled || !pushEnabled) continue;
-
-      const typeKey = type; // النوع يتم تمريره كما هو من التطبيق
-      const typeEnabled = userSettings[typeKey];
-      if (typeEnabled !== undefined && !typeEnabled) continue;
-
-      const single = userData.oneSignalPlayerId;
-      if (typeof single === "string" && single.trim()) {
-        playerIds.add(single.trim());
-      }
-      if (Array.isArray(userData.oneSignalPlayerIds)) {
-        for (const id of userData.oneSignalPlayerIds) {
-          if (typeof id === "string" && id.trim()) {
-            playerIds.add(id.trim());
-          }
-        }
-      }
+    const callerDoc =
+      usersSnapshot.docs.find((doc) => doc.id === context.auth.uid) ??
+      (callerEmail.includes("@")
+        ? usersSnapshot.docs.find(
+            (doc) =>
+              normalizeOrganizationEmail(String(doc.data()?.email ?? "")) ===
+              callerEmail,
+          )
+        : undefined);
+    if (!callerDoc || callerDoc.data()?.isActive === false) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "ليس لديك عضوية نشطة في هذه المؤسسة",
+      );
     }
+
+    const userSettingsDoc = await callerDoc.ref
+      .collection("notification_settings")
+      .doc("settings")
+      .get();
+    const userSettings = userSettingsDoc.exists
+      ? userSettingsDoc.data() || {}
+      : {};
+    if (
+      userSettings.enableNotifications !== true ||
+      userSettings.enablePushNotifications !== true ||
+      !isSettingEnabled(userSettings, type, true) ||
+      (notificationCategoryPreferenceKey(type) &&
+        !isSettingEnabled(
+          userSettings,
+          notificationCategoryPreferenceKey(type),
+          true,
+        ))
+    ) {
+      return { success: true, sent: 0, message: "إشعارات الاختبار متوقفة" };
+    }
+
+    const allUsers = usersSnapshot.docs.map((doc) => ({
+      id: doc.id,
+      data: doc.data(),
+    }));
+    const otherUserIds = new Set(
+      allUsers.filter((user) => user.id !== callerDoc.id).map((user) => user.id),
+    );
+    const playerIds = getRecipientPlayerIds(allUsers, otherUserIds);
 
     const ids = Array.from(playerIds);
     if (ids.length === 0) {

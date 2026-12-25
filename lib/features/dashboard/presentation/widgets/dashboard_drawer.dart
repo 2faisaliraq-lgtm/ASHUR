@@ -161,8 +161,13 @@ class DashboardDrawer extends StatelessWidget {
               icon: Icons.settings,
               title: 'الإعدادات',
               onTap: () {
-                Navigator.pop(context);
-                Navigator.pushNamed(context, '/settings/list');
+                final navigator = Navigator.of(context);
+                navigator.pop();
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (navigator.mounted) {
+                    navigator.pushNamed('/settings/list');
+                  }
+                });
               },
             ),
           ],

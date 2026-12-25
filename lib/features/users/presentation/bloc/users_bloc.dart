@@ -9,6 +9,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/error/failures.dart';
 import '../../../../core/permissions/permission_checker.dart';
+import '../../../../core/services/notifications/sections/user_notification_service.dart';
 import '../../../../core/usecases/usecase.dart';
 import '../../domain/entities/role_entity.dart';
 import '../../domain/entities/user_management_entity.dart';
@@ -536,6 +537,7 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
         );
       },
       (user) {
+        unawaited(UserNotificationService.notifyCreated(user));
         emit(const UsersOperationSuccess('تم إنشاء المستخدم بنجاح'));
         emit(UserCreated(user));
         // ✅ تم تسجيل النشاط بنجاح داخل الـ Transaction
@@ -621,6 +623,7 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
         );
       },
       (user) {
+        unawaited(UserNotificationService.notifyUpdated(user));
         // ✅ تحديث الصلاحيات فوراً
         final permissionChecker = PermissionChecker();
         permissionChecker.notifyPermissionsChanged();
@@ -685,6 +688,12 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
         );
       },
       (_) {
+        unawaited(
+          UserNotificationService.notifyDeleted(
+            userId: event.userId,
+            userName: userName,
+          ),
+        );
         emit(UserDeleted(event.userId));
         // ✅ تم تسجيل النشاط بنجاح داخل الـ Transaction
         // إعادة تحميل المستخدمين
@@ -731,6 +740,12 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
       );
 
       result.fold((failure) => emit(UsersError(failure.message)), (_) {
+        unawaited(
+          UserNotificationService.notifyStatusChanged(
+            userId: event.userId,
+            isActive: event.isActive,
+          ),
+        );
         emit(UserStatusToggled(userId: event.userId, isActive: event.isActive));
 
         // إعادة تحميل المستخدمين

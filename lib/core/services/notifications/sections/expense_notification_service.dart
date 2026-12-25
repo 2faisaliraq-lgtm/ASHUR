@@ -30,7 +30,7 @@ class ExpenseNotificationService {
       )) {
         continue;
       }
-      await PushNotificationService.showLocalExpenseAlert(
+      final sent = await PushNotificationService.showLocalExpenseAlert(
         type: 'expenses_alert_pending',
         title: '💰 تنبيه مصروفات معلقة',
         message:
@@ -41,6 +41,7 @@ class ExpenseNotificationService {
           'exp',
         ),
       );
+      if (!sent) continue;
       shown[key] = DateTime.now().millisecondsSinceEpoch;
       changed = true;
     }

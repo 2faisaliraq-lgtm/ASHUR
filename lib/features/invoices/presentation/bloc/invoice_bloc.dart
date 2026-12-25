@@ -15,9 +15,7 @@ import '../../../../core/permissions/permission_checker.dart';
 import '../../../../../core/services/pdf/invoice_pdf_automation_service.dart';
 import '../../../../../core/services/pdf/pdf_service.dart';
 import '../../../../../core/services/pdf/pdf_settings_service.dart';
-import '../../../../../core/services/notifications/section_notification_service.dart';
 import '../../../../../core/services/notifications/sections/invoice_notification_service.dart';
-import '../../../../../core/services/settings_service.dart';
 import 'package:ashur/core/services/notifications/push_notification_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../customers/domain/repositories/customer_repository.dart';
@@ -694,38 +692,16 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
     final actorEmail = invoice.createdBy;
     if (actorEmail.isNotEmpty) {
       try {
-        final isSectionEnabled =
-            await SectionNotificationService.isSectionNotificationsEnabled(
-              'invoices',
-            );
-        if (isSectionEnabled) {
-          if (invoice.type == 'cash') {
-            final invoiceCashEnabled =
-                await SettingsService.isNotificationTypeEnabled(
-                  'invoice_notify_cash',
-                );
-            final customerCashEnabled =
-                await SettingsService.isNotificationTypeEnabled(
-                  'customer_notify_cash_invoice',
-                );
-            if (invoiceCashEnabled || customerCashEnabled) {
-              await InvoiceNotificationService.notifyInvoiceCash(
-                invoice,
-                actorEmail: actorEmail,
-              );
-            }
-          } else {
-            final isTypeEnabled =
-                await SettingsService.isNotificationTypeEnabled(
-                  'invoice_notify_new',
-                );
-            if (isTypeEnabled) {
-              await InvoiceNotificationService.notifyInvoiceCreated(
-                invoice,
-                actorEmail: actorEmail,
-              );
-            }
-          }
+        if (invoice.type == 'cash') {
+          await InvoiceNotificationService.notifyInvoiceCash(
+            invoice,
+            actorEmail: actorEmail,
+          );
+        } else {
+          await InvoiceNotificationService.notifyInvoiceCreated(
+            invoice,
+            actorEmail: actorEmail,
+          );
         }
       } on Exception catch (_) {
         // فشل الإشعار لا يؤثر في نجاح حفظ الفاتورة.
@@ -837,54 +813,28 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
               event.invoice.updatedBy ?? event.invoice.createdBy;
           if (updateActorEmail.isNotEmpty) {
             try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'invoices',
-                  );
-              final isTypeEnabled =
-                  isSectionEnabled &&
-                  await SettingsService.isNotificationTypeEnabled(
-                    'invoice_notify_updated',
-                  );
-              if (isTypeEnabled && event.invoice.type != 'cash') {
+              if (event.invoice.type != 'cash') {
                 await InvoiceNotificationService.notifyInvoiceUpdated(
                   event.invoice,
                   actorEmail: updateActorEmail,
                 );
               }
 
-              if (isSectionEnabled && event.invoice.type == 'cash') {
-                final invoiceCashEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'invoice_notify_cash',
-                    );
-                final customerCashEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'customer_notify_cash_invoice',
-                    );
-                if (invoiceCashEnabled || customerCashEnabled) {
-                  await InvoiceNotificationService.notifyInvoiceCash(
-                    event.invoice,
-                    actorEmail: updateActorEmail,
-                  );
-                }
+              if (event.invoice.type == 'cash') {
+                await InvoiceNotificationService.notifyInvoiceCash(
+                  event.invoice,
+                  actorEmail: updateActorEmail,
+                );
               }
 
-              if (isSectionEnabled &&
-                  event.invoice.type != 'cash' &&
+              if (event.invoice.type != 'cash' &&
                   event.invoice.remainingAmount <= 0 &&
                   (event.previousInvoice == null ||
                       event.previousInvoice!.remainingAmount > 0)) {
-                final isPaidTypeEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'invoice_notify_paid',
-                    );
-                if (isPaidTypeEnabled) {
-                  await InvoiceNotificationService.notifyInvoicePaid(
-                    event.invoice,
-                    actorEmail: updateActorEmail,
-                  );
-                }
+                await InvoiceNotificationService.notifyInvoicePaid(
+                  event.invoice,
+                  actorEmail: updateActorEmail,
+                );
               }
             } on Exception catch (_) {
               // فشل الإشعار لا يمنع تحديث الفاتورة.
@@ -897,6 +847,12 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
               await pdfAutomationService.generateAndSendInvoicePdf(
                 invoice: event.invoice,
                 organizationEmail: event.invoice.organizationEmail,
+                customerMessageType:
+                    event.previousInvoice != null &&
+                        event.invoice.paidAmount !=
+                            event.previousInvoice!.paidAmount
+                    ? 'paymentUpdate'
+                    : 'invoiceUpdated',
               );
             } on Exception catch (_) {
               // تجاهل أخطاء توليد PDF
@@ -974,26 +930,14 @@ class InvoiceBloc extends Bloc<InvoiceEvent, InvoiceState> {
               deleteActorEmail.isNotEmpty &&
               event.deletedInvoice != null) {
             try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'invoices',
-                  );
-              if (isSectionEnabled) {
-                final isTypeEnabled =
-                    await SettingsService.isNotificationTypeEnabled(
-                      'invoice_notify_deleted',
-                    );
-                if (isTypeEnabled) {
-                  await InvoiceNotificationService.notifyInvoiceDeleted(
-                    organizationEmail: event.organizationEmail,
-                    invoiceId: event.id,
-                    invoiceNumber: event.deletedInvoice!.invoiceNumber,
-                    customerName: event.deletedInvoice!.customerName,
-                    totalAmount: event.deletedInvoice!.totalAmount,
-                    actorEmail: deleteActorEmail,
-                  );
-                }
-              }
+                await InvoiceNotificationService.notifyInvoiceDeleted(
+                  organizationEmail: event.organizationEmail,
+                  invoiceId: event.id,
+                  invoiceNumber: event.deletedInvoice!.invoiceNumber,
+                  customerName: event.deletedInvoice!.customerName,
+                  totalAmount: event.deletedInvoice!.totalAmount,
+                  actorEmail: deleteActorEmail,
+                );
             } on Exception catch (_) {
               // فشل الإشعار لا يمنع حذف الفاتورة.
             }

@@ -6,7 +6,6 @@
     "shell": "firebase functions:shell",
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
-    "notify:subscription-expiry": "node subscription_expiry_notifier.js",
     "test:notifications": "node test-notification-normalization.js",
     "test:subscription-expiry": "node --test test-subscription-expiry-notifier.js",
     "logs": "firebase functions:log"

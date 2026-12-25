@@ -4,7 +4,6 @@ import 'package:ashur/core/services/logger_service.dart';
 import 'package:ashur/core/services/notifications/push_notification_service.dart';
 import 'package:ashur/core/services/notifications/sections/customer_notification_service.dart';
 import 'package:ashur/core/services/session_service.dart';
-import 'package:ashur/core/services/settings_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:equatable/equatable.dart';
@@ -14,7 +13,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/error/failures.dart';
 import '../../../../core/permissions/permission_checker.dart';
-import '../../../../../core/services/notifications/section_notification_service.dart';
 import '../../domain/entities/customer_entity.dart';
 import '../../domain/entities/customer_group_entity.dart';
 import '../../domain/entities/customer_log_entity.dart';
@@ -625,6 +623,16 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
                   createdBy: customerUpdater,
                 ),
               );
+              unawaited(() async {
+                try {
+                  await CustomerNotificationService.notifyCustomerZeroBalanceOrg(
+                    event.customer,
+                    actorEmail: FirebaseAuth.instance.currentUser?.email ?? '',
+                  );
+                } on Exception catch (_) {
+                  // فشل الإشعار لا يمنع تحديث حساب العميل.
+                }
+              }());
             } else if (event.customer.creditLimit != null &&
                 event.customer.creditLimit! > 0 &&
                 event.customer.totalDebt > event.customer.creditLimit!) {
@@ -655,16 +663,6 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
                 !customerWasCleared) {
               unawaited(() async {
                 try {
-                  final isSectionEnabled =
-                      await SectionNotificationService.isSectionNotificationsEnabled(
-                        'customers',
-                      );
-                  if (!isSectionEnabled) return;
-                  final isTypeEnabled =
-                      await SettingsService.isNotificationTypeEnabled(
-                        'customer_notify_updated',
-                      );
-                  if (!isTypeEnabled) return;
                   await CustomerNotificationService.notifyCustomerUpdatedOrg(
                     event.customer,
                     actorEmail: updateCustomerActorEmail,
@@ -819,16 +817,6 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
             if (deleteCustomerActorEmail.isNotEmpty) {
               unawaited(() async {
                 try {
-                  final isSectionEnabled =
-                      await SectionNotificationService.isSectionNotificationsEnabled(
-                        'customers',
-                      );
-                  if (!isSectionEnabled) return;
-                  final isTypeEnabled =
-                      await SettingsService.isNotificationTypeEnabled(
-                        'customer_notify_deleted',
-                      );
-                  if (!isTypeEnabled) return;
                   await CustomerNotificationService.notifyCustomerDeletedOrg(
                     organizationEmail: event.organizationEmail,
                     customerId: event.id,
@@ -1820,4 +1808,3 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
     return super.close();
   }
 }
-

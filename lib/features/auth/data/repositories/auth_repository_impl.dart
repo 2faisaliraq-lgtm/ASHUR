@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
@@ -22,17 +21,11 @@ import '../models/user_model.dart';
 // دون قراءة هذا التحقق أولاً. التعليقات داخل الدوال مؤشرات قصيرة
 // مدمجة (لتجنب الاطالة) — التفاصيل الكاملة هنا فقط.
 //
-// ✅ ذري تلقائياً (set واحد على مستند واحد — Firestore يضمنها):
-// حفظ OTP في _saveEmailOTPToFirestore • ملف المستخدم في
-// signInWithGoogle و create_admin_page (set بدمج) • ملف المستخدم
-// في signUpWithEmail و verifyEmailOTP.
+// ✅ إنشاء رمز OTP وتخزينه واستهلاكه يتم على الخادم. ملفات المستخدمين
+// تُنشأ بعد المصادقة، مع تعويض حذف الحساب إذا تعذر حفظ الملف.
 //
-// ✅ ذري عبر runTransaction واحدة (all-or-nothing، كل القراءات قبل
-//    كل الكتابات): ① استهلاك OTP في verifyEmailOTP و
-//    resetPasswordByEmail (get + تحقق used/expiresAt/otpCode +
-//    update used:true) قبل أي أثر جانبي — يمنع الاستهلاك المزدوج
-//    لطلبين متزامنين (TOCTOU) ② إنشاء دور المدير + تحديث roleIds
-//    في _createAdminRoleForCurrentUser (create_admin_page.dart).
+// ✅ ذرية استهلاك OTP مطبقة داخل Cloud Functions قبل إنشاء الحساب أو
+//    إعادة تعيين كلمة المرور، مع حد محاولات وفترة صلاحية.
 //
 // ⚠️ عبر خدمتين (Auth + Firestore) لا يمكن أن تكونا في معاملة واحدة:
 //    إنشاء المستخدم + حفظ ملفه في signUpWithEmail و verifyEmailOTP —
@@ -47,16 +40,12 @@ import '../models/user_model.dart';
 //    والمستخدم يُسجّل خروجه لاحقاً.
 //
 // ✅ دوال Cloud Functions مُنفَّذة في functions/index.js:
-//    sendEmailOTP (إرسال بريد الرمز عبر SMTP — تتحقق أن
-//    الرمز محفوظ قبل الإرسال) و resetPasswordWithOTP
-//    (استهلاك الرمز ذرياً على الخادم + إعادة تعيين كلمة
-//    المرور عبر Firebase Auth — التحقق على الخادم لا يثق
-//    بالعميل لأمان). resetPasswordByEmail يرسل otpCode
-//    للدالة ولا يستهلك الرمز محلياً (الدالة تفعل ذلك).
+//    sendEmailOTP يولّد الرمز ويرسله ويخزّن hash فقط؛ verifyEmailOTP
+//    و resetPasswordWithOTP يتحققان منه ويستهلكانه ذرياً.
 //
 // ⚡ الأداء (مستقلات بالتوازي دون تغيير النتائج): تحديث الاسم + حفظ
 //    الملف في signUpWithEmail و verifyEmailOTP • إرسال البريد في
-//    sendEmailOTP في الخلفية • التحقق من المدير + دور المستخدم في
+//    sendEmailOTP على الخادم • التحقق من المدير + دور المستخدم في
 //    AuthBloc • مسح الجلسة + حالة تسجيل الدخول الأولي عند الخروج.
 //
 // 🔒 القاعدة الذهبية: أي عملية تقرأ ثم تكتب نفس المستند بناءً على
@@ -136,6 +125,9 @@ class AuthRepositoryImpl implements AuthRepository {
     try {
       // تطبيع البريد الإلكتروني
       final normalizedEmail = _emailService.normalize(email);
+      final displayName = name != null && name.trim().isNotEmpty
+          ? name.trim()
+          : normalizedEmail.split('@').first;
 
       final credential = await _firebaseAuth.createUserWithEmailAndPassword(
         email: normalizedEmail,
@@ -143,9 +135,9 @@ class AuthRepositoryImpl implements AuthRepository {
       );
 
       if (credential.user != null) {
-        final displayNameFuture = name != null
-            ? credential.user!.updateDisplayName(name)
-            : Future<void>.value();
+        final displayNameFuture = credential.user!.updateDisplayName(
+          displayName,
+        );
         try {
           await FirebaseFirestore.instance
               .collection(normalizedEmail)
@@ -154,12 +146,13 @@ class AuthRepositoryImpl implements AuthRepository {
               .doc(credential.user!.uid)
               .set({
                 'email': normalizedEmail,
-                'name': name ?? '',
+                'name': displayName,
                 'phoneNumber': null,
                 'photoUrl': null,
                 'createdAt': FieldValue.serverTimestamp(),
                 'lastLoginAt': FieldValue.serverTimestamp(),
                 'provider': 'email',
+                'roleIds': <String>[],
               });
           // انتظار تحديث الاسم داخل الحماية — فشله
           // يُعالج كفشل حفظ (يُحذف المستخدم أدناه)
@@ -185,7 +178,7 @@ class AuthRepositoryImpl implements AuthRepository {
         final userModel = UserModel(
           id: credential.user!.uid,
           email: normalizedEmail,
-          name: name ?? '',
+          name: displayName,
           createdAt: DateTime.now(),
           lastLoginAt: DateTime.now(),
           provider: 'email',
@@ -241,6 +234,9 @@ class AuthRepositoryImpl implements AuthRepository {
       if (user != null) {
         // حفظ بيانات المستخدم في Firestore داخل مجموعة البريد المطبّع
         final normalizedEmail = _emailService.normalize(user.email!);
+        final displayName = user.displayName?.trim().isNotEmpty == true
+            ? user.displayName!.trim()
+            : user.email!.split('@').first;
         await FirebaseFirestore.instance
             .collection(normalizedEmail)
             .doc('users')
@@ -248,7 +244,7 @@ class AuthRepositoryImpl implements AuthRepository {
             .doc(user.uid)
             .set({
               'email': user.email ?? '',
-              'name': user.displayName ?? '',
+              'name': displayName,
               'photoUrl': user.photoURL,
               'createdAt': FieldValue.serverTimestamp(),
               'lastLoginAt': FieldValue.serverTimestamp(),
@@ -258,7 +254,7 @@ class AuthRepositoryImpl implements AuthRepository {
         final userModel = UserModel(
           id: user.uid,
           email: user.email ?? '',
-          name: user.displayName ?? '',
+          name: displayName,
           photoUrl: user.photoURL,
           createdAt: DateTime.now(),
           lastLoginAt: DateTime.now(),
@@ -597,32 +593,24 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<Either<Failure, void>> sendEmailOTP(String email) async {
     try {
-      // تطبيع البريد الإلكتروني
       final normalizedEmail = _emailService.normalize(email);
-
-      // توليد رمز OTP عشوائي
-      final otpCode = _generateOTP();
-
-      // حفظ الرمز في Firestore
-      await _saveEmailOTPToFirestore(
-        email: normalizedEmail,
-        otpCode: otpCode,
-        expiresAt: DateTime.now().add(const Duration(minutes: 10)),
-      );
-
-      // إرسال البريد في الخلفية (يوفر وقت الإرسال من
-      // المسار الحرج) — فشله يُتجاهل (السبب في الملاحظة العليا)
-      () async {
-        try {
-          await FirebaseFunctions.instance
-              .httpsCallable('sendEmailOTP')
-              .call({'email': normalizedEmail, 'otpCode': otpCode});
-        } on Exception {
-          // تجاهل فشل الإرسال — الرمز محفوظ ويُتحقق منه يدوياً
-        }
-      }();
+      final result = await FirebaseFunctions.instance
+          .httpsCallable('sendEmailOTP')
+          .call({'email': normalizedEmail});
+      if (result.data is! Map || result.data['sent'] != true) {
+        return const Left(AuthFailure('تعذر إرسال رمز التحقق، حاول مرة أخرى'));
+      }
 
       return const Right(null);
+    } on FirebaseFunctionsException catch (e) {
+      final message = e.message;
+      return Left(
+        AuthFailure(
+          message != null && message.isNotEmpty
+              ? message
+              : 'تعذر إرسال رمز التحقق، حاول مرة أخرى',
+        ),
+      );
     } on Exception catch (e) {
       return Left(AuthFailure('فشل في إرسال رمز التحقق: ${_readableError(e)}'));
     }
@@ -639,62 +627,16 @@ class AuthRepositoryImpl implements AuthRepository {
     required String password,
   }) async {
     try {
-      // تطبيع البريد الإلكتروني
       final normalizedEmail = _emailService.normalize(email);
+      final displayName = name.trim().isNotEmpty
+          ? name.trim()
+          : normalizedEmail.split('@').first;
+      await FirebaseFunctions.instance.httpsCallable('verifyEmailOTP').call({
+        'email': normalizedEmail,
+        'otpCode': otpCode,
+      });
 
-      // 1. استهلاك رمز OTP ذرياً في معاملة واحدة قبل إنشاء المستخدم
-      final otpRef = FirebaseFirestore.instance
-          .collection(normalizedEmail)
-          .doc('otp_codes');
-
-      Failure? otpFailure;
-
-      try {
-        await FirebaseFirestore.instance.runTransaction(
-          (transaction) async {
-            final snapshot = await transaction.get(otpRef);
-            if (!snapshot.exists) {
-              otpFailure = const AuthFailure(
-                'رمز التحقق غير موجود أو منتهي الصلاحية',
-              );
-              return;
-            }
-            final otpData = snapshot.data()!;
-            final storedOTP = otpData['otpCode'] as String;
-            final expiresAt = (otpData['expiresAt'] as Timestamp).toDate();
-            final used = otpData['used'] as bool? ?? false;
-
-            // التحقق من صلاحية الرمز
-            if (used) {
-              otpFailure = const AuthFailure('تم استخدام هذا الرمز مسبقاً');
-              return;
-            }
-
-            if (DateTime.now().isAfter(expiresAt)) {
-              otpFailure = const AuthFailure('انتهت صلاحية رمز التحقق');
-              return;
-            }
-
-            if (storedOTP != otpCode) {
-              otpFailure = const AuthFailure('رمز التحقق غير صحيح');
-              return;
-            }
-
-            transaction.update(otpRef, {'used': true});
-          },
-        );
-      } on FirebaseException {
-        // فشل المعاملة (تعارض متزامن أو خطأ شبكة) — لا تُنشئ المستخدم
-        return const Left(
-          AuthFailure('فشل في التحقق من رمز التحقق، حاول مرة أخرى'),
-        );
-      }
-
-      if (otpFailure != null) {
-        return Left(otpFailure!);
-      }
-
-      // 2. إنشاء الحساب في Firebase Auth
+      // إنشاء الحساب بعد أن يستهلك الخادم الرمز ذرياً.
       final credential = await _firebaseAuth.createUserWithEmailAndPassword(
         email: normalizedEmail,
         password: password,
@@ -704,9 +646,8 @@ class AuthRepositoryImpl implements AuthRepository {
         return const Left(AuthFailure('فشل في إنشاء الحساب'));
       }
 
-      // 3. تحديث الاسم + حفظ الملف بالتوازي (مستقلتان) — ⚠️ عبر
-      //    خدمتين مع إجراء تعويضي، انظر الملاحظة العليا
-      final displayNameFuture = credential.user!.updateDisplayName(name);
+      // تحديث الاسم وحفظ الملف عبر خدمتين منفصلتين مع إجراء تعويضي.
+      final displayNameFuture = credential.user!.updateDisplayName(displayName);
 
       try {
         await FirebaseFirestore.instance
@@ -716,12 +657,13 @@ class AuthRepositoryImpl implements AuthRepository {
             .doc(credential.user!.uid)
             .set({
               'email': normalizedEmail,
-              'name': name,
+              'name': displayName,
               'phoneNumber': null,
               'photoUrl': null,
               'createdAt': FieldValue.serverTimestamp(),
               'lastLoginAt': FieldValue.serverTimestamp(),
               'provider': 'email',
+              'roleIds': <String>[],
             });
         await displayNameFuture;
       } on Exception {
@@ -742,17 +684,25 @@ class AuthRepositoryImpl implements AuthRepository {
         );
       }
 
-      // 4. إرجاع بيانات المستخدم
       final userModel = UserModel(
         id: credential.user!.uid,
         email: normalizedEmail,
-        name: name,
+        name: displayName,
         createdAt: DateTime.now(),
         lastLoginAt: DateTime.now(),
         provider: 'email',
       );
 
       return Right(userModel);
+    } on FirebaseFunctionsException catch (e) {
+      final message = e.message;
+      return Left(
+        AuthFailure(
+          message != null && message.isNotEmpty
+              ? message
+              : 'فشل في التحقق من رمز التحقق، حاول مرة أخرى',
+        ),
+      );
     } on FirebaseAuthException catch (e) {
       return Left(AuthFailure(_readableError(e)));
     } on Exception catch (e) {
@@ -807,34 +757,6 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   // ==================== دوال مساعدة ====================
-
-  String _generateOTP({int length = 6}) {
-    final random = Random.secure();
-    return List.generate(length, (_) => random.nextInt(10)).join();
-  }
-
-  // ✅ ذري: كتابة واحدة (set) على مستند واحد — Firestore يضمن ذريتها.
-  Future<void> _saveEmailOTPToFirestore({
-    required String email,
-    required String otpCode,
-    required DateTime expiresAt,
-  }) async {
-    // تطبيع البريد الإلكتروني
-    final normalizedEmail = _emailService.normalize(email);
-
-    // حفظ OTP في مستند واحد تحت البريد الإلكتروني مباشرة
-    // البنية: المستند 'otp_codes' في مجموعة {normalizedEmail}
-    await FirebaseFirestore.instance
-        .collection(normalizedEmail)
-        .doc('otp_codes')
-        .set({
-          'otpCode': otpCode,
-          'expiresAt': Timestamp.fromDate(expiresAt),
-          'createdAt': FieldValue.serverTimestamp(),
-          'used': false,
-          'email': normalizedEmail,
-        });
-  }
 
   Exception _handlePhoneAuthException(FirebaseAuthException e) {
     switch (e.code) {

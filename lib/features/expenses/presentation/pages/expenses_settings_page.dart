@@ -28,6 +28,7 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
   final PermissionChecker _permissionChecker = PermissionChecker();
   bool _canManageSettings = false;
   bool _isSaving = false;
+  bool _settingsLoaded = false;
 
   // إعدادات المصروفات العامة
   bool _enableExpenseTracking = true;
@@ -63,7 +64,7 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
   bool _enableCostCenterReporting = true;
   bool _enableVendorAnalysis = true;
 
-// إشعارات وتنبيهات قسم المصروفات (معطلة افتراضياً: false)
+  // إشعارات وتنبيهات قسم المصروفات (معطلة افتراضياً: false)
   bool _notifyNewExpense = false;
   bool _notifyUpdatedExpense = false;
   bool _notifyDeletedExpense = false;
@@ -91,8 +92,11 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
   }
 
   Future<void> _loadSettings() async {
+    if (mounted) setState(() => _settingsLoaded = false);
     try {
-      final settings = await SettingsService.getExpensesSettings();
+      final settings = await SettingsService.getExpensesSettings(
+        rethrowOnError: true,
+      );
       setState(() {
         _enableExpenseTracking = settings['enableExpenseTracking'] ?? true;
         _requireApprovalForExpenses =
@@ -148,43 +152,45 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
 
       // تحميل إعدادات إشعارات المصروفات من إعدادات المستخدم الشخصية (معطلة افتراضياً: false)
       final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        final userSettings = await SettingsService.getUserNotificationSettings(
-          uid,
-        );
-        if (mounted) {
-          setState(() {
-            _notifyNewExpense =
-                userSettings['expenses_notify_new'] as bool? ?? false;
-            _notifyUpdatedExpense =
-                userSettings['expenses_notify_updated'] as bool? ?? false;
-            _notifyDeletedExpense =
-                userSettings['expenses_notify_deleted'] as bool? ?? false;
+      if (uid == null) throw Exception('يجب تسجيل الدخول لتحميل التفضيلات');
+      final userSettings = await SettingsService.getUserNotificationSettings(
+        uid,
+        rethrowOnError: true,
+      );
+      if (mounted) {
+        setState(() {
+          _notifyNewExpense =
+              userSettings['expenses_notify_new'] as bool? ?? false;
+          _notifyUpdatedExpense =
+              userSettings['expenses_notify_updated'] as bool? ?? false;
+          _notifyDeletedExpense =
+              userSettings['expenses_notify_deleted'] as bool? ?? false;
 
-            // تحميل حالة تذكير المصروفات المعلقة
-            _expensesReminderMode =
-                userSettings['expenses_alert_pending_mode'] as String? ?? 'disabled';
+          // تحميل حالة تذكير المصروفات المعلقة
+          _expensesReminderMode =
+              userSettings['expenses_alert_pending_mode'] as String? ??
+              'disabled';
 
-            // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
-            final personalReminderDays =
-                userSettings['reminderDaysBefore'] as int?;
-            if (personalReminderDays != null) {
-              _reminderDaysBefore = personalReminderDays;
-            }
+          // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
+          final personalReminderDays =
+              userSettings['reminderDaysBefore'] as int?;
+          if (personalReminderDays != null) {
+            _reminderDaysBefore = personalReminderDays;
+          }
 
-            // ✅ قراءة warningDays من الإعدادات الشخصية إذا كانت موجودة
-            final personalWarningDays =
-                userSettings['warningDays'] as List<dynamic>?;
-            if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
-              _expensesWarningDays =
-                  personalWarningDays
-                      .map((day) => int.tryParse(day.toString()) ?? 1)
-                      .toList()
-                    ..sort();
-            }
-          });
-        }
+          // ✅ قراءة warningDays من الإعدادات الشخصية إذا كانت موجودة
+          final personalWarningDays =
+              userSettings['warningDays'] as List<dynamic>?;
+          if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
+            _expensesWarningDays =
+                personalWarningDays
+                    .map((day) => int.tryParse(day.toString()) ?? 1)
+                    .toList()
+                  ..sort();
+          }
+        });
       }
+      if (mounted) setState(() => _settingsLoaded = true);
     } on Exception catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -198,7 +204,8 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
   }
 
   Future<void> _saveSettings() async {
-    if (_isSaving) return;
+    if (_isSaving || !_settingsLoaded) return;
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -259,7 +266,7 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
       if (uid != null) {
         await SettingsService.saveUserNotificationSettings(uid, {
           'expenses_alert_pending_mode': _expensesReminderMode,
-        });
+        }, rethrowOnError: true);
       }
 
       // ✅ حفظ أيام التنبيه والتذكير في الإعدادات الشخصية لكل مستخدم
@@ -267,7 +274,7 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
         await SettingsService.saveUserNotificationSettings(uid, {
           'reminderDaysBefore': _reminderDaysBefore,
           'warningDays': _expensesWarningDays,
-        });
+        }, rethrowOnError: true);
       }
 
       if (mounted) {
@@ -351,8 +358,10 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
       floatingActionButton: _canManageSettings
           ? FloatingActionButton(
               heroTag: 'expenses_settings_save_fab',
-              onPressed: _saveSettings,
-              backgroundColor: AssyrianTheme.primaryGold,
+              onPressed: _settingsLoaded && !_isSaving ? _saveSettings : null,
+              backgroundColor: _settingsLoaded && !_isSaving
+                  ? AssyrianTheme.primaryGold
+                  : Colors.grey,
               foregroundColor: AssyrianTheme.deepBlue,
               child: Icon(Icons.save, size: 28.sp),
             )
@@ -1136,7 +1145,9 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
-        border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+        border: Border.all(
+          color: AssyrianTheme.primaryGold.withValues(alpha: 0.15),
+        ),
         borderRadius: BorderRadius.circular(6),
       ),
       child: DropdownButtonFormField<String>(
@@ -1144,17 +1155,26 @@ class _ExpensesSettingsPageState extends State<ExpensesSettingsPage> {
         decoration: InputDecoration(
           labelText: title,
           hintText: subtitle,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 8,
+          ),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
         ),
-        items: items.map((e) => DropdownMenuItem<String>(
-          value: e['value'],
-          child: Text(e['label'] as String, style: const TextStyle(fontSize: 13)),
-        )).toList(),
-        onChanged: (val) => setState(() => _expensesReminderMode = val ?? 'disabled'),
+        items: items
+            .map(
+              (e) => DropdownMenuItem<String>(
+                value: e['value'],
+                child: Text(
+                  e['label'] as String,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+            )
+            .toList(),
+        onChanged: (val) =>
+            setState(() => _expensesReminderMode = val ?? 'disabled'),
       ),
     );
   }
 }
-
-

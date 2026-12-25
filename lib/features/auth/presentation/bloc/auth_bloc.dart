@@ -616,7 +616,18 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       try {
         await PushNotificationService.unregisterCurrentUserToken();
       } on Exception {
-        // تجاهل أخطاء إلغاء التسجيل لضمان تسجيل الخروج
+        try {
+          await PushNotificationService.restoreCurrentUserNotificationsAfterSignOutFailure();
+        } on Exception {
+          // Show the cleanup failure even if restoration also fails.
+        }
+        emit(
+          AuthError(
+            message:
+                'تعذر تنظيف الإشعارات المجدولة بأمان. تحقق من الاتصال وحاول تسجيل الخروج مجدداً.',
+          ),
+        );
+        return;
       }
 
       // مسح بيانات الجلسة نهائياً (بما في ذلك الجلسة الدائمة)
@@ -631,11 +642,24 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       SessionService.dispose();
 
       final result = await signOutUseCase();
-      result.fold(
-        (failure) => emit(AuthError(message: failure.message)),
-        (_) => emit(AuthUnauthenticated()),
-      );
+      var signOutFailed = false;
+      result.fold((failure) {
+        signOutFailed = true;
+        emit(AuthError(message: failure.message));
+      }, (_) => emit(AuthUnauthenticated()));
+      if (signOutFailed) {
+        try {
+          await PushNotificationService.restoreCurrentUserNotificationsAfterSignOutFailure();
+        } on Exception {
+          // Keep the original sign-out error as the user-facing result.
+        }
+      }
     } on Exception catch (_) {
+      try {
+        await PushNotificationService.restoreCurrentUserNotificationsAfterSignOutFailure();
+      } on Exception {
+        // Keep the original sign-out error as the user-facing result.
+      }
       emit(AuthError(message: 'حدث خطأ غير متوقع'));
     }
   }
@@ -697,8 +721,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
               if (!emit.isDone) {
                 emit(
                   AuthNeedsAdminSetup(
-                    message:
-                        'لا يوجد مدير في النظام، يرجى إنشاء المدير الأول',
+                    message: 'لا يوجد مدير في النظام، يرجى إنشاء المدير الأول',
                   ),
                 );
               }
@@ -1114,4 +1137,3 @@ class EmailOTPVerified extends AuthState {}
 
 // State - Password Reset
 class PasswordResetSuccessfully extends AuthState {}
-

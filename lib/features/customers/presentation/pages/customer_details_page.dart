@@ -1700,7 +1700,9 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage>
           try {
             final notificationService = NotificationService();
             await notificationService.sendAccountClearanceNotification(
-              organizationEmail: userEmail,
+              organizationEmail: currentCustomer.organizationEmail.isNotEmpty
+                  ? currentCustomer.organizationEmail
+                  : userEmail,
               customerPhone: currentCustomer.phone,
               customerName: currentCustomer.name,
               clearedAmount: debtAmountDouble,
@@ -2114,13 +2116,15 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage>
   /// إرسال رسالة تذكير بالدين عبر الواتساب
   Future<void> _sendDebtReminderWhatsApp() async {
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user?.email == null) return;
+      final organizationEmail = currentCustomer.organizationEmail.isNotEmpty
+          ? currentCustomer.organizationEmail
+          : FirebaseAuth.instance.currentUser?.email;
+      if (organizationEmail == null || organizationEmail.isEmpty) return;
 
       // التحقق من تفعيل الإشعارات
       final notificationService = NotificationService();
       final isEnabled = await notificationService.isWhatsAppNotificationEnabled(
-        user!.email!,
+        organizationEmail,
       );
 
       if (!isEnabled) {
@@ -2136,7 +2140,7 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage>
       }
 
       final isTypeEnabled = await notificationService.isNotificationTypeEnabled(
-        user.email!,
+        organizationEmail,
         'debtReminder',
       );
 

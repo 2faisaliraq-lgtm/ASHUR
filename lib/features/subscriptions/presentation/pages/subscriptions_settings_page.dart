@@ -28,6 +28,7 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
   final PermissionChecker _permissionChecker = PermissionChecker();
   bool _canManageSettings = false;
   bool _isSaving = false;
+  bool _settingsLoaded = false;
 
   // إعدادات الاشتراكات العامة
   bool _enableAutoRenewal = true;
@@ -86,8 +87,11 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
   }
 
   Future<void> _loadSettings() async {
+    if (mounted) setState(() => _settingsLoaded = false);
     try {
-      final settings = await SettingsService.getSubscriptionSettings();
+      final settings = await SettingsService.getSubscriptionSettings(
+        rethrowOnError: true,
+      );
       final warningDays = settings['subscriptionWarningDays'] is List
           ? ((settings['subscriptionWarningDays'] as List)
                 .map((day) => int.tryParse(day.toString()) ?? 1)
@@ -120,48 +124,49 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
 
       // تحميل تفضيلات إشعارات الاشتراكات من إعدادات المستخدم الشخصية (معطلة افتراضياً: false)
       final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        final userSettings = await SettingsService.getUserNotificationSettings(
-          uid,
-        );
-        if (mounted) {
-          setState(() {
-            _subscriptionAlertNewEnabled =
-                userSettings['subscription_notify_new'] as bool? ?? false;
-            _subscriptionExpiryAlertMode =
-                userSettings['subscription_alert_expired_mode'] as String? ??
-                'disabled';
-            _subscriptionAlertLocalEnabled =
-                userSettings['enablePushNotifications'] as bool? ?? true;
-            _subscriptionAlertPushEnabled =
-                userSettings['enablePushNotifications'] as bool? ?? true;
+      if (uid == null) throw Exception('يجب تسجيل الدخول لتحميل التفضيلات');
+      final userSettings = await SettingsService.getUserNotificationSettings(
+        uid,
+        rethrowOnError: true,
+      );
+      if (mounted) {
+        setState(() {
+          _subscriptionAlertNewEnabled =
+              userSettings['subscription_notify_new'] as bool? ?? false;
+          _subscriptionExpiryAlertMode =
+              userSettings['subscription_alert_expired_mode'] as String? ??
+              'disabled';
+          _subscriptionAlertLocalEnabled =
+              userSettings['enablePushNotifications'] as bool? ?? true;
+          _subscriptionAlertPushEnabled =
+              userSettings['enablePushNotifications'] as bool? ?? true;
 
-            // تفضيل المفتاح الخاص بالاشتراكات، مع دعم القيمة القديمة للترحيل.
-            final personalWarningDays = _readWarningDaysSetting(
-              userSettings.containsKey('subscriptionWarningDays')
-                  ? userSettings['subscriptionWarningDays']
-                  : userSettings['warningDays'],
-            )?.toList();
-            _warningDays
-              ..clear()
-              ..addAll(
-                (personalWarningDays ?? warningDays)
-                    .map((day) => int.tryParse(day.toString()) ?? 0)
-                    .where((day) => day > 0)
-                    .toSet()
-                    .toList()
-                  ..sort(),
-              );
+          // تفضيل المفتاح الخاص بالاشتراكات، مع دعم القيمة القديمة للترحيل.
+          final personalWarningDays = _readWarningDaysSetting(
+            userSettings.containsKey('subscriptionWarningDays')
+                ? userSettings['subscriptionWarningDays']
+                : userSettings['warningDays'],
+          )?.toList();
+          _warningDays
+            ..clear()
+            ..addAll(
+              (personalWarningDays ?? warningDays)
+                  .map((day) => int.tryParse(day.toString()) ?? 0)
+                  .where((day) => day > 0)
+                  .toSet()
+                  .toList()
+                ..sort(),
+            );
 
-            // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
-            final personalReminderDays =
-                userSettings['reminderDaysBefore'] as int?;
-            if (personalReminderDays != null) {
-              _reminderDaysBefore = personalReminderDays;
-            }
-          });
-        }
+          // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
+          final personalReminderDays =
+              userSettings['reminderDaysBefore'] as int?;
+          if (personalReminderDays != null) {
+            _reminderDaysBefore = personalReminderDays;
+          }
+        });
       }
+      if (mounted) setState(() => _settingsLoaded = true);
     } on Exception catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -175,7 +180,8 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
   }
 
   Future<void> _saveSettings() async {
-    if (_isSaving) return;
+    if (_isSaving || !_settingsLoaded) return;
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -241,7 +247,7 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
         await SettingsService.saveUserNotificationSettings(uid, {
           'subscription_alert_expired_mode': _subscriptionExpiryAlertMode,
           'subscriptionWarningDays': _warningDays,
-        });
+        }, rethrowOnError: true);
       }
 
       if (mounted) {
@@ -320,8 +326,10 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       floatingActionButton: _canManageSettings
           ? FloatingActionButton(
               heroTag: 'subscriptions_settings_save_fab',
-              onPressed: _saveSettings,
-              backgroundColor: AssyrianTheme.primaryGold,
+              onPressed: _settingsLoaded && !_isSaving ? _saveSettings : null,
+              backgroundColor: _settingsLoaded && !_isSaving
+                  ? AssyrianTheme.primaryGold
+                  : Colors.grey,
               foregroundColor: AssyrianTheme.deepBlue,
               child: Icon(Icons.save, size: 28.sp),
             )
@@ -1033,7 +1041,7 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
                 ),
                 Text(
                   'قيمة ابتدائية عند اختيار تاريخ البداية يدوياً؛ '
-                      'الإنشاء والتجديد يأخذان وقت الوقت الحالي دائماً',
+                  'الإنشاء والتجديد يأخذان وقت الوقت الحالي دائماً',
                   style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
                 ),
               ],
@@ -1184,7 +1192,7 @@ class _SubscriptionsSettingsPageState extends State<SubscriptionsSettingsPage> {
       ),
       actions: [
         IconButton(
-          onPressed: _saveSettings,
+          onPressed: _settingsLoaded && !_isSaving ? _saveSettings : null,
           icon: Icon(Icons.save, color: AssyrianTheme.primaryGold, size: 24.sp),
           tooltip: 'حفظ الإعدادات',
         ),

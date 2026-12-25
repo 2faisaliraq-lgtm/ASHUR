@@ -151,6 +151,7 @@ class _FormattingSettingsPageState extends State<FormattingSettingsPage> {
 
   Future<void> _saveSettings() async {
     if (_isSaving) return;
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -261,7 +262,6 @@ class _FormattingSettingsPageState extends State<FormattingSettingsPage> {
           : null,
     );
   }
-
 
   Widget _buildSettingsContent(BuildContext context) {
     return RefreshIndicator(
@@ -960,5 +960,3 @@ class _FormattingSettingsPageState extends State<FormattingSettingsPage> {
     );
   }
 }
-
-

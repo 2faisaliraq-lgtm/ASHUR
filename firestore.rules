@@ -17,18 +17,18 @@ service cloud.firestore {
         && normalizeEmail(request.auth.token.email) == normalizeEmail(email);
     }
 
-    // ✅ إصلاح: كانت الدالة lower() فقط بينما التطبيق يستخدم
-    // EmailNormalizationService.normalize() الذي يحذف +tag والنقاط
-    // لحسابات Gmail. النتيجة: صاحب البريد a.hmed@gmail.com كان
-    // معرّف مؤسسته ahmed@gmail.com فترفضه القواعد (isOwner false) على
-    // كل مستنداته. نطابق التطبيع في الجهتين (نفس المنطق: تصغير الأحرف،
-    // حذف +tag، وحذف النقاط لجيميل/جوجل فقط).
+    // Keep Firestore organization IDs aligned with the app's provider rules.
     function normalizeEmail(email) {
       let lower = email.lower();
-      let localPart = lower.split('@')[0].split('\\+')[0];
+      let localPart = lower.split('@')[0];
       let domain = lower.split('@')[1];
       let isGmail = domain == 'gmail.com' || domain == 'googlemail.com';
-      let normalizedLocal = isGmail ? localPart.replace('.', '') : localPart;
+      let ignoresPlus = isGmail || domain == 'outlook.com'
+        || domain == 'hotmail.com' || domain == 'live.com'
+        || domain == 'yahoo.com' || domain == 'icloud.com'
+        || domain == 'me.com';
+      let withoutPlus = ignoresPlus ? localPart.split('+')[0] : localPart;
+      let normalizedLocal = isGmail ? withoutPlus.replace('\\.', '') : withoutPlus;
       return normalizedLocal + '@' + domain;
     }
 
@@ -41,11 +41,46 @@ service cloud.firestore {
       return value is string && value.size() > 0;
     }
 
+    function isCustomerStatsDocument(data) {
+      return data.keys().hasOnly([
+               'totalCustomers', 'activeCustomers', 'inactiveCustomers',
+               'blockedCustomers', 'customersWithGroups',
+               'customersWithoutGroups', 'totalPurchases', 'netBalance',
+               'totalDebtAmount', 'totalCreditAmount', 'updatedAt'
+             ])
+             && data.totalCustomers is number
+             && data.activeCustomers is number
+             && data.inactiveCustomers is number
+             && data.blockedCustomers is number
+             && data.customersWithGroups is number
+             && data.customersWithoutGroups is number
+             && data.totalPurchases is number
+             && data.netBalance is number
+             && data.totalDebtAmount is number
+             && data.totalCreditAmount is number
+             && data.updatedAt is timestamp;
+    }
+
+    function isInvoiceStatsDocument(data) {
+      return data.keys().hasOnly([
+               'totalInvoices', 'totalAmount', 'totalPaid',
+               'totalRemaining', 'updatedAt'
+             ])
+             && data.totalInvoices is number
+             && data.totalAmount is number
+             && data.totalPaid is number
+             && data.totalRemaining is number
+             && data.updatedAt is timestamp;
+    }
+
     // التحقق من وجود صلاحية في قائمة الصلاحيات
-    function hasPermission(permissionName) {
-      return isAuthenticated()
-             && request.auth.token.permissions != null
-             && request.auth.token.permissions.hasAny([permissionName]);
+    function hasPermission(organizationEmail, permissionName) {
+      // The organization owner remains the tenant administrator. This keeps
+      // owner operations working while preserving field validation below.
+      return isOwner(organizationEmail)
+             || (isAuthenticated()
+                 && request.auth.token.permissions != null
+                 && request.auth.token.permissions.hasAny([permissionName]));
     }
 
     // =========================================================================
@@ -57,27 +92,49 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // 2. قاعدة Fallback العامة: كل البيانات تحت مجموعة البريد الإلكتروني للمؤسسة
-    // هذه القاعدة تعمل فقط إذا لم تطبق أي من القواعد الأكثر تحديداً
-    //
-    // ملاحظة للمبرمجين المستقبليين (2026-10-15): قسم الصيانة
-    // (maintenance/maintenance و maintenance/equipment و
-    // maintenance/logs) ليس له قواعد مخصصة — يمر عبر هذه القاعدة
-    // العامة: مالك المؤسسة فقط، بلا تحقق على مستوى الحقول (بخلاف
-    // الفواتير مثلاً). الذرية مضمونة في التطبيق عبر
-    // runTransaction (كل جلسات القراءة قبل الكتابة، والسجل داخل
-    // نفس المعاملة). لو أُضيف تحقق حقول للصيانة لاحقاً فقواعد
-    // create/update يجب أن تُدرج قبل هذه القاعدة العامة، وإلا
-    // فلن تُطبَّق أبداً.
-    match /{organizationEmail}/{document=**} {
-      // التحقق من أن اسم المجموعة هو بريد إلكتروني صالح
-      function isValidOrganizationEmail() {
-        return isValidEmail(organizationEmail);
-      }
-      
-      // السماح بالقراءة والكتابة فقط إذا كان المستخدم مسجلاً للدخول
-      // والبريد الإلكتروني للمجموعة يطابق بريد المستخدم
-      allow read, write: if isValidOrganizationEmail() && isOwner(organizationEmail);
+    // Explicit owner-only fallback for the existing collections that do not
+    // have validation rules. Unknown collections are denied by default.
+    function isOwnerFallbackCollection(module, subcollection) {
+      return (module == 'cashbox' && subcollection == 'transactions')
+          || (module == 'customers'
+              && (subcollection == 'customer_emails'
+                  || subcollection == 'customer_group_names'
+                  || subcollection == 'customer_groups'
+                  || subcollection == 'customer_phones'
+                  || subcollection == 'logs'
+                  || subcollection == 'unique_constraints'))
+          || (module == 'inventory'
+              && (subcollection == 'inventory_movements'
+                  || subcollection == 'product_barcode_index'
+                  || subcollection == 'product_name_index'))
+          || (module == 'maintenance'
+              && (subcollection == 'equipment' || subcollection == 'logs'
+                  || subcollection == 'maintenance'))
+          || (module == 'notifications' && subcollection == 'items')
+          || (module == 'rentals'
+              && (subcollection == 'logs' || subcollection == 'rental_units'
+                  || subcollection == 'rentals'))
+          || (module == 'settings'
+              && (subcollection == 'app_settings'
+                  || subcollection == 'notifications'
+                  || subcollection == 'pdf_settings'
+                  || subcollection == 'pdf_templates'
+                  || subcollection == 'settings'
+                  || subcollection == 'users'))
+          || (module == 'subscriptions'
+              && (subcollection == 'activation_recharges'
+                  || subcollection == 'logs'
+                  || subcollection == 'subscriptions'
+                  || subcollection == 'types'))
+          || (module == 'users'
+              && (subcollection == 'logs'
+                  || subcollection == 'unique_constraints'));
+    }
+
+    match /{organizationEmail}/{module}/{subcollection}/{document=**} {
+      allow read, write: if isValidEmail(organizationEmail)
+          && isOwner(organizationEmail)
+          && isOwnerFallbackCollection(module, subcollection);
     }
 
 // =========================================================================
@@ -143,10 +200,11 @@ match /{organizationEmail}/users/users/{userId} {
    allow create: if isOwner(organizationEmail)
                  && isNonEmptyString(request.resource.data.name)
                  && (request.resource.data.email is string
-                     ? (isValidEmail(request.resource.data.email)
-                        && isNonEmptyString(request.resource.data.email))
+                     ? (request.resource.data.email.size() == 0
+                        || isValidEmail(request.resource.data.email))
                      : true)
-                 && request.resource.data.roleIds is list;
+                 && (!('roleIds' in request.resource.data)
+                     || request.resource.data.roleIds is list);
 // ⚠️ ⚠️ ⚠️ ملاحظة الذرّية الحرجة في قاعدة تحديث المستخدمين ⚠️ ⚠️ ⚠️
     // قاعدة التحديث تسمح بجميع الحقول التي يُحدّثها التطبيق:
     // name, email, phoneNumber, department, jobTitle,
@@ -182,7 +240,7 @@ match /{organizationEmail}/users/users/{userId} {
   // لكن يجب التأكد من أن البيانات الحساسة لا تُكشف
   allow read: if isAuthenticated() && isOwner(organizationEmail);
    allow delete: if isOwner(organizationEmail)
-                && hasPermission('users_delete');
+                && hasPermission(organizationEmail, 'users_delete');
     // ⚠️ ⚠️ ⚠️ ملاحظة الذرّية في قاعدة حذف المستخدمين ⚠️ ⚠️ ⚠️
     // عند حذف مستخدم، يتم حذف:
     // - مستند المستخدم
@@ -199,6 +257,10 @@ match /{organizationEmail}/users/users/{userId} {
    // باستخدام firestore.runTransaction() مع snapshot isolation.
    // ⚠️ ⚠️ ⚠️ لا تستخدم سكربت أو أداة آلية لتعديل هذا الملف ⚠️ ⚠️ ⚠️
  }
+
+match /{organizationEmail}/users/users/{userId}/notification_settings/{settingsId} {
+  allow read, write: if isOwner(organizationEmail) || (isAuthenticated() && request.auth.uid == userId && exists(/databases/$(database)/documents/$(organizationEmail)/users/users/$(userId)));
+}
 
  // 2. الأدوار والصلاحيات (Roles & Permissions)
 match /{organizationEmail}/users/roles/{roleId} {
@@ -217,7 +279,7 @@ match /{organizationEmail}/users/roles/{roleId} {
                 && request.resource.data.permissions is list;
    allow read: if isOwner(organizationEmail);
    allow delete: if isOwner(organizationEmail)
-                && hasPermission('roles_delete');
+                && hasPermission(organizationEmail, 'roles_delete');
  }
 
 // =========================================================================
@@ -235,21 +297,26 @@ match /{organizationEmail}/invoices/invoices/{invoiceId} {
 
   // إنشاء فاتورة جديدة: فقط للمالك مع صلاحية إضافة فواتير
   allow create: if isOwner(organizationEmail)
-               && hasPermission('invoices_sales_manage')
-               && isNonEmptyString(request.resource.data.invoiceNumber)
-               && request.resource.data.totalAmount is number
-               && request.resource.data.type is string;
+               && (invoiceId == '__stats__'
+                   ? isInvoiceStatsDocument(request.resource.data)
+                   : (hasPermission(organizationEmail, 'invoices_sales_manage')
+                      && isNonEmptyString(request.resource.data.invoiceNumber)
+                      && request.resource.data.totalAmount is number
+                      && request.resource.data.type is string));
 
   // تحديث فاتورة: فقط للمالك مع صلاحية تعديل فواتير
   // مع التحقق من أن المستخدم لديه الصلاحية
   allow update: if isOwner(organizationEmail)
-               && hasPermission('invoices_sales_manage')
-               && request.resource.data.id is string
-               && request.resource.data.invoiceNumber is string;
+               && (invoiceId == '__stats__'
+                   ? isInvoiceStatsDocument(request.resource.data)
+                   : (hasPermission(organizationEmail, 'invoices_sales_manage')
+                      && request.resource.data.id is string
+                      && request.resource.data.invoiceNumber is string));
 
   // حذف فاتورة: فقط للمالك مع صلاحية حذف فواتير
   allow delete: if isOwner(organizationEmail)
-               && hasPermission('invoices_delete');
+               && invoiceId != '__stats__'
+               && hasPermission(organizationEmail, 'invoices_delete');
 }
 
 // 4. سجلات الفواتير (Invoice Logs)
@@ -267,7 +334,7 @@ match /{organizationEmail}/invoices/logs/{logId} {
 
   // حذف سجل: فقط للمالك مع صلاحية حذف سجلات
   allow delete: if isOwner(organizationEmail)
-               && hasPermission('logs_delete');
+               && hasPermission(organizationEmail, 'logs_delete');
 }
 
 // 5. إحصائيات الفواتير (Invoice Stats)
@@ -283,7 +350,7 @@ match /{organizationEmail}/invoices/stats/{statsId} {
 
   // حذف الإحصائيات: فقط للمالك مع صلاحية
   allow delete: if isOwner(organizationEmail)
-               && hasPermission('stats_delete');
+               && hasPermission(organizationEmail, 'stats_delete');
 }
 
 // 5-bis. المصاريف (Expenses)
@@ -302,18 +369,18 @@ match /{organizationEmail}/expenses/expenses/{expenseId} {
 
   // إنشاء مصروف: المالك مع صلاحية إضافة مصروف
   allow create: if isOwner(organizationEmail)
-               && hasPermission('expenses_create')
+               && hasPermission(organizationEmail, 'expenses_create')
                && isNonEmptyString(request.resource.data.title)
                && request.resource.data.amount is number
                && request.resource.data.category is string;
 
   // تحديث مصروف: المالك مع صلاحية تعديل مصروف
   allow update: if isOwner(organizationEmail)
-               && hasPermission('expenses_edit');
+               && hasPermission(organizationEmail, 'expenses_edit');
 
   // حذف مصروف: المالك مع صلاحية حذف مصروف
   allow delete: if isOwner(organizationEmail)
-               && hasPermission('expenses_delete');
+               && hasPermission(organizationEmail, 'expenses_delete');
 }
 
 // 5-ter. سجلات المصاريف (Expense Logs)
@@ -334,7 +401,7 @@ match /{organizationEmail}/expenses/logs/{logId} {
 
   // حذف سجل: المالك مع صلاحية حذف مصروف
   allow delete: if isOwner(organizationEmail)
-               && hasPermission('expenses_delete');
+               && hasPermission(organizationEmail, 'expenses_delete');
 }
 
 // =========================================================================
@@ -348,18 +415,26 @@ match /{organizationEmail}/customers/customers/{customerId} {
 
   // إنشاء عميل: فقط للمالك مع صلاحية عملاء
   allow create: if isOwner(organizationEmail)
-               && hasPermission('customers_manage')
-               && isNonEmptyString(request.resource.data.name)
-               && isNonEmptyString(request.resource.data.email);
+               && (customerId == '__stats__'
+                   ? isCustomerStatsDocument(request.resource.data)
+                   : (hasPermission(organizationEmail, 'customers_manage')
+                      && isNonEmptyString(request.resource.data.name)
+                      && (request.resource.data.email is string
+                          ? (request.resource.data.email.size() == 0
+                             || isValidEmail(request.resource.data.email))
+                          : true)));
 
   // تحديث عميل: فقط للمالك مع صلاحية عملاء
   allow update: if isOwner(organizationEmail)
-               && hasPermission('customers_manage')
-               && isNonEmptyString(request.resource.data.name);
+               && (customerId == '__stats__'
+                   ? isCustomerStatsDocument(request.resource.data)
+                   : (hasPermission(organizationEmail, 'customers_manage')
+                      && isNonEmptyString(request.resource.data.name)));
 
   // حذف عميل: فقط للمالك مع صلاحية حذف عملاء
   allow delete: if isOwner(organizationEmail)
-               && hasPermission('customers_delete');
+               && customerId != '__stats__'
+               && hasPermission(organizationEmail, 'customers_delete');
 }
 
 // =========================================================================
@@ -374,68 +449,57 @@ match /{organizationEmail}/cashbox/balance/{balanceId} {
   // تحديث الصندوق: فقط للمالك مع صلاحية صندوق
   // الصندوق يتغير فقط عبر Transactions في التطبيق
   allow update: if isOwner(organizationEmail)
-               && hasPermission('cashbox_manage')
+               && hasPermission(organizationEmail, 'cashbox_manage')
                && request.resource.data.currentBalance is number;
 
   // إنشاء سجل صندوق: فقط للمالك
   allow create: if isOwner(organizationEmail)
-               && hasPermission('cashbox_manage');
+               && hasPermission(organizationEmail, 'cashbox_manage');
 
   // حذف سجل صندوق: فقط للمالك مع صلاحية
   allow delete: if isOwner(organizationEmail)
-               && hasPermission('cashbox_delete');
+               && hasPermission(organizationEmail, 'cashbox_delete');
 }
 
 // =========================================================================
 // 7.5 التقارير (Reports) — أُضيفت 2026-10-15
 // =========================================================================
 
-// ⚠️ ملاحظة جوهرية للمبرمجين المستقبليين: مسارات التقارير
-// ({org}/reports/reports و {org}/reports/logs) لم تكن تملك أي قاعدة
-// مخصّصة وكانت تقع على قاعدة الـ Fallback العامة أعلاه
-// (allow read, write: if isOwner) ⇒ أي مستخدم موثّق صاحب المؤسسة
-// يقرأ ويكتب ويحذف التقارير بغض النظر عن صلاحيات reports_* — أي أن
-// التحقق كان في الواجهة فقط (نفس فجوة تنفيذ قواعد بقية الأقسام).
-//
-// ⚠️ لماذا لا تعدّل الـ Fallback لتقييدها؟ : قواعد Firestore تُجمع
-// بـ OR (تكفي قاعدة واحدة تسمح)؛ الـ Fallback تغطّي كل الأقسام
-// وتغييرها يُطبّق عليها كلها بقرار واحد — قرار معماري يخص النظام
-// كله لا القسم الواحد، وكان سيُعطّل الكتابات لأن صلاحيات
-// request.auth.token.permissions لا تُضبَط في هذا المشروع حالياً
-// (لا يوجد setCustomUserClaims) فترجع hasPermission=false.
-// القواعد أدناه هي الطبقة المُعبِرة عن النيّة والجاهزة للتفعيل
-// متى ما ضُبِطت الـ claims على مستوى النظام.
+// These report paths are excluded from the owner fallback above, so the
+// checks here run without being bypassed by the catch-all rule. The tenant
+// owner is treated as administrator; callable methods resolve member roles
+// from the organization user and role documents.
 
 // 7.5.1 التقارير
 match /{organizationEmail}/reports/reports/{reportId} {
   // قراءة التقرير: للمالك بصلاحية مشاهدة تقارير
   allow read: if isAuthenticated() && isOwner(organizationEmail)
-               && hasPermission('reports_view');
+               && hasPermission(organizationEmail, 'reports_view');
 
   // إنشاء تقرير: للمالك بصلاحية إنشاء
   allow create: if isOwner(organizationEmail)
-                 && hasPermission('reports_create');
+                 && hasPermission(organizationEmail, 'reports_create');
 
   // تحديث تقرير: للمالك بصلاحية تعديل
   allow update: if isOwner(organizationEmail)
-                 && hasPermission('reports_edit');
+                 && hasPermission(organizationEmail, 'reports_edit');
 
   // حذف تقرير: للمالك بصلاحية حذف
   // ⚠️ السجلات (reports/logs) لا تُحذف مع التقرير — مقصود: السجل
   // يبقى دليلاً تاريخياً (انظر deleteReport في المستودع)
   allow delete: if isOwner(organizationEmail)
-                 && hasPermission('reports_delete');
+                 && hasPermission(organizationEmail, 'reports_delete');
 }
 
 // 7.5.2 سجل التقارير (للقراءة فقط في القسم — يُكتب ضمن العمليات)
 match /{organizationEmail}/reports/logs/{logId} {
   allow read: if isAuthenticated() && isOwner(organizationEmail)
-               && hasPermission('reports_view');
+               && hasPermission(organizationEmail, 'reports_view');
 
   // الإنشاء من العمليات المالية ذاتها (addReportLog داخل المعاملات
   // والدفعات)؛ لا تعديل ولا حذف من التطبيق
   allow create: if isOwner(organizationEmail)
-                 && hasPermission('reports_view');
+                 && hasPermission(organizationEmail, 'reports_view');
 }
 
 // =========================================================================
@@ -449,13 +513,13 @@ match /{organizationEmail}/inventory/products/{productId} {
 
   // إنشاء/تحديث منتج: فقط للمالك مع صلاحية مخزون
   allow create, update: if isOwner(organizationEmail)
-                       && hasPermission('inventory_manage')
+                       && hasPermission(organizationEmail, 'inventory_manage')
                        && request.resource.data.name is string
                        && request.resource.data.quantity is number;
 
   // حذف منتج: فقط للمالك مع صلاحية حذف مخزون
   allow delete: if isOwner(organizationEmail)
-               && hasPermission('inventory_delete');
+               && hasPermission(organizationEmail, 'inventory_delete');
 }
 
 // 9. سجل المنتجات (Product Logs)
@@ -465,11 +529,11 @@ match /{organizationEmail}/inventory/products_logs/{logId} {
 
   // إنشاء سجل: فقط للمالك
   allow create: if isOwner(organizationEmail)
-               && hasPermission('inventory_manage');
+               && hasPermission(organizationEmail, 'inventory_manage');
 
   // تحديث وحذف: فقط للمالك مع صلاحية
   allow update, delete: if isOwner(organizationEmail)
-                       && hasPermission('inventory_manage');
+                       && hasPermission(organizationEmail, 'inventory_manage');
 }
 
 // 10. الفئات (Categories)
@@ -485,7 +549,7 @@ match /{organizationEmail}/inventory/categories/{categoryId} {
 
   // إنشاء/تحديث/حذف الفئات: فقط للمالك مع صلاحية مخزون
   allow write: if isOwner(organizationEmail)
-              && hasPermission('inventory_manage');
+              && hasPermission(organizationEmail, 'inventory_manage');
 }
 
 // 10-bis. فهرس أسماء الفئات (Category Name Index)
@@ -503,7 +567,7 @@ match /{organizationEmail}/inventory/category_name_index/{indexId} {
   // الكتابة مسموح بها فقط من قبل المالك مع صلاحية مخزون
   // التطبيق يضمن أن هذه الكتابات تتم داخل runTransaction() فقط
   allow write: if isOwner(organizationEmail)
-              && hasPermission('inventory_manage');
+              && hasPermission(organizationEmail, 'inventory_manage');
 }
 
 // 11. الأرفف (Shelves)
@@ -519,7 +583,7 @@ match /{organizationEmail}/inventory/shelves/{shelfId} {
 
   // إنشاء/تحديث/حذف الأرفف: فقط للمالك مع صلاحية مخزون
   allow write: if isOwner(organizationEmail)
-              && hasPermission('inventory_manage');
+              && hasPermission(organizationEmail, 'inventory_manage');
 }
 
 // 12. سجلات المخزون (Inventory Logs)
@@ -535,11 +599,11 @@ match /{organizationEmail}/inventory/logs/{logId} {
 
   // إنشاء سجل: فقط للمالك مع صلاحية مخزون
   allow create: if isOwner(organizationEmail)
-              && hasPermission('inventory_manage');
+              && hasPermission(organizationEmail, 'inventory_manage');
 
   // تحديث وحذف السجلات: فقط للمالك مع صلاحية مخزون
   allow update, delete: if isOwner(organizationEmail)
-              && hasPermission('inventory_manage');
+              && hasPermission(organizationEmail, 'inventory_manage');
 }
 
 // =========================================================================
@@ -550,7 +614,7 @@ match /{organizationEmail}/inventory/logs/{logId} {
 match /{organizationEmail}/permissions/{permissionId} {
   allow read: if isAuthenticated() && isOwner(organizationEmail);
   allow write: if isOwner(organizationEmail)
-              && hasPermission('permissions_manage');
+              && hasPermission(organizationEmail, 'permissions_manage');
 }
 
 // =========================================================================
@@ -584,14 +648,9 @@ match /{organizationEmail}/permissions/{permissionId} {
 // 2. البيانات المُدخلة تتوافق مع الأنواع المطلوبة
 // 3. الذرّية على مستوى التطبيق مدعومة بقواعد البيانات
 //
-// ⚠️ ملاحظة حرجة (تم التحقق: 2026-10-12): التطبيق لا يعيّن
-// صلاحيات المستخدم في رمز المصادقة (لا يوجد setCustomUserClaims)
-// — لذا request.auth.token.permissions فارغ وفحوصات hasPermission
-// في هذه القواعد رمزية حالياً، والبوابة الفعلية هي قاعدة الملكية
-// العامة أعلى الملف. التحكم بالصلاحيات من جهة العميل عبر
-// PermissionChecker (يقرأ من Firestore). لتفعيل hasPermission هنا
-// فعلياً: عيّن custom claims عبر Firebase Admin SDK (Cloud Function)
-// ثم شدّد القاعدة العامة — لا تعتمد على هذه الفحوصات قبل ذلك.
+// The owner is treated as the tenant administrator in these Firestore
+// rules. Authenticated members use callable methods that load permissions
+// from their user and role documents on the server.
 //
 // ⚠️ ⚠️ ⚠️ ملاحظة حرجة: تم إضافة حماية لجميع مجموعات المخزن
 // categories/shelves/logs. لا تترك أي مجموعة بدون قواعد حماية.

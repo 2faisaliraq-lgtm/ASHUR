@@ -32,7 +32,7 @@ class _ReportsSettingsPageState extends State<ReportsSettingsPage> {
   // بعض الإعدادات تُطبَّق الآن في منطق العمل:
   // - _reportRetentionDays يُستخدم في clearReportLogs للمستودع
   // - _enableAutoGeneration يمكن استخدامه عند تنفيذ التوليد التلقائي
-   // - باقي الإعدادات تُحفظ للاستخدام المستقبلي عند تنفيذ ميزات التلقائية.
+  // - باقي الإعدادات تُحفظ للاستخدام المستقبلي عند تنفيذ ميزات التلقائية.
   bool _enableAutoGeneration = true;
   String _defaultReportFormat = 'PDF';
   bool _includeCompanyLogo = true;
@@ -120,7 +120,8 @@ class _ReportsSettingsPageState extends State<ReportsSettingsPage> {
         _showLoyaltyPoints = settings['showLoyaltyPoints'] ?? true;
         _enableCustomerSegmentation =
             settings['enableCustomerSegmentation'] ?? true;
-        _customerReportGrouping = settings['customerReportGrouping'] ?? 'المجموعة';
+        _customerReportGrouping =
+            settings['customerReportGrouping'] ?? 'المجموعة';
         _enableFinancialReports = settings['enableFinancialReports'] ?? true;
         _showProfitLoss = settings['showProfitLoss'] ?? true;
         _includeCashFlow = settings['includeCashFlow'] ?? true;
@@ -142,6 +143,7 @@ class _ReportsSettingsPageState extends State<ReportsSettingsPage> {
 
   Future<void> _saveSettings() async {
     if (_isSaving) return;
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -527,7 +529,12 @@ class _ReportsSettingsPageState extends State<ReportsSettingsPage> {
                 'التنسيق المستخدم لحفظ التقارير',
                 _defaultReportFormat,
                 ['PDF', 'Excel', 'Word', 'CSV'],
-                ['ملف PDF', 'جدول بيانات', 'مستند نصي', 'ملف بيانات مفصول بفواصل'],
+                [
+                  'ملف PDF',
+                  'جدول بيانات',
+                  'مستند نصي',
+                  'ملف بيانات مفصول بفواصل',
+                ],
                 (value) => setState(() => _defaultReportFormat = value!),
                 Icons.description,
               ),
@@ -862,23 +869,26 @@ class _ReportsSettingsPageState extends State<ReportsSettingsPage> {
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         child: SwitchListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-        title: Text(
-          title,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 13.sp,
-            color: AssyrianTheme.deepBlue,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 2,
           ),
-        ),
-        subtitle: Text(
-          subtitle,
-          style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
-        ),
-        value: value,
-        onChanged: onChanged,
-        activeThumbColor: AssyrianTheme.primaryGold,
-        activeTrackColor: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
+          title: Text(
+            title,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13.sp,
+              color: AssyrianTheme.deepBlue,
+            ),
+          ),
+          subtitle: Text(
+            subtitle,
+            style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
+          ),
+          value: value,
+          onChanged: onChanged,
+          activeThumbColor: AssyrianTheme.primaryGold,
+          activeTrackColor: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
           secondary: Icon(icon, color: AssyrianTheme.deepBlue, size: 20.sp),
         ),
       ),
@@ -1063,7 +1073,4 @@ class _ReportsSettingsPageState extends State<ReportsSettingsPage> {
       ),
     );
   }
-
 }
-
-

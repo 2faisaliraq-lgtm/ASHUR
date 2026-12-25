@@ -87,7 +87,7 @@ class RentalNotificationService {
       final customer = rental.customerName?.trim().isNotEmpty == true
           ? rental.customerName!.trim()
           : 'المستأجر';
-      await PushNotificationService.showLocalRentalAlert(
+      final sent = await PushNotificationService.showLocalRentalAlert(
         type: expired ? 'rental_alert_expired' : 'rental_alert_expiring_soon',
         title: expired ? '⚠️ تأجير متأخر' : '🔑 تنبيه انتهاء تأجير',
         message: expired
@@ -99,6 +99,7 @@ class RentalNotificationService {
           'rent_$expired',
         ),
       );
+      if (!sent) continue;
       shown[key] = DateTime.now().millisecondsSinceEpoch;
       changed = true;
     }

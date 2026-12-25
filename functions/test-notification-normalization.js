@@ -7,7 +7,24 @@ const {
   canPerformNotificationAction,
   canPerformActingNotificationAction,
   isSettingEnabled,
+  notificationCategoryPreferenceKey,
+  notificationPreferenceKeyForType,
+  personalAlertPreferenceKey,
 } = require("./notification_utils");
+const {
+  eligiblePlayerIds: allNotifierRecipients,
+  notificationPreferenceAliases: allNotifierAliases,
+} = require("./all_notifier");
+const {
+  eligiblePlayerIds: queuedRecipients,
+  isDeliveredNotificationHistory,
+  notificationPreferenceAliases: queuedAliases,
+  notificationPreferenceKeysByType: queuedPreferenceKeys,
+} = require("./queue_processor");
+
+assert.strictEqual(isDeliveredNotificationHistory({ receiversCount: 0 }), true);
+assert.strictEqual(isDeliveredNotificationHistory({ deliveryStatus: "sent" }), true);
+assert.strictEqual(isDeliveredNotificationHistory({ deliveryStatus: "pending" }), false);
 
 const allowedNotificationTypes = new Set([
   "invoice_created", "invoice_updated", "invoice_deleted", "invoice_paid",
@@ -18,7 +35,8 @@ const allowedNotificationTypes = new Set([
   "maintenance_completed", "rental_created", "rental_updated", "rental_deleted",
   "rental_returned", "expense_created", "expense_updated", "expense_deleted",
   "subscription_created", "subscription_updated", "subscription_deleted",
-  "subscription_renewed",
+  "subscription_renewed", "user_created", "user_updated", "user_deleted",
+  "user_status_changed",
 ]);
 const preferenceKeys = {
   invoice_created: "invoice_notify_new", invoice_updated: "invoice_notify_updated",
@@ -35,6 +53,8 @@ const preferenceKeys = {
   expense_updated: "expenses_notify_updated", expense_deleted: "expenses_notify_deleted",
   subscription_created: "subscription_notify_new", subscription_updated: "subscription_notify_updated",
   subscription_deleted: "subscription_notify_deleted", subscription_renewed: "subscription_notify_renewed",
+  user_created: "user_notify_new", user_updated: "user_notify_updated",
+  user_deleted: "user_notify_deleted", user_status_changed: "user_notify_status",
 };
 const emittedTypes = [
   "invoice_created", "invoice_updated", "invoice_deleted", "invoice_paid",
@@ -43,11 +63,16 @@ const emittedTypes = [
   "subscription_renewed", "expense_created", "expense_updated", "expense_deleted",
   "inventory_product_created", "inventory_product_deleted", "inventory_quantity_updated",
   "maintenance_created", "maintenance_updated", "maintenance_deleted", "rental_created",
-  "rental_updated", "rental_deleted",
+  "rental_updated", "rental_deleted", "user_created", "user_updated", "user_deleted",
+  "user_status_changed",
 ];
 assert(emittedTypes.every((type) => allowedNotificationTypes.has(type)));
 assert(emittedTypes.every((type) => preferenceKeys[type]));
 assert([...allowedNotificationTypes].every((type) => preferenceKeys[type]));
+assert.strictEqual(notificationPreferenceKeyForType("customer"), "customer_notify_new");
+assert.strictEqual(notificationPreferenceKeyForType("user"), "user_notify_new");
+assert.strictEqual(notificationPreferenceKeyForType("invoice_overdue"), "invoice_alert_overdue");
+assert.strictEqual(notificationPreferenceKeyForType("expense_pending"), "expenses_alert_pending");
 console.log("Notification type and preference mapping checks passed.");
 
 assert.strictEqual(
@@ -107,6 +132,108 @@ assert.strictEqual(canPerformActingNotificationAction(
 ), true);
 assert.strictEqual(isSettingEnabled({ toggle: "false" }, "toggle", true), false);
 assert.strictEqual(isSettingEnabled({}, "missing", true), true);
+assert.strictEqual(notificationCategoryPreferenceKey("customer_created"), "enableCustomerEventNotifications");
+assert.strictEqual(notificationCategoryPreferenceKey("user_status_changed"), "enableUserEventNotifications");
+assert.strictEqual(notificationCategoryPreferenceKey("invoice_created"), null);
+assert.strictEqual(personalAlertPreferenceKey("customer_high_debt"), "customer_alert_high_debt");
+assert.strictEqual(personalAlertPreferenceKey("inventory_low_stock"), "inventory_alert_low_stock");
+
+const categoryTestUsers = [
+  { id: "member-1", data: { oneSignalPlayerId: "player-1" } },
+];
+const baseCategorySettings = {
+  enableNotifications: true,
+  enablePushNotifications: true,
+  customerAlertOverdueCreditEnabled: true,
+  user_notify_new: true,
+};
+for (const recipientFilter of [allNotifierRecipients, queuedRecipients]) {
+  assert.strictEqual(
+    recipientFilter(
+      categoryTestUsers,
+      new Map([
+        ["member-1", { ...baseCategorySettings, enableCustomerEventNotifications: false }],
+      ]),
+      "customer_alert_high_debt",
+    ).size,
+    0,
+  );
+  assert.strictEqual(
+    recipientFilter(
+      categoryTestUsers,
+      new Map([
+        ["member-1", { ...baseCategorySettings, enableUserEventNotifications: false }],
+      ]),
+      "user_created",
+    ).size,
+    0,
+  );
+}
+
+const alertPreferenceAliases = {
+  invoice_overdue: "invoice_alert_overdue",
+  invoice_unpaid: "invoice_alert_unpaid",
+  customer_alert_credit_limit: "customer_alert_credit_limit",
+  customer_alert_high_debt: "customer_alert_high_debt",
+  inventory_alert_out_of_stock: "inventory_alert_out_of_stock",
+  inventory_alert_low_stock: "inventory_alert_low_stock",
+  subscription_alert_expired: "subscription_alert_expired",
+  subscription_alert_expiring_soon: "subscription_alert_expiring_soon",
+  maintenance_alert_urgent: "maintenance_alert_urgent",
+  maintenance_alert_overdue: "maintenance_alert_overdue",
+  rental_alert_expired: "rental_alert_expired",
+  rental_alert_expiring_soon: "rental_alert_expiring_soon",
+  expenses_alert_pending: "expenses_alert_pending",
+};
+for (const [type, preferenceKey] of Object.entries(preferenceKeys)) {
+  const missingPreferenceSettings = { ...baseCategorySettings };
+  delete missingPreferenceSettings[preferenceKey];
+  assert.strictEqual(queuedPreferenceKeys[type], preferenceKey);
+  assert.strictEqual(
+    queuedRecipients(
+      categoryTestUsers,
+      new Map([["member-1", missingPreferenceSettings]]),
+      type,
+    ).size,
+    0,
+    `${type} must remain disabled when its personal preference is absent`,
+  );
+  assert.strictEqual(
+    queuedRecipients(
+      categoryTestUsers,
+      new Map([["member-1", { ...baseCategorySettings, [preferenceKey]: true }]]),
+      type,
+    ).size,
+    1,
+    `${type} must honor its personal preference`,
+  );
+}
+for (const [type, preferenceKey] of Object.entries(alertPreferenceAliases)) {
+  assert.strictEqual(allNotifierAliases[type], preferenceKey, `${type} all-notifier preference`);
+  assert.strictEqual(queuedAliases[type], preferenceKey, `${type} queue preference`);
+  for (const recipientFilter of [allNotifierRecipients, queuedRecipients]) {
+    const recipientType =
+      recipientFilter === queuedRecipients ? queuedAliases[type] || type : type;
+    assert.strictEqual(
+      recipientFilter(
+        categoryTestUsers,
+        new Map([["member-1", baseCategorySettings]]),
+        recipientType,
+      ).size,
+      0,
+      `${type} must remain disabled when its personal preference is absent`,
+    );
+    assert.strictEqual(
+      recipientFilter(
+        categoryTestUsers,
+        new Map([["member-1", { ...baseCategorySettings, [preferenceKey]: true }]]),
+        recipientType,
+      ).size,
+      1,
+      `${type} must respect its enabled personal preference`,
+    );
+  }
+}
 
 // Keep the client-side alert gates aligned with the deployed server mapping.
 const clientAlertPreferenceKeys = {
@@ -123,6 +250,131 @@ const clientAlertPreferenceKeys = {
   expense_pending: "expenses_alert_pending",
 };
 const functionSource = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+const organizationNotificationSource = functionSource.slice(
+  functionSource.indexOf("exports.sendOrganizationNotification ="),
+  functionSource.indexOf("exports.sendDailySubscriptionExpiryNotifications ="),
+);
+assert(
+  !organizationNotificationSource.includes("data.scheduleKey.startsWith(\"system_\")"),
+  "Client-supplied schedule keys must not grant system notification privileges",
+);
+assert(
+  !organizationNotificationSource.includes("data?.respectUserSettings !== false"),
+  "Client-supplied preferences must not bypass notification authorization",
+);
+assert(
+  organizationNotificationSource.includes("canPerformActingNotificationAction("),
+  "Organization notification sends must always check actor permissions",
+);
+assert(
+  organizationNotificationSource.includes("actorDoc.id"),
+  "A verified switched actor must not receive their own organization event notification",
+);
+const oneSignalClientSource = fs.readFileSync(
+  path.join(__dirname, "..", "lib", "core", "services", "notifications", "one_signal_notification_service.dart"),
+  "utf8",
+);
+const notificationNavigationSource = fs.readFileSync(
+  path.join(
+    __dirname,
+    "..",
+    "lib",
+    "core",
+    "services",
+    "notifications",
+    "notification_navigation_service.dart",
+  ),
+  "utf8",
+);
+assert(
+  organizationNotificationSource.includes(
+    "notificationData.organization_email = organizationEmail",
+  ),
+  "Organization notification payloads must carry the server-verified organization",
+);
+assert(
+  notificationNavigationSource.includes("data['organization_email']") &&
+    notificationNavigationSource.includes("EmailNormalizationService().areEqual("),
+  "Notification clicks must be rejected when they belong to another organization",
+);
+assert(
+  oneSignalClientSource.includes("'actorEmail': effectiveActorEmail") &&
+    oneSignalClientSource.includes("'actorUid': effectiveActorUid"),
+  "Role-switched organization events must send the switched member identity",
+);
+const selfNotificationSource = functionSource.slice(
+  functionSource.indexOf("exports.sendSelfOneSignalNotification ="),
+  functionSource.indexOf("exports.cancelSelfOneSignalNotification ="),
+);
+assert(
+  selfNotificationSource.includes("selfOrganizationPreferenceByType") &&
+    selfNotificationSource.includes("organizationPreference.category") &&
+    selfNotificationSource.includes("notificationKey !== expectedNotificationKey"),
+  "Self notifications must enforce organization preferences and reject mismatched preference keys",
+);
+assert(
+  selfNotificationSource.includes("organization_email: organizationEmail"),
+  "Self notification payloads must carry their authenticated organization",
+);
+for (const preferenceKey of [
+  "invoiceAlertOverdueEnabled",
+  "customerAlertCreditLimitEnabled",
+  "inventoryAlertOutOfStockEnabled",
+  "subscriptionAlertExpiredEnabled",
+  "invoice_notify_new",
+  "customer_notify_new",
+  "user_notify_new",
+]) {
+  assert(
+    selfNotificationSource.includes(`key: "${preferenceKey}"`),
+    `Self notification gate must include ${preferenceKey}`,
+  );
+}
+
+const testNotificationSource = functionSource.slice(
+  functionSource.indexOf("exports.sendTestNotification ="),
+);
+assert(
+  testNotificationSource.includes("doc.id === context.auth.uid") &&
+    testNotificationSource.includes("!callerDoc || callerDoc.data()?.isActive === false"),
+  "Test notifications must require an active authenticated organization member",
+);
+assert(
+  testNotificationSource.includes("const otherUserIds = new Set(") &&
+    testNotificationSource.includes(
+      "getRecipientPlayerIds(allUsers, otherUserIds)",
+    ),
+  "Test notifications must target only the authenticated member's devices",
+);
+
+const allowedTypesMatch = functionSource.match(
+  /const allowedTypes = new Set\(\[([\s\S]*?)\n    \]\);/,
+);
+assert(allowedTypesMatch, "Server notification allowlist must exist");
+const serverAllowedTypes = new Set(
+  [...allowedTypesMatch[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]),
+);
+for (const type of emittedTypes) {
+  assert(serverAllowedTypes.has(type), `${type} must be accepted by the server`);
+}
+const typeAliasesMatch = functionSource.match(
+  /const typeAliases = \{([\s\S]*?)\n    \};/,
+);
+assert(typeAliasesMatch, "Server notification type aliases must exist");
+const serverTypeAliases = Object.fromEntries(
+  [...typeAliasesMatch[1].matchAll(/(\w+): "([^"]+)"/g)].map((match) => [
+    match[1],
+    match[2],
+  ]),
+);
+for (const [alias, type] of Object.entries({
+  user_notify_new: "user_created",
+  user_notify_updated: "user_updated",
+  user_notify_deleted: "user_deleted",
+  user_notify_status: "user_status_changed",
+})) {
+  assert.strictEqual(serverTypeAliases[alias], type, `${alias} alias`);
+}
 const preferenceMapMatch = functionSource.match(
   /const typePreferenceKey = \{([\s\S]*?)\n    \};/,
 );
@@ -135,6 +387,29 @@ const serverAlertPreferenceKeys = Object.fromEntries(
 );
 for (const [type, key] of Object.entries(clientAlertPreferenceKeys)) {
   assert.strictEqual(serverAlertPreferenceKeys[type], key, `${type} preference mapping`);
+}
+for (const [type, key] of Object.entries({
+  user_created: "user_notify_new",
+  user_updated: "user_notify_updated",
+  user_deleted: "user_notify_deleted",
+  user_status_changed: "user_notify_status",
+})) {
+  assert.strictEqual(serverAlertPreferenceKeys[type], key, `${type} preference mapping`);
+}
+const sectionMapMatch = functionSource.match(
+  /const sectionForType = \{([\s\S]*?)\n    \};/,
+);
+assert(sectionMapMatch, "Server notification section mapping must exist");
+for (const type of [
+  "user_created",
+  "user_updated",
+  "user_deleted",
+  "user_status_changed",
+]) {
+  assert(
+    new RegExp(`${type}: "users"`).test(sectionMapMatch[1]),
+    `${type} must be routed through user notification settings`,
+  );
 }
 console.log("Permission resolution and settings parsing checks passed.");
 

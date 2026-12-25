@@ -9,9 +9,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/error/failures.dart';
 import '../../../../core/permissions/permission_checker.dart';
 import '../../../../../core/services/notifications/push_notification_service.dart';
-import '../../../../../core/services/notifications/section_notification_service.dart';
 import '../../../../../core/services/notifications/sections/expense_notification_service.dart';
-import '../../../../../core/services/settings_service.dart';
 import '../../data/repositories/expense_repository_impl.dart';
 import '../../domain/entities/expense_entity.dart';
 import '../../domain/entities/expense_log_entity.dart';
@@ -241,27 +239,11 @@ class ExpenseBloc extends Bloc<ExpenseEvent, ExpenseState> {
         // المالية ولا سجل تدقيقها، فلا تُشترط ذرّيتها.
 
         // إرسال إشعار تنظيمي بإضافة مصروف جديد
-        // ⚠️ ملاحظة للمبرمجين المستقبليين — عدم توافق مفاتيح الإعدادات:
-        // صفحة الإعدادات (expenses_settings_page.dart) تُحفظ المفاتيح تحت
-        // 'expenses_notify_new' و 'expenses_alert_pending' بينما البلوك يقرأ
-        // 'expense_notify_new' (بلا حرف s). ما يُحفظ في واجهة الإعدادات لن يُقرأ
-        // هنا، والمفاتيح 'expense_notify_updated' و 'expense_notify_deleted' لا تُحفظ
-        // أصلاً في صفحة الإعدادات. يجب توحيد مفاتيح الإشعارات بين الموضعين.
         final expenseActorEmail =
             FirebaseAuth.instance.currentUser?.email ?? '';
         if (expenseActorEmail.isNotEmpty) {
           unawaited(() async {
             try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'expenses',
-                  );
-              if (!isSectionEnabled) return;
-              final isTypeEnabled =
-                  await SettingsService.isNotificationTypeEnabled(
-                    'expenses_notify_new',
-                  );
-              if (!isTypeEnabled) return;
               await ExpenseNotificationService.notifyExpenseCreatedOrg(
                 event.expense,
                 actorEmail: expenseActorEmail,
@@ -325,16 +307,6 @@ class ExpenseBloc extends Bloc<ExpenseEvent, ExpenseState> {
         if (updateExpenseActorEmail.isNotEmpty) {
           unawaited(() async {
             try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'expenses',
-                  );
-              if (!isSectionEnabled) return;
-              final isTypeEnabled =
-                  await SettingsService.isNotificationTypeEnabled(
-                    'expenses_notify_updated',
-                  );
-              if (!isTypeEnabled) return;
               await ExpenseNotificationService.notifyExpenseUpdatedOrg(
                 event.expense,
                 actorEmail: updateExpenseActorEmail,
@@ -417,16 +389,6 @@ class ExpenseBloc extends Bloc<ExpenseEvent, ExpenseState> {
         if (deleteExpenseActorEmail.isNotEmpty) {
           unawaited(() async {
             try {
-              final isSectionEnabled =
-                  await SectionNotificationService.isSectionNotificationsEnabled(
-                    'expenses',
-                  );
-              if (!isSectionEnabled) return;
-              final isTypeEnabled =
-                  await SettingsService.isNotificationTypeEnabled(
-                    'expenses_notify_deleted',
-                  );
-              if (!isTypeEnabled) return;
               await ExpenseNotificationService.notifyExpenseDeletedOrg(
                 organizationEmail: event.organizationEmail,
                 expenseId: event.id,

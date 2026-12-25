@@ -98,14 +98,20 @@ function parseWarningDays(value, fallback = [1, 2, 3]) {
 }
 
 const notificationPreferenceAliases = {
+  invoice_overdue: "invoice_alert_overdue",
+  invoice_unpaid: "invoice_alert_unpaid",
+  inventory_alert_out_of_stock: "inventory_alert_out_of_stock",
+  inventory_alert_low_stock: "inventory_alert_low_stock",
+  inventory_out_of_stock: "inventory_alert_out_of_stock",
+  inventory_low_stock: "inventory_alert_low_stock",
   subscription_alert_expired: "subscription_alert_expired",
   subscription_alert_expiring_soon: "subscription_alert_expiring_soon",
-  customer_alert_high_debt: "customerAlertOverdueCreditEnabled",
-  customer_alert_credit_limit: "customerAlertCreditLimitEnabled",
-  maintenance_alert_overdue: "maintenanceAlertOverdueEnabled",
-  maintenance_alert_urgent: "maintenanceAlertUpcomingEnabled",
-  rental_alert_expired: "rentalAlertOverdueEnabled",
-  rental_alert_expiring_soon: "rentalAlertExpiringEnabled",
+  customer_alert_high_debt: "customer_alert_high_debt",
+  customer_alert_credit_limit: "customer_alert_credit_limit",
+  maintenance_alert_overdue: "maintenance_alert_overdue",
+  maintenance_alert_urgent: "maintenance_alert_urgent",
+  rental_alert_expired: "rental_alert_expired",
+  rental_alert_expiring_soon: "rental_alert_expiring_soon",
   expenses_alert_pending: "expenses_alert_pending",
 };
 
@@ -122,9 +128,20 @@ function eligiblePlayerIds(users, userSettingsById, typeKey) {
       !asBool(settings.enablePushNotifications, false)
     )
       continue;
+    const categoryPreferenceKey = typeKey.startsWith("customer_")
+      ? "enableCustomerEventNotifications"
+      : typeKey.startsWith("user_")
+        ? "enableUserEventNotifications"
+        : null;
+    if (
+      categoryPreferenceKey &&
+      !asBool(settings[categoryPreferenceKey], true)
+    ) {
+      continue;
+    }
     const preferenceKey = notificationPreferenceAliases[typeKey] || typeKey;
     const preferredValue = settings[preferenceKey] ?? settings[typeKey];
-    if (preferredValue !== undefined && !asBool(preferredValue, false)) continue;
+    if (!asBool(preferredValue, false)) continue;
     const single = data.oneSignalPlayerId;
     if (typeof single === "string" && single.trim()) ids.add(single.trim());
     if (Array.isArray(data.oneSignalPlayerIds)) {

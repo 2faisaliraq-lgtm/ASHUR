@@ -13,9 +13,12 @@ import '../settings_service.dart';
 
 class OneSignalNotificationService {
   static const String _appId = 'e309b00d-2d36-4285-ac55-f7b5831d731d';
+  static const String _scheduledOneSignalIdsKey =
+      'scheduled_onesignal_notification_ids';
 
   static bool _isInitialized = false;
   static bool _hasSubscriptionObserver = false;
+  static bool _isSigningOut = false;
   static Completer<void>? _initCompleter;
   static final EmailNormalizationService _emailService =
       EmailNormalizationService();
@@ -75,6 +78,21 @@ class OneSignalNotificationService {
       case 'customer_alert_high_debt':
       case 'customer_high_debt':
         return 'customer_alert_high_debt';
+
+      // مستخدمو النظام
+      case 'user_notify_new':
+      case 'user_created':
+      case 'user':
+        return 'user_notify_new';
+      case 'user_notify_updated':
+      case 'user_updated':
+        return 'user_notify_updated';
+      case 'user_notify_deleted':
+      case 'user_deleted':
+        return 'user_notify_deleted';
+      case 'user_notify_status':
+      case 'user_status_changed':
+        return 'user_notify_status';
 
       // المخزون
       case 'inventory_notify_new':
@@ -221,6 +239,7 @@ class OneSignalNotificationService {
       final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
         await OneSignal.login(user.uid);
+        await OneSignal.User.pushSubscription.optIn();
         await _registerWithRetry(() => registerCurrentUserPlayerId());
       }
       _isInitialized = true;
@@ -233,7 +252,9 @@ class OneSignalNotificationService {
         }
         unawaited(() async {
           try {
+            _isSigningOut = false;
             await OneSignal.login(user.uid);
+            await OneSignal.User.pushSubscription.optIn();
             await _registerWithRetry(() => registerCurrentUserPlayerId());
           } on Exception catch (_) {
             // إعادة التسجيل تحاول مجدداً عند تغير حالة المصادقة.
@@ -263,13 +284,20 @@ class OneSignalNotificationService {
     required String actorEmail,
     Map<String, String>? data,
     DateTime? scheduledDate,
-    bool ignoreUserSettings = false,
-    bool respectUserSettings = true,
     String? currentUserId,
   }) async {
     final normalizedEmail = _normalizeOrganizationEmail(organizationEmail);
     final switchedUser = await SessionService.getSwitchedUser();
-    final switchedUid = switchedUser?['id']?.toString();
+    final switchedUid = switchedUser?['id']?.toString().trim();
+    final switchedEmail = switchedUser?['email']?.toString().trim();
+    final isRoleSwitched = switchedUid?.isNotEmpty == true;
+    final effectiveActorUid = isRoleSwitched
+        ? switchedUid
+        : currentUserId ?? FirebaseAuth.instance.currentUser?.uid;
+    final effectiveActorEmail =
+        isRoleSwitched && switchedEmail?.isNotEmpty == true
+        ? switchedEmail!
+        : actorEmail;
     final callable = FirebaseFunctions.instance.httpsCallable(
       'sendOrganizationNotification',
     );
@@ -279,13 +307,8 @@ class OneSignalNotificationService {
         'title': title,
         'body': body,
         'type': type,
-        'actorEmail': actorEmail,
-        'respectUserSettings': respectUserSettings && !ignoreUserSettings,
-        'actorUid':
-            currentUserId ??
-            (switchedUid?.isNotEmpty == true
-                ? switchedUid
-                : FirebaseAuth.instance.currentUser?.uid),
+        'actorEmail': effectiveActorEmail,
+        'actorUid': effectiveActorUid,
         'data': data ?? <String, String>{},
         if (scheduledDate != null)
           'scheduledAt': scheduledDate.toUtc().toIso8601String(),
@@ -332,8 +355,8 @@ class OneSignalNotificationService {
     final switchedUid = switchedUser?['id']?.toString();
     final effectiveUid =
         uid ?? (switchedUid?.isNotEmpty == true ? switchedUid! : user.uid);
-    final effectiveOrganizationEmail =
-        organizationEmail ?? switchedUser?['email']?.toString() ?? user.email;
+    // Role switching changes the member UID, not the tenant's collection key.
+    final effectiveOrganizationEmail = organizationEmail ?? user.email;
     if (effectiveOrganizationEmail == null ||
         effectiveOrganizationEmail.isEmpty) {
       return null;
@@ -375,6 +398,7 @@ class OneSignalNotificationService {
             'type': type,
             'notificationKey': typeKey,
             'subscriptionId': playerId,
+            'userId': effectiveUid,
             'notificationId': notificationId,
             'data': data ?? <String, String>{},
             if (scheduledDate != null)
@@ -388,13 +412,22 @@ class OneSignalNotificationService {
     }
   }
 
-  static Future<void> cancelScheduledNotification(String messageId) async {
+  static Future<bool> cancelScheduledNotification(
+    String messageId, {
+    String? uid,
+  }) async {
     try {
-      await FirebaseFunctions.instance
+      final result = await FirebaseFunctions.instance
           .httpsCallable('cancelSelfOneSignalNotification')
-          .call({'messageId': messageId});
+          .call({
+            'messageId': messageId,
+            if (uid != null && uid.isNotEmpty) 'userId': uid,
+          });
+      final resultData = result.data;
+      return resultData is Map && resultData['canceled'] == true;
     } on Exception catch (e) {
       debugPrint('cancelSelfOneSignalNotification failed: $e');
+      return false;
     }
   }
 
@@ -462,6 +495,7 @@ class OneSignalNotificationService {
     required String uid,
     required String organizationEmail,
   }) async {
+    if (_isSigningOut) return;
     // اشتراك OneSignal مرتبط بالمستخدم الفعلي المارر (الموظف بعد التبديل).
     // لا نستخدم FirebaseAuth.instance.currentUser لأن التبديل يتم عبر المدير
     // ويبقى المستخدم المصادّق هو المدير بدلاً من المستخدم الفعلي.
@@ -474,6 +508,7 @@ class OneSignalNotificationService {
   }
 
   static Future<void> registerCurrentUserPlayerId() async {
+    if (_isSigningOut) return;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
 
@@ -481,15 +516,14 @@ class OneSignalNotificationService {
     // FirebaseAuth.instance.currentUser يظل المدير، لكن المستخدم الفعلي قد يكون موظفاً مبدلاً إليه
     final switchedUser = await SessionService.getSwitchedUser();
     final switchedUserId = switchedUser?['id']?.toString();
-    final switchedUserEmail = switchedUser?['email']?.toString();
 
     // استخدام معرف المستخدم المبدل إذا وجد، وإلا استخدام المستخدم المصادّق حالياً
     final effectiveUid = switchedUserId?.isNotEmpty == true
         ? switchedUserId!
         : user.uid;
-    final effectiveEmail = switchedUserEmail?.isNotEmpty == true
-        ? switchedUserEmail!
-        : user.email;
+    // The authenticated owner's email is the organization collection key.
+    // A switched member's email is only a profile field, not the tenant key.
+    final effectiveEmail = user.email;
 
     if (effectiveEmail == null || effectiveEmail.isEmpty) return;
 
@@ -506,8 +540,9 @@ class OneSignalNotificationService {
     required String uid,
     required String organizationEmail,
   }) async {
+    if (_isSigningOut) return;
     final playerId = await _waitForPlayerId();
-    if (playerId == null) return;
+    if (playerId == null || _isSigningOut) return;
 
     await _storePlayerId(
       uid: uid,
@@ -522,8 +557,9 @@ class OneSignalNotificationService {
     String? effectiveUid,
     String? effectiveEmail,
   }) async {
+    if (_isSigningOut) return;
     final currentPlayerId = playerId ?? await _waitForPlayerId();
-    if (currentPlayerId == null) return;
+    if (currentPlayerId == null || _isSigningOut) return;
 
     final uid = effectiveUid ?? user.uid;
     final organizationEmail = effectiveEmail ?? user.email;
@@ -550,51 +586,65 @@ class OneSignalNotificationService {
     required String organizationEmail,
     required String playerId,
   }) async {
+    if (_isSigningOut) return;
     final normalizedEmail = _normalizeOrganizationEmail(organizationEmail);
     final usersRef = FirebaseFirestore.instance
         .collection(normalizedEmail)
         .doc('users')
         .collection('users');
 
+    // Find possible duplicates before opening the transaction. The transaction
+    // re-reads every candidate before writing so stale query results are safe.
+    final duplicateRefsById =
+        <String, DocumentReference<Map<String, dynamic>>>{};
+    final arrayDocs = await usersRef
+        .where('oneSignalPlayerIds', arrayContains: playerId)
+        .get();
+    for (final doc in arrayDocs.docs) {
+      if (doc.id != uid) duplicateRefsById[doc.id] = doc.reference;
+    }
+    final singleDocs = await usersRef
+        .where('oneSignalPlayerId', isEqualTo: playerId)
+        .get();
+    for (final doc in singleDocs.docs) {
+      if (doc.id != uid) duplicateRefsById[doc.id] = doc.reference;
+    }
+
     // ✅ استخدام معاملة لضمان الذرية عند تحديث معرف اللاعب
     await FirebaseFirestore.instance.runTransaction((transaction) async {
-      // إزالة هذا playerId من جميع المستخدمين الآخرين في المؤسسة
-      final arrayDocs = await usersRef
-          .where('oneSignalPlayerIds', arrayContains: playerId)
-          .get();
-      for (final doc in arrayDocs.docs) {
-        if (doc.id == uid) continue;
-        final data = doc.data();
-        final existingArray =
-            (data['oneSignalPlayerIds'] as List<dynamic>?)
-                ?.where((e) => e is String && e != playerId)
-                .toList() ??
-            [];
-        final existingSingle = data['oneSignalPlayerId'] as String?;
-        final newSingle = existingSingle == playerId
-            ? (existingArray.isNotEmpty ? existingArray.first : null)
-            : existingSingle;
-        transaction.update(doc.reference, {
-          'oneSignalPlayerId': newSingle,
-          'oneSignalPlayerIds': existingArray,
-        });
-      }
-
-      // إزالة من الحقل المفرد oneSignalPlayerId (إذا لم يكن موجوداً في المصفوفة)
-      final singleDocs = await usersRef
-          .where('oneSignalPlayerId', isEqualTo: playerId)
-          .get();
-      for (final doc in singleDocs.docs) {
-        if (doc.id == uid) continue;
-        transaction.update(doc.reference, {
-          'oneSignalPlayerId': null,
-          'oneSignalPlayerIds': FieldValue.arrayRemove([playerId]),
-        });
-      }
-
-      // تحديث أو إنشاء مستند المستخدم الحالي
       final docRef = usersRef.doc(uid);
       final docSnapshot = await transaction.get(docRef);
+      final duplicateSnapshots = <DocumentSnapshot<Map<String, dynamic>>>[];
+      for (final duplicateRef in duplicateRefsById.values) {
+        duplicateSnapshots.add(await transaction.get(duplicateRef));
+      }
+
+      if (_isSigningOut) return;
+
+      // Complete every transaction read before queuing any writes.
+      for (final duplicateSnapshot in duplicateSnapshots) {
+        if (!duplicateSnapshot.exists) continue;
+        final data = duplicateSnapshot.data() ?? <String, dynamic>{};
+        final existingArray =
+            (data['oneSignalPlayerIds'] as List<dynamic>?)
+                ?.whereType<String>()
+                .toList() ??
+            <String>[];
+        final existingSingle = data['oneSignalPlayerId'] as String?;
+        if (existingSingle != playerId && !existingArray.contains(playerId)) {
+          continue;
+        }
+        final cleanedArray = existingArray
+            .where((id) => id != playerId)
+            .toList();
+        final newSingle = existingSingle == playerId
+            ? (cleanedArray.isNotEmpty ? cleanedArray.first : null)
+            : existingSingle;
+        transaction.update(duplicateSnapshot.reference, {
+          'oneSignalPlayerId': newSingle,
+          'oneSignalPlayerIds': cleanedArray,
+        });
+      }
 
       if (docSnapshot.exists) {
         final existingData = docSnapshot.data() ?? {};
@@ -629,6 +679,134 @@ class OneSignalNotificationService {
         }, SetOptions(merge: true));
       }
     });
+  }
+
+  /// Removes this device from the signed-in organization's push recipients
+  /// before Firebase credentials and role-switch state are cleared.
+  static Future<void> unregisterCurrentDevice() async {
+    _isSigningOut = true;
+    final user = FirebaseAuth.instance.currentUser;
+    try {
+      if (user == null) return;
+      final switchedUser = await SessionService.getSwitchedUser();
+      final effectiveUid = switchedUser?['id']?.toString().trim();
+      final userIds = <String>{
+        if (user.uid.isNotEmpty) user.uid,
+        if (effectiveUid?.isNotEmpty == true) effectiveUid!,
+      };
+
+      // Cancel this user's directly scheduled reminders while the callable is
+      // still authenticated. Group reminders are blocked by optOut below.
+      for (final uid in userIds) {
+        final key = '${_scheduledOneSignalIdsKey}_$uid';
+        final entries = List<String>.from(
+          SettingsService.getStringList(key) ?? const <String>[],
+        );
+        final remaining = <String>[];
+        for (final entry in entries) {
+          final separator = entry.indexOf(':');
+          if (separator <= 0 || separator == entry.length - 1) {
+            continue;
+          }
+          final canceled = await cancelScheduledNotification(
+            entry.substring(separator + 1),
+            uid: uid,
+          );
+          if (!canceled) remaining.add(entry);
+        }
+        if (entries.length != remaining.length) {
+          await SettingsService.setStringList(key, remaining);
+        }
+        if (remaining.isNotEmpty) {
+          throw Exception(
+            'تعذر إلغاء تذكير مجدول. تحقق من الاتصال وحاول تسجيل الخروج مجدداً.',
+          );
+        }
+      }
+
+      final playerId = await getCurrentDevicePlayerId();
+      if (playerId != null && user.email?.isNotEmpty == true) {
+        // Subscription-expiry reminders are grouped by send time in OneSignal.
+        // Cancel those server-side before a later account can opt this device
+        // back in and receive a reminder scheduled for the previous account.
+        final targetUserId = effectiveUid?.isNotEmpty == true
+            ? effectiveUid!
+            : user.uid;
+        await FirebaseFunctions.instance
+            .httpsCallable('cancelSubscriptionExpirySchedulesForDevice')
+            .call({'subscriptionId': playerId, 'userId': targetUserId});
+        await _removePlayerIdFromOrganization(
+          organizationEmail: user.email!,
+          playerId: playerId,
+        );
+      }
+    } finally {
+      // Keep the SDK opted out even if Firestore cleanup cannot finish.
+      await OneSignal.User.pushSubscription.optOut();
+    }
+  }
+
+  /// Restores push delivery if Firebase sign-out failed after optOut.
+  static Future<void> restoreCurrentUserAfterSignOutFailure() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    try {
+      await OneSignal.login(user.uid);
+      await OneSignal.User.pushSubscription.optIn();
+      _isSigningOut = false;
+      await _registerWithRetry(() => registerCurrentUserPlayerId());
+    } catch (_) {
+      _isSigningOut = false;
+      rethrow;
+    }
+  }
+
+  static Future<void> _removePlayerIdFromOrganization({
+    required String organizationEmail,
+    required String playerId,
+  }) async {
+    final usersRef = FirebaseFirestore.instance
+        .collection(_normalizeOrganizationEmail(organizationEmail))
+        .doc('users')
+        .collection('users');
+    final refs = <String, DocumentReference<Map<String, dynamic>>>{};
+    final arrayMatches = await usersRef
+        .where('oneSignalPlayerIds', arrayContains: playerId)
+        .get();
+    for (final doc in arrayMatches.docs) {
+      refs[doc.id] = doc.reference;
+    }
+    final singleMatches = await usersRef
+        .where('oneSignalPlayerId', isEqualTo: playerId)
+        .get();
+    for (final doc in singleMatches.docs) {
+      refs[doc.id] = doc.reference;
+    }
+
+    for (final docRef in refs.values) {
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final snapshot = await transaction.get(docRef);
+        if (!snapshot.exists) return;
+        final data = snapshot.data() ?? <String, dynamic>{};
+        final rawArray = data['oneSignalPlayerIds'];
+        final sourceArray = rawArray is List ? rawArray : const <dynamic>[];
+        final existingArray = sourceArray
+            .whereType<String>()
+            .where((id) => id.isNotEmpty && id != playerId)
+            .toList();
+        final existingSingle = data['oneSignalPlayerId'];
+        final shouldRemoveSingle = existingSingle == playerId;
+        if (!shouldRemoveSingle && !sourceArray.contains(playerId)) {
+          return;
+        }
+        transaction.update(docRef, {
+          'oneSignalPlayerIds': existingArray,
+          'oneSignalPlayerId': shouldRemoveSingle
+              ? (existingArray.isEmpty ? null : existingArray.first)
+              : existingSingle,
+        });
+      });
+    }
   }
 
   static Future<void> _registerWithRetry(

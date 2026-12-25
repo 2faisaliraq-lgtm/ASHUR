@@ -27,6 +27,7 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
       GetIt.instance<FormattingService>();
   final PermissionChecker _permissionChecker = PermissionChecker();
   bool _canManageSettings = false;
+  bool _settingsLoaded = false;
   bool _isSaving = false;
 
   // إعدادات العملاء العامة
@@ -91,8 +92,30 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
 
   Future<void> _loadSettings() async {
     try {
-      final settings = await SettingsService.getCustomerSettings();
+      final user = FirebaseAuth.instance.currentUser;
+      final organizationEmail = user?.email;
+      if (user == null ||
+          organizationEmail == null ||
+          organizationEmail.isEmpty) {
+        return;
+      }
+
+      final settings = await SettingsService.getCustomerSettings(
+        rethrowOnError: true,
+      );
+      final customerMessageSettings =
+          await SettingsService.getCustomerMessageSettings(
+            organizationEmail: organizationEmail,
+          );
+      final userSettings = await SettingsService.getUserNotificationSettings(
+        user.uid,
+        organizationEmail: organizationEmail,
+        rethrowOnError: true,
+      );
+
+      if (!mounted) return;
       setState(() {
+        _settingsLoaded = true;
         _allowCustomerRegistration =
             settings['allowCustomerRegistration'] ?? true;
         _requireEmailVerification =
@@ -120,39 +143,29 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
         _enableEmailNotifications =
             settings['enableEmailNotifications'] ?? true;
         _enableWhatsAppNotifications =
-            settings['enableWhatsAppNotifications'] ?? true;
+            customerMessageSettings['whatsappEnabled'] as bool? ??
+            settings['enableWhatsAppNotifications'] as bool? ??
+            true;
         _sendBirthdayGreetings = settings['sendBirthdayGreetings'] ?? true;
         _sendPromotionalOffers = settings['sendPromotionalOffers'] ?? true;
         _maxPromotionsPerMonth = settings['maxPromotionsPerMonth'] ?? 4;
-      });
 
-      // تحميل إعدادات الإشعارات المخصصة من إعدادات المستخدم الشخصية (معطلة افتراضياً: false)
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        final userSettings = await SettingsService.getUserNotificationSettings(uid);
-        if (mounted) {
-          setState(() {
-            _notifyNewCustomer = userSettings['customer_notify_new'] as bool? ?? false;
-            _notifyCashInvoiceAndClearance =
-                (userSettings['customer_notify_cash_invoice'] as bool? ?? false) ||
-                (userSettings['customer_notify_zero_balance'] as bool? ?? false);
-            _notifyCustomerUpdated = userSettings['customer_notify_updated'] as bool? ?? false;
-            _alertCreditLimit = userSettings['customer_alert_credit_limit'] as bool? ?? false;
-
-            // تحميل حالة تنبيه ديون العملاء
-            _customerDebtAlertMode =
-                userSettings['customer_debt_alert_mode'] as String? ?? 'disabled';
-
-            // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
-            final personalReminderDays =
-                userSettings['reminderDaysBefore'] as int?;
-            if (personalReminderDays != null) {
-              _reminderDaysBefore = personalReminderDays;
-            }
-
-          });
+        _notifyNewCustomer =
+            userSettings['customer_notify_new'] as bool? ?? false;
+        _notifyCashInvoiceAndClearance =
+            (userSettings['customer_notify_cash_invoice'] as bool? ?? false) ||
+            (userSettings['customer_notify_zero_balance'] as bool? ?? false);
+        _notifyCustomerUpdated =
+            userSettings['customer_notify_updated'] as bool? ?? false;
+        _alertCreditLimit =
+            userSettings['customer_alert_credit_limit'] as bool? ?? false;
+        _customerDebtAlertMode =
+            userSettings['customer_debt_alert_mode'] as String? ?? 'disabled';
+        final personalReminderDays = userSettings['reminderDaysBefore'] as int?;
+        if (personalReminderDays != null) {
+          _reminderDaysBefore = personalReminderDays;
         }
-      }
+      });
     } on Exception catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -167,6 +180,16 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
 
   Future<void> _saveSettings() async {
     if (_isSaving) return;
+    if (!_settingsLoaded) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('انتظر اكتمال تحميل الإعدادات قبل الحفظ'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -207,46 +230,30 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
       };
 
       await SettingsService.saveCustomerSettings(settings);
+      await SettingsService.saveCustomerMessageSettings({
+        'whatsappEnabled': _enableWhatsAppNotifications,
+      });
 
-      // حفظ تفضيلات إشعارات قسم العملاء
-      // ✅ ملاحظة للمبرمجين المستقبليين: _notifyCashInvoiceAndClearance هو خيار واحد
-      // في واجهة المستخدم يمثل إشعارين (الفاتورة النقدية وصفير الحساب). يتم حفظ
-      // القيمة نفسها في مفتاحين للحفاظ على التوافق مع التحميل الذي يقوم بعملية OR
-      // بين المفتاحين (السطر 152). لا يُفصل بينهما في الواجهة الحالية.
-      await SettingsService.setNotificationTypeEnabled(
-        'customer_notify_new',
-        _notifyNewCustomer,
-      );
-      await SettingsService.setNotificationTypeEnabled(
-        'customer_notify_cash_invoice',
-        _notifyCashInvoiceAndClearance,
-      );
-      await SettingsService.setNotificationTypeEnabled(
-        'invoice_notify_cash',
-        _notifyCashInvoiceAndClearance,
-      );
-      await SettingsService.setNotificationTypeEnabled(
-        'customer_notify_zero_balance',
-        _notifyCashInvoiceAndClearance,
-      );
-      await SettingsService.setNotificationTypeEnabled(
-        'customer_notify_updated',
-        _notifyCustomerUpdated,
-      );
-      await SettingsService.setNotificationTypeEnabled(
-        'customer_alert_credit_limit',
-        _alertCreditLimit,
-      );
-
-      // حفظ حالة تنبيه ديون العملاء في الإعدادات الشخصية
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        await SettingsService.saveUserNotificationSettings(uid, {
-          'customer_debt_alert_mode': _customerDebtAlertMode,
-        });
+      // حفظ تفضيلات إشعارات العملاء في كتابة واحدة مؤكدة.
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null || user.email == null || user.email!.isEmpty) {
+        throw Exception('يجب تسجيل الدخول لحفظ تفضيلات الإشعارات');
       }
-
-      // ✅ حفظ أيام التنبيه والتذكير في الإعدادات الشخصية لكل مستخدم
+      await SettingsService.saveUserNotificationSettings(
+        user.uid,
+        {
+          'customer_notify_new': _notifyNewCustomer,
+          'customer_notify_cash_invoice': _notifyCashInvoiceAndClearance,
+          'invoice_notify_cash': _notifyCashInvoiceAndClearance,
+          'customer_notify_zero_balance': _notifyCashInvoiceAndClearance,
+          'customer_notify_updated': _notifyCustomerUpdated,
+          'customer_alert_credit_limit': _alertCreditLimit,
+          'customer_debt_alert_mode': _customerDebtAlertMode,
+          'reminderDaysBefore': _reminderDaysBefore,
+        },
+        organizationEmail: user.email,
+        rethrowOnError: true,
+      );
 
       if (mounted) {
         // إغلاق نافذة التحميل
@@ -329,8 +336,10 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
       floatingActionButton: _canManageSettings
           ? FloatingActionButton(
               heroTag: 'customers_settings_save_fab',
-              onPressed: _saveSettings,
-              backgroundColor: AssyrianTheme.primaryGold,
+              onPressed: _settingsLoaded && !_isSaving ? _saveSettings : null,
+              backgroundColor: _settingsLoaded && !_isSaving
+                  ? AssyrianTheme.primaryGold
+                  : Colors.grey,
               foregroundColor: AssyrianTheme.deepBlue,
               child: Icon(Icons.save, size: 28.sp),
             )
@@ -903,7 +912,10 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 2,
+            ),
             title: Text(
               title,
               style: TextStyle(
@@ -1032,7 +1044,9 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.5),
-        border: Border.all(color: AssyrianTheme.primaryGold.withValues(alpha: 0.15)),
+        border: Border.all(
+          color: AssyrianTheme.primaryGold.withValues(alpha: 0.15),
+        ),
         borderRadius: BorderRadius.circular(6),
       ),
       child: DropdownButtonFormField<String>(
@@ -1040,14 +1054,25 @@ class _CustomersSettingsPageState extends State<CustomersSettingsPage> {
         decoration: InputDecoration(
           labelText: title,
           hintText: subtitle,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 8,
+          ),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
         ),
-        items: items.map((e) => DropdownMenuItem<String>(
-          value: e['value'],
-          child: Text(e['label'] as String, style: const TextStyle(fontSize: 13)),
-        )).toList(),
-        onChanged: (val) => setState(() => _customerDebtAlertMode = val ?? 'disabled'),
+        items: items
+            .map(
+              (e) => DropdownMenuItem<String>(
+                value: e['value'],
+                child: Text(
+                  e['label'] as String,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+            )
+            .toList(),
+        onChanged: (val) =>
+            setState(() => _customerDebtAlertMode = val ?? 'disabled'),
       ),
     );
   }

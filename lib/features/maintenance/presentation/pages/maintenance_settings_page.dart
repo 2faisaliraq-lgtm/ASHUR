@@ -29,6 +29,7 @@ class _MaintenanceSettingsPageState extends State<MaintenanceSettingsPage> {
   final PermissionChecker _permissionChecker = PermissionChecker();
   bool _canManageSettings = false;
   bool _isSaving = false;
+  bool _settingsLoaded = false;
 
   // إعدادات الصيانة العامة
   bool _enableMaintenanceTracking = true;
@@ -74,7 +75,9 @@ class _MaintenanceSettingsPageState extends State<MaintenanceSettingsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canManageSettings = await _permissionChecker.hasPermission('maintenance_settings_manage');
+    final canManageSettings = await _permissionChecker.hasPermission(
+      'maintenance_settings_manage',
+    );
 
     if (mounted) {
       setState(() {
@@ -84,8 +87,11 @@ class _MaintenanceSettingsPageState extends State<MaintenanceSettingsPage> {
   }
 
   Future<void> _loadSettings() async {
+    if (mounted) setState(() => _settingsLoaded = false);
     try {
-      final settings = await SettingsService.getMaintenanceSettings();
+      final settings = await SettingsService.getMaintenanceSettings(
+        rethrowOnError: true,
+      );
       setState(() {
         _enableMaintenanceTracking =
             settings['enableMaintenanceTracking'] ?? true;
@@ -100,46 +106,59 @@ class _MaintenanceSettingsPageState extends State<MaintenanceSettingsPage> {
             settings['enableMaintenanceScheduling'] ?? true;
         _defaultResponseTimeHours = settings['defaultResponseTimeHours'] ?? 24;
         _criticalResponseTimeHours = settings['criticalResponseTimeHours'] ?? 4;
-        _enableMultiLevelApproval = settings['enableMultiLevelApproval'] ?? false;
+        _enableMultiLevelApproval =
+            settings['enableMultiLevelApproval'] ?? false;
         _approvalLevels = settings['approvalLevels'] ?? 2;
         _enableDelegatedApproval = settings['enableDelegatedApproval'] ?? true;
-        _maxCostWithoutApproval = (settings['maxCostWithoutApproval'] ?? 5000).toDouble();
+        _maxCostWithoutApproval = (settings['maxCostWithoutApproval'] ?? 5000)
+            .toDouble();
         _requirePhotoEvidence = settings['requirePhotoEvidence'] ?? true;
-        _enableWorkOrderGeneration = settings['enableWorkOrderGeneration'] ?? true;
+        _enableWorkOrderGeneration =
+            settings['enableWorkOrderGeneration'] ?? true;
       });
 
       // تحميل تفضيلات إشعارات الصيانة من إعدادات المستخدم الشخصية (معطلة افتراضياً: false)
       final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        final userSettings = await SettingsService.getUserNotificationSettings(uid);
-        if (mounted) {
-          setState(() {
-            _notifyNewMaintenance = userSettings['maintenance_notify_new'] as bool? ?? false;
-            _notifyCompletedMaintenance = userSettings['maintenance_notify_completed'] as bool? ?? false;
-            _notifyUpdatedMaintenance = userSettings['maintenance_notify_updated'] as bool? ?? false;
-            _notifyDeletedMaintenance = userSettings['maintenance_notify_deleted'] as bool? ?? false;
-            _alertUrgentMaintenance = userSettings['maintenance_alert_urgent'] as bool? ?? false;
-            _alertOverdueMaintenance = userSettings['maintenance_alert_overdue'] as bool? ?? false;
+      if (uid == null) throw Exception('يجب تسجيل الدخول لتحميل التفضيلات');
+      final userSettings = await SettingsService.getUserNotificationSettings(
+        uid,
+        rethrowOnError: true,
+      );
+      if (mounted) {
+        setState(() {
+          _notifyNewMaintenance =
+              userSettings['maintenance_notify_new'] as bool? ?? false;
+          _notifyCompletedMaintenance =
+              userSettings['maintenance_notify_completed'] as bool? ?? false;
+          _notifyUpdatedMaintenance =
+              userSettings['maintenance_notify_updated'] as bool? ?? false;
+          _notifyDeletedMaintenance =
+              userSettings['maintenance_notify_deleted'] as bool? ?? false;
+          _alertUrgentMaintenance =
+              userSettings['maintenance_alert_urgent'] as bool? ?? false;
+          _alertOverdueMaintenance =
+              userSettings['maintenance_alert_overdue'] as bool? ?? false;
 
-            // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
-            final personalReminderDays =
-                userSettings['reminderDaysBefore'] as int?;
-            if (personalReminderDays != null) {
-              _reminderDaysBefore = personalReminderDays;
-            }
+          // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
+          final personalReminderDays =
+              userSettings['reminderDaysBefore'] as int?;
+          if (personalReminderDays != null) {
+            _reminderDaysBefore = personalReminderDays;
+          }
 
-            // ✅ قراءة warningDays من الإعدادات الشخصية إذا كانت موجودة
-            final personalWarningDays = userSettings['warningDays'] as List<dynamic>?;
-            if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
-              _maintenanceWarningDays =
-                  personalWarningDays
-                      .map((day) => int.tryParse(day.toString()) ?? 1)
-                      .toList()
-                    ..sort();
-            }
-          });
-        }
+          // ✅ قراءة warningDays من الإعدادات الشخصية إذا كانت موجودة
+          final personalWarningDays =
+              userSettings['warningDays'] as List<dynamic>?;
+          if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
+            _maintenanceWarningDays =
+                personalWarningDays
+                    .map((day) => int.tryParse(day.toString()) ?? 1)
+                    .toList()
+                  ..sort();
+          }
+        });
       }
+      if (mounted) setState(() => _settingsLoaded = true);
     } on Exception catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -153,7 +172,8 @@ class _MaintenanceSettingsPageState extends State<MaintenanceSettingsPage> {
   }
 
   Future<void> _saveSettings() async {
-    if (_isSaving) return;
+    if (_isSaving || !_settingsLoaded) return;
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -223,7 +243,7 @@ class _MaintenanceSettingsPageState extends State<MaintenanceSettingsPage> {
         await SettingsService.saveUserNotificationSettings(uid, {
           'reminderDaysBefore': _reminderDaysBefore,
           'warningDays': _maintenanceWarningDays,
-        });
+        }, rethrowOnError: true);
       }
 
       if (mounted) {
@@ -307,8 +327,10 @@ class _MaintenanceSettingsPageState extends State<MaintenanceSettingsPage> {
       floatingActionButton: _canManageSettings
           ? FloatingActionButton(
               heroTag: 'maintenance_settings_save_fab',
-              onPressed: _saveSettings,
-              backgroundColor: AssyrianTheme.primaryGold,
+              onPressed: _settingsLoaded && !_isSaving ? _saveSettings : null,
+              backgroundColor: _settingsLoaded && !_isSaving
+                  ? AssyrianTheme.primaryGold
+                  : Colors.grey,
               foregroundColor: AssyrianTheme.deepBlue,
               child: Icon(Icons.save, size: 28.sp),
             )
@@ -744,8 +766,7 @@ class _MaintenanceSettingsPageState extends State<MaintenanceSettingsPage> {
                 'إشعار اكتمال الصيانة',
                 'تنبيه عند انتهاء الصيانة وجاهزية الجهاز للتسليم',
                 _notifyCompletedMaintenance,
-                (value) =>
-                    setState(() => _notifyCompletedMaintenance = value),
+                (value) => setState(() => _notifyCompletedMaintenance = value),
                 Icons.task_alt,
               ),
               _buildSwitchTile(
@@ -790,7 +811,10 @@ class _MaintenanceSettingsPageState extends State<MaintenanceSettingsPage> {
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 2,
+            ),
             title: Text(
               title,
               style: TextStyle(

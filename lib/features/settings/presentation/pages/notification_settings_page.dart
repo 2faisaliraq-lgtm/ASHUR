@@ -24,6 +24,8 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   final ScrollController _scrollController = ScrollController();
   final PermissionChecker _permissionChecker = PermissionChecker();
   bool _canManageSettings = false;
+  bool _permissionsLoaded = false;
+  bool _settingsLoaded = false;
   bool _isSaving = false;
   String? _currentUserId;
   String? _currentOrganizationEmail;
@@ -34,6 +36,24 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   bool _enableSound = true;
   bool _enableVibration = true;
   bool _enableSectionBadges = true;
+  bool _enableCustomerEventNotifications = true;
+  bool _enableUserEventNotifications = true;
+  bool _enableCustomerWhatsAppMessages = true;
+
+  // Messages sent to customer contacts use the organization-level WhatsApp
+  // settings document. These remain separate from each user's push settings.
+  final Map<String, bool> _customerMessageToggles = {
+    'invoiceCreated': true,
+    'invoiceUpdated': true,
+    'paymentUpdate': true,
+    'debtReminder': true,
+    'accountClearance': true,
+    'subscriptionCreated': true,
+    'subscriptionRenewal': true,
+    'subscriptionReminder': true,
+    'maintenanceRequest': true,
+    'rentalRequest': true,
+  };
 
   // تكرار التذكير الدوري لكل قسم (none, daily, weekly, monthly)
   final Map<String, String> _reminderFrequencies = {
@@ -64,6 +84,11 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     'customer_notify_cash_invoice': false,
     'customer_alert_credit_limit': false,
     'customer_alert_high_debt': false,
+    // مستخدمو النظام
+    'user_notify_new': false,
+    'user_notify_updated': false,
+    'user_notify_deleted': false,
+    'user_notify_status': false,
     // المخزون
     'inventory_notify_new': false,
     'inventory_notify_deleted': false,
@@ -108,14 +133,20 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canManageSettings = await _permissionChecker.hasPermission(
-      'settings_manage',
-    );
-
-    if (mounted) {
-      setState(() {
-        _canManageSettings = canManageSettings;
-      });
+    var canManageSettings = false;
+    try {
+      canManageSettings = await _permissionChecker.hasPermission(
+        'settings_manage',
+      );
+    } on Exception {
+      canManageSettings = false;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _canManageSettings = canManageSettings;
+          _permissionsLoaded = true;
+        });
+      }
     }
   }
 
@@ -126,16 +157,49 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       final settings = await SettingsService.getUserNotificationSettings(
         _currentUserId!,
         organizationEmail: _currentOrganizationEmail,
+        rethrowOnError: true,
       );
+      // Organization-wide WhatsApp settings are optional here. A user must
+      // still be able to load personal push preferences without admin access.
+      final customerSettings = await SettingsService.getCustomerSettings();
+      Map<String, dynamic> customerMessageSettings = const {};
+      try {
+        customerMessageSettings =
+            await SettingsService.getCustomerMessageSettings(
+              organizationEmail: _currentOrganizationEmail,
+            );
+      } on Exception {
+        // Non-admin accounts may not have read access to organization settings.
+      }
+      final customerMessageTypes =
+          customerMessageSettings['notificationTypes'] is Map
+          ? Map<String, dynamic>.from(
+              customerMessageSettings['notificationTypes'] as Map,
+            )
+          : <String, dynamic>{};
 
       if (mounted) {
         setState(() {
+          _settingsLoaded = true;
           _enableNotifications = settings['enableNotifications'] ?? true;
           _enablePushNotifications =
               settings['enablePushNotifications'] ?? false;
           _enableSound = settings['enableSound'] ?? true;
           _enableVibration = settings['enableVibration'] ?? true;
           _enableSectionBadges = settings['enableSectionBadges'] ?? true;
+          _enableCustomerEventNotifications =
+              settings['enableCustomerEventNotifications'] as bool? ?? true;
+          _enableUserEventNotifications =
+              settings['enableUserEventNotifications'] as bool? ?? true;
+          _enableCustomerWhatsAppMessages =
+              customerMessageSettings['whatsappEnabled'] as bool? ??
+              customerSettings['enableWhatsAppNotifications'] as bool? ??
+              true;
+
+          for (final key in _customerMessageToggles.keys) {
+            _customerMessageToggles[key] =
+                customerMessageTypes[key] as bool? ?? true;
+          }
 
           // تحميل تكرار التذكير الدوري لكل قسم
           for (final key in _reminderFrequencies.keys) {
@@ -166,8 +230,42 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
 
   Future<void> _saveSettings() async {
     if (_isSaving) return;
+    if (!_settingsLoaded) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('انتظر اكتمال تحميل الإعدادات قبل الحفظ'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
 
-    // عرض نافذة التحميل فوراً
+    final currentUserId = _currentUserId;
+    if (currentUserId == null || currentUserId.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('تعذر الحفظ: لم يتم تسجيل الدخول'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    var loadingDialogShown = false;
+
+    void closeLoadingDialog() {
+      if (!loadingDialogShown || !mounted) return;
+      loadingDialogShown = false;
+      try {
+        Navigator.of(context, rootNavigator: true).pop();
+      } on Exception {
+        // The route may already have been closed during teardown.
+      }
+    }
+
     if (mounted) {
       LoadingWidget.showLoadingDialog(
         context,
@@ -175,17 +273,18 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         subtitle: 'الرجاء الانتظار...',
         icon: Icons.save,
       );
+      loadingDialogShown = true;
     }
 
     try {
-      if (_currentUserId == null) return;
-
       final settings = <String, dynamic>{
         'enableNotifications': _enableNotifications,
         'enablePushNotifications': _enablePushNotifications,
         'enableSound': _enableSound,
         'enableVibration': _enableVibration,
         'enableSectionBadges': _enableSectionBadges,
+        'enableCustomerEventNotifications': _enableCustomerEventNotifications,
+        'enableUserEventNotifications': _enableUserEventNotifications,
 
         // حفظ تكرار التذكير الدوري لكل قسم
         for (final entry in _reminderFrequencies.entries)
@@ -198,34 +297,42 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       }
 
       await SettingsService.saveUserNotificationSettings(
-        _currentUserId!,
+        currentUserId,
         settings,
         organizationEmail: _currentOrganizationEmail,
+        rethrowOnError: true,
       );
+      if (_canManageSettings) {
+        final customerSettings = await SettingsService.getCustomerSettings(
+          rethrowOnError: true,
+        );
+        await SettingsService.saveCustomerSettings({
+          ...customerSettings,
+          'enableWhatsAppNotifications': _enableCustomerWhatsAppMessages,
+        });
+        await SettingsService.saveCustomerMessageSettings({
+          'whatsappEnabled': _enableCustomerWhatsAppMessages,
+          'notificationTypes': _customerMessageToggles,
+        }, organizationEmail: _currentOrganizationEmail);
+      }
 
       if (mounted) {
-        // إغلاق نافذة التحميل
-        try {
-          Navigator.of(context).pop();
-        } on Exception {
-          // تجاهل الأخطاء
-        }
+        closeLoadingDialog();
 
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('تم حفظ إعدادات الإشعارات بنجاح'),
+          SnackBar(
+            content: Text(
+              _canManageSettings
+                  ? 'تم حفظ إعدادات الإشعارات ورسائل العملاء'
+                  : 'تم حفظ إعدادات إشعاراتك الشخصية',
+            ),
             backgroundColor: Colors.green,
           ),
         );
       }
     } on Exception catch (e) {
       if (mounted) {
-        // إغلاق نافذة التحميل
-        try {
-          Navigator.of(context).pop();
-        } on Exception {
-          // تجاهل الأخطاء
-        }
+        closeLoadingDialog();
 
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -235,6 +342,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         );
       }
     } finally {
+      closeLoadingDialog();
       if (mounted) {
         setState(() => _isSaving = false);
       }
@@ -259,11 +367,16 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       drawer: const SettingsDrawer(currentRoute: '/settings/notifications'),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       body: _buildSettingsContent(context),
-      floatingActionButton: _canManageSettings
+      floatingActionButton: _currentUserId != null
           ? FloatingActionButton(
               heroTag: 'settings_notifications_save_fab',
-              onPressed: _saveSettings,
-              backgroundColor: AssyrianTheme.primaryGold,
+              onPressed: _settingsLoaded && _permissionsLoaded && !_isSaving
+                  ? _saveSettings
+                  : null,
+              backgroundColor:
+                  _settingsLoaded && _permissionsLoaded && !_isSaving
+                  ? AssyrianTheme.primaryGold
+                  : Colors.grey,
               foregroundColor: AssyrianTheme.deepBlue,
               child: Icon(Icons.save, size: 28.sp),
             )
@@ -297,28 +410,42 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                 children: [
                   _buildSectionHeader('الإعدادات العامة'),
                   _buildGeneralSettings(),
+                  if (_permissionsLoaded && !_canManageSettings)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'تفضيلات الإشعارات الداخلية تخص حسابك. تعديل رسائل واتساب المرسلة للعملاء يتطلب صلاحية إدارة إعدادات المؤسسة.',
+                        style: TextStyle(
+                          fontSize: 11.sp,
+                          color: Colors.grey[700],
+                        ),
+                      ),
+                    ),
                   const SizedBox(height: 16),
                   _buildDefaultDisabledNotice(),
                   const SizedBox(height: 16),
-                  _buildSectionHeader('📄 إشعارات قسم الفواتير'),
+                  _buildSectionHeader('📄 إعدادات إشعارات الفواتير'),
                   _buildInvoiceNotificationSettings(),
                   const SizedBox(height: 16),
-                  _buildSectionHeader('👤 إشعارات قسم العملاء والحسابات'),
+                  _buildSectionHeader('👥 إعدادات إشعارات قسم العملاء'),
                   _buildCustomerNotificationSettings(),
                   const SizedBox(height: 16),
-                  _buildSectionHeader('📦 إشعارات قسم المخزون والمنتجات'),
+                  _buildSectionHeader('👤 إعدادات حسابات مستخدمي التطبيق'),
+                  _buildUserNotificationSettings(),
+                  const SizedBox(height: 16),
+                  _buildSectionHeader('📦 إعدادات إشعارات المخزون والمنتجات'),
                   _buildInventoryNotificationSettings(),
                   const SizedBox(height: 16),
-                  _buildSectionHeader('💳 إشعارات قسم الاشتراكات'),
+                  _buildSectionHeader('💳 إعدادات إشعارات الاشتراكات'),
                   _buildSubscriptionNotificationSettings(),
                   const SizedBox(height: 16),
-                  _buildSectionHeader('🛠️ إشعارات قسم الصيانة'),
+                  _buildSectionHeader('🛠️ إعدادات إشعارات الصيانة'),
                   _buildMaintenanceNotificationSettings(),
                   const SizedBox(height: 16),
-                  _buildSectionHeader('🔑 إشعارات قسم التأجير'),
+                  _buildSectionHeader('🔑 إعدادات إشعارات التأجير'),
                   _buildRentalNotificationSettings(),
                   const SizedBox(height: 16),
-                  _buildSectionHeader('💰 إشعارات قسم المصروفات'),
+                  _buildSectionHeader('💰 إعدادات إشعارات المصروفات'),
                   _buildExpenseNotificationSettings(),
                   const SizedBox(height: 24),
                 ],
@@ -389,6 +516,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
 
   Widget _buildInvoiceNotificationSettings() {
     return _buildCategoryCard([
+      _buildAudienceHeader('إشعارات داخلية لمستخدمي التطبيق'),
       _buildToggleTile(
         'إشعار إصدار فاتورة جديدة',
         'تنبيه فوري عند إنشاء فاتورة جديدة في النظام',
@@ -436,11 +564,40 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         'تكرار تذكير الفواتير المتأخرة',
         'اختر مدة التذكير بالفواتير المتأخرة عن السداد',
       ),
+      const Divider(height: 24),
+      _buildAudienceHeader('رسائل خارجية للعملاء عبر واتساب'),
+      _buildCustomerMessageToggle(
+        'إرسال الفاتورة للعميل',
+        'يربط إرسال الفاتورة أو ملفها برسالة واتساب بإعداد هذا القسم.',
+        'invoiceCreated',
+        Icons.receipt_long,
+      ),
+      _buildCustomerMessageToggle(
+        'إرسال تحديث الفاتورة للعميل',
+        'يسمح برسالة واتساب عند إعادة إرسال فاتورة معدّلة.',
+        'invoiceUpdated',
+        Icons.edit_note,
+      ),
+      _buildCustomerMessageToggle(
+        'إرسال تحديث الدفع للعميل',
+        'يسمح برسائل واتساب المرتبطة بإيصال أو تحديث دفع.',
+        'paymentUpdate',
+        Icons.payments_outlined,
+      ),
     ]);
   }
 
   Widget _buildCustomerNotificationSettings() {
     return _buildCategoryCard([
+      _buildAudienceHeader('إشعارات داخلية لمستخدمي التطبيق'),
+      _buildSwitchTile(
+        'كل إشعارات العملاء',
+        'إيقافه يمنع إشعارات إضافة العملاء وتعديلهم وحذفهم وتنبيهات حساباتهم لهذا المستخدم.',
+        _enableCustomerEventNotifications,
+        (value) => setState(() => _enableCustomerEventNotifications = value),
+        Icons.people_alt_outlined,
+      ),
+      const Divider(height: 18),
       _buildToggleTile(
         'إشعار تسجيل عميل جديد',
         'تنبيه عند إضافة عميل جديد إلى قاعدة البيانات',
@@ -452,6 +609,12 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         'تنبيه فوري عند استلام/صرف مبالغ نقدية أو تصفير ديون وحساب العميل',
         'customer_notify_cash_invoice',
         Icons.payments_outlined,
+      ),
+      _buildToggleTile(
+        'إشعار تصفير رصيد العميل',
+        'تنبيه عند وصول رصيد العميل إلى صفر بعد تسوية الحساب',
+        'customer_notify_zero_balance',
+        Icons.account_balance_wallet_outlined,
       ),
       _buildToggleTile(
         'إشعار تعديل بيانات عميل',
@@ -482,11 +645,68 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         'تكرار تذكير ديون العملاء',
         'اختر مدة التذكير بالعملاء الذين لديهم ديون',
       ),
+      const Divider(height: 24),
+      _buildAudienceHeader('رسائل خارجية للعملاء عبر واتساب'),
+      _buildCustomerMessageToggle(
+        'تذكير العميل بالدين',
+        'يتحكم بإرسال رسائل تذكير الدين اليدوية والدورية.',
+        'debtReminder',
+        Icons.notifications_active_outlined,
+      ),
+      _buildCustomerMessageToggle(
+        'تأكيد تصفير الحساب للعميل',
+        'يتحكم برسالة واتساب بعد تصفير حساب العميل.',
+        'accountClearance',
+        Icons.check_circle_outline,
+      ),
+    ]);
+  }
+
+  Widget _buildUserNotificationSettings() {
+    return _buildCategoryCard([
+      _buildAudienceHeader('إشعارات داخلية لمستخدمي التطبيق'),
+      _buildSwitchTile(
+        'كل إشعارات المستخدمين',
+        'إيقافه يمنع إشعارات حسابات مستخدمي التطبيق لهذا المستخدم.',
+        _enableUserEventNotifications,
+        (value) => setState(() => _enableUserEventNotifications = value),
+        Icons.manage_accounts_outlined,
+      ),
+      const Divider(height: 18),
+      _buildToggleTile(
+        'إضافة مستخدم جديد',
+        'تنبيه عند إضافة حساب مستخدم إلى المؤسسة',
+        'user_notify_new',
+        Icons.person_add_alt_1,
+      ),
+      _buildToggleTile(
+        'تعديل بيانات مستخدم',
+        'تنبيه عند تحديث بيانات حساب مستخدم',
+        'user_notify_updated',
+        Icons.manage_accounts,
+      ),
+      _buildToggleTile(
+        'حذف مستخدم',
+        'تنبيه عند حذف حساب مستخدم من المؤسسة',
+        'user_notify_deleted',
+        Icons.person_remove_alt_1,
+      ),
+      _buildToggleTile(
+        'تفعيل أو تعطيل مستخدم',
+        'تنبيه عند تغيير حالة حساب مستخدم',
+        'user_notify_status',
+        Icons.toggle_on_outlined,
+      ),
+      const Divider(height: 18),
+      _buildNoCustomerMessagesTile(
+        'إدارة المستخدمين ترسل إشعارات داخلية فقط؛ لا يوجد مستلم عميل في هذا القسم.',
+      ),
     ]);
   }
 
   Widget _buildInventoryNotificationSettings() {
     return _buildCategoryCard([
+      _buildAudienceHeader('إشعارات داخلية لمستخدمي التطبيق'),
       _buildToggleTile(
         'إشعار إضافة مادة جديدة',
         'تنبيه عند إدخال منتج جديد إلى المخزون',
@@ -522,11 +742,16 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         'تكرار تذكير المخزون المنخفض',
         'اختر مدة التذكير بالمواد منخفضة المخزون',
       ),
+      const Divider(height: 18),
+      _buildNoCustomerMessagesTile(
+        'تنبيهات المخزون مرتبطة بعمل المؤسسة، ولا يوجد إرسال مخزون للعملاء في التطبيق حالياً.',
+      ),
     ]);
   }
 
   Widget _buildSubscriptionNotificationSettings() {
     return _buildCategoryCard([
+      _buildAudienceHeader('إشعارات داخلية لمستخدمي التطبيق'),
       _buildToggleTile(
         'إشعار تسجيل اشتراك جديد',
         'تنبيه عند إضافة اشتراك جديد لمشترك',
@@ -568,11 +793,32 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         'تكرار تذكير الاشتراكات',
         'اختر مدة التذكير بالاشتراكات المنتهية أو القريبة من الانتهاء',
       ),
+      const Divider(height: 24),
+      _buildAudienceHeader('رسائل خارجية للعملاء عبر واتساب'),
+      _buildCustomerMessageToggle(
+        'إشعار إنشاء الاشتراك للعميل',
+        'يتحكم برسالة واتساب الخاصة بإنشاء اشتراك.',
+        'subscriptionCreated',
+        Icons.card_membership,
+      ),
+      _buildCustomerMessageToggle(
+        'إشعار تجديد الاشتراك للعميل',
+        'يتحكم برسالة واتساب الخاصة بتجديد الاشتراك.',
+        'subscriptionRenewal',
+        Icons.autorenew,
+      ),
+      _buildCustomerMessageToggle(
+        'تذكير قرب انتهاء الاشتراك للعميل',
+        'يتحكم برسائل واتساب اليدوية للتذكير بقرب الانتهاء.',
+        'subscriptionReminder',
+        Icons.notification_important,
+      ),
     ]);
   }
 
   Widget _buildMaintenanceNotificationSettings() {
     return _buildCategoryCard([
+      _buildAudienceHeader('إشعارات داخلية لمستخدمي التطبيق'),
       _buildToggleTile(
         'إشعار تسجيل طلب صيانة جديد',
         'تنبيه فوري عند استلام تذكرة صيانة جديدة',
@@ -614,11 +860,20 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         'تكرار تذكير الصيانة المتأخرة',
         'اختر مدة التذكير بطلبات الصيانة المتأخرة',
       ),
+      const Divider(height: 24),
+      _buildAudienceHeader('رسائل خارجية للعملاء عبر واتساب'),
+      _buildCustomerMessageToggle(
+        'رسائل طلبات الصيانة للعميل',
+        'يتحكم برسالة واتساب لطلب صيانة مرتبط بعميل ورقم هاتف.',
+        'maintenanceRequest',
+        Icons.build_circle_outlined,
+      ),
     ]);
   }
 
   Widget _buildRentalNotificationSettings() {
     return _buildCategoryCard([
+      _buildAudienceHeader('إشعارات داخلية لمستخدمي التطبيق'),
       _buildToggleTile(
         'إشعار عقد تأجير جديد',
         'تنبيه عند إبرام عقد تأجير جديد',
@@ -660,11 +915,20 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         'تكرار تذكير التأجير المتأخر',
         'اختر مدة التذكير بعقود التأجير المتأخرة',
       ),
+      const Divider(height: 24),
+      _buildAudienceHeader('رسائل خارجية للعملاء عبر واتساب'),
+      _buildCustomerMessageToggle(
+        'رسائل عقد الإيجار للعميل',
+        'يتحكم برسالة واتساب عند إنشاء عقد إيجار مرتبط برقم هاتف.',
+        'rentalRequest',
+        Icons.vpn_key_outlined,
+      ),
     ]);
   }
 
   Widget _buildExpenseNotificationSettings() {
     return _buildCategoryCard([
+      _buildAudienceHeader('إشعارات داخلية لمستخدمي التطبيق'),
       _buildToggleTile(
         'إشعار تسجيل مصروف جديد',
         'تنبيه عند تسجيل سند صرف جديد في النظام',
@@ -694,8 +958,54 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
         'تكرار تذكير المصروفات المعلقة',
         'اختر مدة التذكير بالمصروفات بانتظار المراجعة',
       ),
+      const Divider(height: 18),
+      _buildNoCustomerMessagesTile(
+        'المصروفات سجلات داخلية للمؤسسة ولا يوجد عميل مستلم لهذه الإشعارات.',
+      ),
     ]);
   }
+
+  Widget _buildAudienceHeader(String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
+    child: Align(
+      alignment: Alignment.centerRight,
+      child: Text(
+        title,
+        style: TextStyle(
+          color: AssyrianTheme.deepBlue,
+          fontSize: 13.sp,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    ),
+  );
+
+  Widget _buildCustomerMessageToggle(
+    String title,
+    String subtitle,
+    String key,
+    IconData icon,
+  ) => _buildSwitchTile(
+    title,
+    subtitle,
+    _customerMessageToggles[key] ?? true,
+    (value) => setState(() => _customerMessageToggles[key] = value),
+    icon,
+    enabled: _canManageSettings,
+  );
+
+  Widget _buildNoCustomerMessagesTile(String message) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Colors.grey.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Text(
+      message,
+      style: TextStyle(fontSize: 11.sp, color: Colors.grey[700]),
+    ),
+  );
 
   Widget _buildCategoryCard(List<Widget> children) {
     return Card(
@@ -764,6 +1074,15 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                 Icons.send,
               ),
               _buildSwitchTile(
+                'رسائل واتساب الخارجية للعملاء',
+                'المفتاح الرئيسي للرسائل التي يرسلها النظام إلى أرقام العملاء',
+                _enableCustomerWhatsAppMessages,
+                (value) =>
+                    setState(() => _enableCustomerWhatsAppMessages = value),
+                Icons.chat_outlined,
+                enabled: _canManageSettings,
+              ),
+              _buildSwitchTile(
                 'صوت التنبيهات',
                 'تشغيل صوت عند وصول أي إشعار مفعل',
                 _enableSound,
@@ -796,8 +1115,9 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     String subtitle,
     bool value,
     ValueChanged<bool> onChanged,
-    IconData icon,
-  ) {
+    IconData icon, {
+    bool enabled = true,
+  }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
@@ -828,7 +1148,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
             style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
           ),
           value: value,
-          onChanged: onChanged,
+          onChanged: enabled ? onChanged : null,
           activeThumbColor: AssyrianTheme.primaryGold,
           activeTrackColor: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
           secondary: Icon(icon, color: AssyrianTheme.deepBlue, size: 20.sp),

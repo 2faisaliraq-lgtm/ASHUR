@@ -1,5 +1,4 @@
 import 'package:ashur/features/inventory/domain/entities/product_entity.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../settings_service.dart';
 import '../push_notification_service.dart';
@@ -42,7 +41,7 @@ class InventoryNotificationService {
           true;
       if (!typeEnabled || !sectionTypeEnabled) continue;
 
-      await PushNotificationService.showLocalInventoryAlert(
+      final sent = await PushNotificationService.showLocalInventoryAlert(
         type: isOut
             ? 'inventory_alert_out_of_stock'
             : 'inventory_alert_low_stock',
@@ -56,6 +55,7 @@ class InventoryNotificationService {
           'prod_$isOut',
         ),
       );
+      if (!sent) continue;
       shown[key] = DateTime.now().millisecondsSinceEpoch;
       changed = true;
     }
@@ -74,9 +74,8 @@ class InventoryNotificationService {
     )) {
       return;
     }
-    if (createdBy != null && createdBy.isNotEmpty) {
-      final currentUser = FirebaseAuth.instance.currentUser;
-      if (currentUser != null && currentUser.uid == createdBy) return;
+    if (await SectionNotificationSupport.isCurrentUserCreator(createdBy)) {
+      return;
     }
     await PushNotificationService.showLocalInventoryAlert(
       type: 'inventory_notify_new',

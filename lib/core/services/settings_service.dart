@@ -6,8 +6,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../email/email_normalization_service.dart';
 import '../../features/settings/data/repositories/setting_repository_impl.dart';
 import '../../features/settings/domain/entities/setting_entity.dart';
+import 'session_service.dart';
 
 /// وصف إعدادات النظام وإدارة الصلاحيات تفعيل وتعطيل الإشعارات اليومية
 class SettingsService {
@@ -78,6 +80,17 @@ class SettingsService {
     return user?.email;
   }
 
+  static Future<String> _resolveNotificationSettingsUid(String uid) async {
+    final authenticatedUser = FirebaseAuth.instance.currentUser;
+    if (authenticatedUser?.uid != uid) return uid;
+
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUid = switchedUser?['id']?.toString().trim();
+    if (switchedUid != null && switchedUid.isNotEmpty) return switchedUid;
+
+    return uid;
+  }
+
   /// الحصول على معلومات المؤسسة
   static Future<Map<String, String>> getOrganizationInfo() async {
     try {
@@ -105,11 +118,17 @@ class SettingsService {
 
   // جلب الإعدادات حسب الفئة من مستودع الإعدادات
   static Future<Map<String, dynamic>> _getSettingsByCategory(
-    String category,
-  ) async {
+    String category, {
+    bool rethrowOnError = false,
+  }) async {
     try {
       final userEmail = _currentUserEmail;
       if (userEmail == null) {
+        if (rethrowOnError) {
+          throw Exception(
+            'A signed-in organization is required to read settings.',
+          );
+        }
         return _getCachedSettings(category);
       }
 
@@ -118,17 +137,22 @@ class SettingsService {
         category,
       );
 
-      return await result.fold((failure) => _getCachedSettings(category), (
-        settings,
-      ) {
-        final settingsMap = <String, dynamic>{};
-        for (final setting in settings) {
-          settingsMap[setting.key] = _parseValue(setting.value, setting.type);
-        }
-        _cacheSettings(category, settingsMap);
-        return settingsMap;
-      });
+      return await result.fold(
+        (failure) {
+          if (rethrowOnError) throw Exception(failure.message);
+          return _getCachedSettings(category);
+        },
+        (settings) {
+          final settingsMap = <String, dynamic>{};
+          for (final setting in settings) {
+            settingsMap[setting.key] = _parseValue(setting.value, setting.type);
+          }
+          _cacheSettings(category, settingsMap);
+          return settingsMap;
+        },
+      );
     } on Exception catch (_) {
+      if (rethrowOnError) rethrow;
       return _getCachedSettings(category);
     }
   }
@@ -138,9 +162,8 @@ class SettingsService {
     Map<String, dynamic> settings,
   ) async {
     final userEmail = _currentUserEmail;
-    await _cacheSettings(category, settings);
-
     if (userEmail == null) {
+      await _cacheSettings(category, settings);
       return;
     }
 
@@ -150,9 +173,9 @@ class SettingsService {
     );
 
     final existingMap = <String, SettingEntity>{};
-    existingResult.fold((_) {}, (list) {
-      for (final s in list) {
-        existingMap[s.key] = s;
+    existingResult.fold((failure) => throw Exception(failure.message), (list) {
+      for (final setting in list) {
+        existingMap[setting.key] = setting;
       }
     });
 
@@ -172,7 +195,14 @@ class SettingsService {
             type: valueType,
             updatedAt: DateTime.now(),
           );
-          operations.add(_repository.updateSetting(updatedSetting));
+          operations.add(
+            _repository.updateSetting(updatedSetting).then((result) {
+              result.fold(
+                (failure) => throw Exception(failure.message),
+                (_) {},
+              );
+            }),
+          );
         }
       } else {
         final newSetting = SettingEntity(
@@ -186,13 +216,18 @@ class SettingsService {
           createdAt: DateTime.now(),
           updatedAt: DateTime.now(),
         );
-        operations.add(_repository.createSetting(newSetting));
+        operations.add(
+          _repository.createSetting(newSetting).then((result) {
+            result.fold((failure) => throw Exception(failure.message), (_) {});
+          }),
+        );
       }
     }
 
     if (operations.isNotEmpty) {
       await Future.wait(operations);
     }
+    await _cacheSettings(category, settings);
   }
 
   static String _serializeValue(dynamic value) {
@@ -361,8 +396,13 @@ class SettingsService {
   }
 
   // البريد الإلكتروني للمستخدم الحالي
-  static Future<Map<String, dynamic>> getCustomerSettings() async {
-    final settings = await _getSettingsByCategory('customers');
+  static Future<Map<String, dynamic>> getCustomerSettings({
+    bool rethrowOnError = false,
+  }) async {
+    final settings = await _getSettingsByCategory(
+      'customers',
+      rethrowOnError: rethrowOnError,
+    );
     final customerNotifications =
         settings['enableCustomerNotifications'] as bool? ?? false;
     final paymentReminders =
@@ -395,14 +435,78 @@ class SettingsService {
     };
   }
 
+  /// Organization-level user-management settings stored by UsersRepository.
+  static Future<Map<String, dynamic>> getUsersModuleSettings() async {
+    final userEmail = _currentUserEmail;
+    if (userEmail == null || userEmail.isEmpty) return const {};
+
+    try {
+      final organizationEmail = EmailNormalizationService().normalize(
+        userEmail,
+      );
+      final doc = await _firestore
+          .collection(organizationEmail)
+          .doc('settings')
+          .collection('users')
+          .doc('config')
+          .get();
+      return doc.data() ?? const {};
+    } on Exception catch (_) {
+      return const {};
+    }
+  }
+
+  /// Organization-level controls for messages sent to customer contacts.
+  /// This stays separate from per-user push preferences.
+  static Future<Map<String, dynamic>> getCustomerMessageSettings({
+    String? organizationEmail,
+  }) async {
+    final email = organizationEmail ?? _currentUserEmail;
+    if (email == null || email.isEmpty) return const {};
+
+    final normalizedEmail = EmailNormalizationService().normalize(email);
+    final doc = await _firestore
+        .collection(normalizedEmail)
+        .doc('settings')
+        .collection('notifications')
+        .doc('settings')
+        .get();
+    return doc.data() ?? const {};
+  }
+
+  static Future<void> saveCustomerMessageSettings(
+    Map<String, dynamic> settings, {
+    String? organizationEmail,
+  }) async {
+    final email = organizationEmail ?? _currentUserEmail;
+    if (email == null || email.isEmpty) {
+      throw Exception(
+        'Organization email is required to save message settings.',
+      );
+    }
+
+    final normalizedEmail = EmailNormalizationService().normalize(email);
+    await _firestore
+        .collection(normalizedEmail)
+        .doc('settings')
+        .collection('notifications')
+        .doc('settings')
+        .set(settings, SetOptions(merge: true));
+  }
+
   static Future<void> saveCustomerSettings(
     Map<String, dynamic> settings,
   ) async {
     await _saveSettingsByCategory('customers', settings);
   }
 
-  static Future<Map<String, dynamic>> getInventorySettings() async {
-    final settings = await _getSettingsByCategory('inventory');
+  static Future<Map<String, dynamic>> getInventorySettings({
+    bool rethrowOnError = false,
+  }) async {
+    final settings = await _getSettingsByCategory(
+      'inventory',
+      rethrowOnError: rethrowOnError,
+    );
     final enableLowStock =
         settings['enableLowStockAlerts'] as bool? ??
         settings['inventoryAlertLowStockEnabled'] as bool? ??
@@ -439,8 +543,13 @@ class SettingsService {
     await _saveSettingsByCategory('inventory', settings);
   }
 
-  static Future<Map<String, dynamic>> getInvoiceSettings() async {
-    final settings = await _getSettingsByCategory('invoices');
+  static Future<Map<String, dynamic>> getInvoiceSettings({
+    bool rethrowOnError = false,
+  }) async {
+    final settings = await _getSettingsByCategory(
+      'invoices',
+      rethrowOnError: rethrowOnError,
+    );
     final alertsEnabled = settings['invoiceAlertsEnabled'] as bool? ?? true;
 
     return {
@@ -483,8 +592,13 @@ class SettingsService {
     await _saveSettingsByCategory('reports', settings);
   }
 
-  static Future<Map<String, dynamic>> getExpensesSettings() async {
-    final settings = await _getSettingsByCategory('expenses');
+  static Future<Map<String, dynamic>> getExpensesSettings({
+    bool rethrowOnError = false,
+  }) async {
+    final settings = await _getSettingsByCategory(
+      'expenses',
+      rethrowOnError: rethrowOnError,
+    );
     final budgetChecking = settings['enableBudgetChecking'] as bool? ?? true;
     final recurringExpenses =
         settings['enableRecurringExpenses'] as bool? ?? true;
@@ -520,8 +634,13 @@ class SettingsService {
     await _saveSettingsByCategory('expenses', settings);
   }
 
-  static Future<Map<String, dynamic>> getSubscriptionSettings() async {
-    final settings = await _getSettingsByCategory('subscriptions');
+  static Future<Map<String, dynamic>> getSubscriptionSettings({
+    bool rethrowOnError = false,
+  }) async {
+    final settings = await _getSettingsByCategory(
+      'subscriptions',
+      rethrowOnError: rethrowOnError,
+    );
     return {
       'enableAutoRenewal': settings['enableAutoRenewal'] ?? true,
       'renewalReminderDays': settings['renewalReminderDays'] ?? 7,
@@ -557,8 +676,13 @@ class SettingsService {
     await _saveSettingsByCategory('subscriptions', settings);
   }
 
-  static Future<Map<String, dynamic>> getMaintenanceSettings() async {
-    final settings = await _getSettingsByCategory('maintenance');
+  static Future<Map<String, dynamic>> getMaintenanceSettings({
+    bool rethrowOnError = false,
+  }) async {
+    final settings = await _getSettingsByCategory(
+      'maintenance',
+      rethrowOnError: rethrowOnError,
+    );
     final sendReminders =
         settings['sendMaintenanceReminders'] as bool? ??
         settings['maintenanceAlertUpcomingEnabled'] as bool? ??
@@ -598,8 +722,13 @@ class SettingsService {
     await _saveSettingsByCategory('maintenance', settings);
   }
 
-  static Future<Map<String, dynamic>> getRentalSettings() async {
-    final settings = await _getSettingsByCategory('rentals');
+  static Future<Map<String, dynamic>> getRentalSettings({
+    bool rethrowOnError = false,
+  }) async {
+    final settings = await _getSettingsByCategory(
+      'rentals',
+      rethrowOnError: rethrowOnError,
+    );
     final sendRenewal = settings['sendRenewalReminders'] as bool? ?? true;
     final sendPayment = settings['sendPaymentReminders'] as bool? ?? true;
     final sendExpiry = settings['sendExpiryNotifications'] as bool? ?? true;
@@ -786,6 +915,14 @@ class SettingsService {
       'customer_notify_updated': 'customer_notify_updated',
       'customer_notify_deleted': 'customer_notify_deleted',
       'customer_notify_cash_invoice': 'customer_notify_cash_invoice',
+      'user_created': 'user_notify_new',
+      'user_updated': 'user_notify_updated',
+      'user_deleted': 'user_notify_deleted',
+      'user_status_changed': 'user_notify_status',
+      'user_notify_new': 'user_notify_new',
+      'user_notify_updated': 'user_notify_updated',
+      'user_notify_deleted': 'user_notify_deleted',
+      'user_notify_status': 'user_notify_status',
       'inventory_notify_new': 'inventory_notify_new',
       'inventory_notify_deleted': 'inventory_notify_deleted',
       'inventory_notify_quantity_update': 'inventory_notify_quantity_update',
@@ -840,15 +977,22 @@ class SettingsService {
   /// تعيين وتعطيل نوع الإشعار في الإعدادات الشخصية لكل مستخدم
   static Future<void> setNotificationTypeEnabled(String key, bool value) async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-
-    try {
-      final settings = await getUserNotificationSettings(user.uid);
-      settings[key] = value;
-      await saveUserNotificationSettings(user.uid, settings);
-    } on Exception catch (_) {
-      // تجاهل الأخطاء silencious
+    if (user == null || user.email == null || user.email!.isEmpty) {
+      throw Exception('يجب تسجيل الدخول لحفظ تفضيلات الإشعارات');
     }
+
+    final settings = await getUserNotificationSettings(
+      user.uid,
+      organizationEmail: user.email,
+      rethrowOnError: true,
+    );
+    settings[key] = value;
+    await saveUserNotificationSettings(
+      user.uid,
+      settings,
+      organizationEmail: user.email,
+      rethrowOnError: true,
+    );
   }
 
   // ============================================================
@@ -868,16 +1012,26 @@ class SettingsService {
   static Future<Map<String, dynamic>> getUserNotificationSettings(
     String uid, {
     String? organizationEmail,
+    bool rethrowOnError = false,
   }) async {
+    final effectiveUid = await _resolveNotificationSettingsUid(uid);
     final userEmail = organizationEmail ?? _currentUserEmail;
-    if (userEmail == null) return {};
+    if (userEmail == null || userEmail.trim().isEmpty) {
+      if (rethrowOnError) {
+        throw Exception(
+          'Organization email is required to read notification settings.',
+        );
+      }
+      return {};
+    }
+    final normalizedEmail = EmailNormalizationService().normalize(userEmail);
 
     try {
       final doc = await _firestore
-          .collection(userEmail)
+          .collection(normalizedEmail)
           .doc('users')
           .collection('users')
-          .doc(uid)
+          .doc(effectiveUid)
           .collection(_userNotificationSettingsCollection)
           .doc(_userNotificationSettingsDoc)
           .get();
@@ -887,6 +1041,7 @@ class SettingsService {
       }
       return {};
     } on Exception catch (_) {
+      if (rethrowOnError) rethrow;
       return {};
     }
   }
@@ -896,21 +1051,31 @@ class SettingsService {
     String uid,
     Map<String, dynamic> settings, {
     String? organizationEmail,
+    bool rethrowOnError = false,
   }) async {
+    final effectiveUid = await _resolveNotificationSettingsUid(uid);
     final userEmail = organizationEmail ?? _currentUserEmail;
-    if (userEmail == null) return;
+    if (userEmail == null || userEmail.trim().isEmpty) {
+      if (rethrowOnError) {
+        throw Exception(
+          'Organization email is required to save notification settings.',
+        );
+      }
+      return;
+    }
+    final normalizedEmail = EmailNormalizationService().normalize(userEmail);
 
     try {
       await _firestore
-          .collection(userEmail)
+          .collection(normalizedEmail)
           .doc('users')
           .collection('users')
-          .doc(uid)
+          .doc(effectiveUid)
           .collection(_userNotificationSettingsCollection)
           .doc(_userNotificationSettingsDoc)
           .set(settings, SetOptions(merge: true));
     } on Exception catch (_) {
-      // تجاهل الأخطاء silencious
+      if (rethrowOnError) rethrow;
     }
   }
 

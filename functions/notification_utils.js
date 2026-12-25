@@ -120,6 +120,135 @@ function isSettingEnabled(settings, key, defaultValue) {
   return settings[key] === true || String(settings[key]).toLowerCase() === "true";
 }
 
+function notificationCategoryPreferenceKey(type) {
+  if (typeof type !== "string") return null;
+  if (type.startsWith("customer_")) return "enableCustomerEventNotifications";
+  if (type.startsWith("user_")) return "enableUserEventNotifications";
+  return null;
+}
+
+const notificationPreferenceKeysByType = {
+  invoice_notify_new: "invoice_notify_new",
+  invoice_created: "invoice_notify_new",
+  invoice: "invoice_notify_new",
+  invoice_notify_paid: "invoice_notify_paid",
+  invoice_paid: "invoice_notify_paid",
+  invoice_notify_updated: "invoice_notify_updated",
+  invoice_updated: "invoice_notify_updated",
+  invoice_notify_deleted: "invoice_notify_deleted",
+  invoice_deleted: "invoice_notify_deleted",
+  invoice_notify_cash: "invoice_notify_cash",
+  invoice_cash: "invoice_notify_cash",
+  invoice_alert_overdue: "invoice_alert_overdue",
+  invoice_overdue: "invoice_alert_overdue",
+  invoice_alert_unpaid: "invoice_alert_unpaid",
+  invoice_unpaid: "invoice_alert_unpaid",
+  customer_notify_new: "customer_notify_new",
+  customer_created: "customer_notify_new",
+  customer: "customer_notify_new",
+  customer_notify_zero_balance: "customer_notify_zero_balance",
+  customer_zero_balance: "customer_notify_zero_balance",
+  customer_notify_updated: "customer_notify_updated",
+  customer_updated: "customer_notify_updated",
+  customer_notify_deleted: "customer_notify_deleted",
+  customer_deleted: "customer_notify_deleted",
+  customer_notify_cash_invoice: "customer_notify_cash_invoice",
+  customer_cash_invoice: "customer_notify_cash_invoice",
+  customer_alert_credit_limit: "customer_alert_credit_limit",
+  customer_credit_limit: "customer_alert_credit_limit",
+  customer_alert_high_debt: "customer_alert_high_debt",
+  customer_high_debt: "customer_alert_high_debt",
+  user_notify_new: "user_notify_new",
+  user_created: "user_notify_new",
+  user: "user_notify_new",
+  user_notify_updated: "user_notify_updated",
+  user_updated: "user_notify_updated",
+  user_notify_deleted: "user_notify_deleted",
+  user_deleted: "user_notify_deleted",
+  user_notify_status: "user_notify_status",
+  user_status_changed: "user_notify_status",
+  inventory_notify_new: "inventory_notify_new",
+  inventory_product_created: "inventory_notify_new",
+  inventory: "inventory_notify_new",
+  inventory_notify_deleted: "inventory_notify_deleted",
+  inventory_product_deleted: "inventory_notify_deleted",
+  inventory_notify_quantity_update: "inventory_notify_quantity_update",
+  inventory_quantity_updated: "inventory_notify_quantity_update",
+  inventory_alert_out_of_stock: "inventory_alert_out_of_stock",
+  inventory_out_of_stock: "inventory_alert_out_of_stock",
+  inventory_alert_low_stock: "inventory_alert_low_stock",
+  inventory_low_stock: "inventory_alert_low_stock",
+  subscription_notify_new: "subscription_notify_new",
+  subscription_created: "subscription_notify_new",
+  subscription: "subscription_notify_new",
+  subscription_notify_updated: "subscription_notify_updated",
+  subscription_updated: "subscription_notify_updated",
+  subscription_notify_renewed: "subscription_notify_renewed",
+  subscription_renewed: "subscription_notify_renewed",
+  subscription_notify_deleted: "subscription_notify_deleted",
+  subscription_deleted: "subscription_notify_deleted",
+  subscription_alert_expired: "subscription_alert_expired",
+  subscription_alert_expiring_soon: "subscription_alert_expiring_soon",
+  maintenance_notify_new: "maintenance_notify_new",
+  maintenance_created: "maintenance_notify_new",
+  maintenance: "maintenance_notify_new",
+  maintenance_notify_updated: "maintenance_notify_updated",
+  maintenance_updated: "maintenance_notify_updated",
+  maintenance_notify_deleted: "maintenance_notify_deleted",
+  maintenance_deleted: "maintenance_notify_deleted",
+  maintenance_notify_completed: "maintenance_notify_completed",
+  maintenance_completed: "maintenance_notify_completed",
+  maintenance_alert_urgent: "maintenance_alert_urgent",
+  maintenance_urgent: "maintenance_alert_urgent",
+  maintenance_alert_overdue: "maintenance_alert_overdue",
+  maintenance_overdue: "maintenance_alert_overdue",
+  rental_notify_new: "rental_notify_new",
+  rental_created: "rental_notify_new",
+  rental: "rental_notify_new",
+  rental_notify_updated: "rental_notify_updated",
+  rental_updated: "rental_notify_updated",
+  rental_notify_deleted: "rental_notify_deleted",
+  rental_deleted: "rental_notify_deleted",
+  rental_notify_returned: "rental_notify_returned",
+  rental_returned: "rental_notify_returned",
+  rental_alert_expired: "rental_alert_expired",
+  rental_expired: "rental_alert_expired",
+  rental_alert_expiring_soon: "rental_alert_expiring_soon",
+  rental_expiring_soon: "rental_alert_expiring_soon",
+  expenses_notify_new: "expenses_notify_new",
+  expense_created: "expenses_notify_new",
+  expenses: "expenses_notify_new",
+  expenses_notify_updated: "expenses_notify_updated",
+  expense_updated: "expenses_notify_updated",
+  expenses_notify_deleted: "expenses_notify_deleted",
+  expense_deleted: "expenses_notify_deleted",
+  expense_pending: "expenses_alert_pending",
+  expenses_alert_pending: "expenses_alert_pending",
+  test_notification: "enableNotifications",
+};
+
+function notificationPreferenceKeyForType(type) {
+  if (typeof type !== "string") return "";
+  return notificationPreferenceKeysByType[type] || type;
+}
+
+function personalAlertPreferenceKey(type) {
+  const preferenceKeys = {
+    invoice_overdue: "invoice_alert_overdue",
+    invoice_unpaid: "invoice_alert_unpaid",
+    customer_credit_limit: "customer_alert_credit_limit",
+    customer_high_debt: "customer_alert_high_debt",
+    inventory_out_of_stock: "inventory_alert_out_of_stock",
+    inventory_low_stock: "inventory_alert_low_stock",
+    maintenance_urgent: "maintenance_alert_urgent",
+    maintenance_overdue: "maintenance_alert_overdue",
+    rental_expired: "rental_alert_expired",
+    rental_expiring_soon: "rental_alert_expiring_soon",
+    expense_pending: "expenses_alert_pending",
+  };
+  return preferenceKeys[type] || null;
+}
+
 module.exports = {
   normalizeOrganizationEmail,
   playerIdsFor,
@@ -128,4 +257,7 @@ module.exports = {
   canPerformNotificationAction,
   canPerformActingNotificationAction,
   isSettingEnabled,
+  notificationCategoryPreferenceKey,
+  notificationPreferenceKeyForType,
+  personalAlertPreferenceKey,
 };

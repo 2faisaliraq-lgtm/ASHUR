@@ -30,7 +30,9 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
       GetIt.instance<FormattingService>();
   final PermissionChecker _permissionChecker = PermissionChecker();
   bool _canManageSettings = false;
+  bool _settingsLoaded = false;
   bool _isSaving = false;
+  bool _saveDialogShown = false;
 
   // إعدادات المستخدمين
   bool _allowUserRegistration = true;
@@ -66,7 +68,9 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canManageSettings = await _permissionChecker.hasPermission('users_settings_manage');
+    final canManageSettings = await _permissionChecker.hasPermission(
+      'users_settings_manage',
+    );
 
     if (mounted) {
       setState(() {
@@ -76,11 +80,14 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
   }
 
   void _loadSettings() {
+    if (_isSaving) return;
+    setState(() => _settingsLoaded = false);
     context.read<UsersBloc>().add(const LoadUsersSettingsEvent());
   }
 
   void _saveSettings() {
-    if (_isSaving) return;
+    if (_isSaving || !_settingsLoaded) return;
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -90,6 +97,7 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
         subtitle: 'الرجاء الانتظار...',
         icon: Icons.save,
       );
+      _saveDialogShown = true;
     }
 
     final settings = {
@@ -130,13 +138,60 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
       padding: const EdgeInsets.symmetric(horizontal: 4),
       body: BlocConsumer<UsersBloc, UsersState>(
         listener: (context, state) {
-          // إغلاق نافذة التحميل
-          try {
-            Navigator.of(context).pop();
-          } on Exception {
-            // تجاهل الأخطاء
+          if (state is UsersSettingsLoaded && mounted) {
+            setState(() {
+              _settingsLoaded = true;
+              _allowUserRegistration =
+                  state.settings['allowUserRegistration'] as bool? ?? true;
+              _requireEmailVerification =
+                  state.settings['requireEmailVerification'] as bool? ?? true;
+              _enableTwoFactorAuth =
+                  state.settings['enableTwoFactorAuth'] as bool? ?? false;
+              _allowPasswordReset =
+                  state.settings['allowPasswordReset'] as bool? ?? true;
+              _enableUserProfilePictures =
+                  state.settings['enableUserProfilePictures'] as bool? ?? true;
+              _enableUserNotifications =
+                  state.settings['enableUserNotifications'] as bool? ?? true;
+              _minPasswordLength =
+                  state.settings['minPasswordLength'] as int? ?? 8;
+              _requireUppercase =
+                  state.settings['requireUppercase'] as bool? ?? true;
+              _requireLowercase =
+                  state.settings['requireLowercase'] as bool? ?? true;
+              _requireNumbers =
+                  state.settings['requireNumbers'] as bool? ?? true;
+              _requireSpecialChars =
+                  state.settings['requireSpecialChars'] as bool? ?? false;
+              _passwordExpiryDays =
+                  state.settings['passwordExpiryDays'] as int? ?? 90;
+              _sessionTimeoutMinutes =
+                  state.settings['sessionTimeoutMinutes'] as int? ?? 30;
+              _allowMultipleSessions =
+                  state.settings['allowMultipleSessions'] as bool? ?? false;
+              _logoutOnInactivity =
+                  state.settings['logoutOnInactivity'] as bool? ?? true;
+              _allowRoleInheritance =
+                  state.settings['allowRoleInheritance'] as bool? ?? true;
+              _enableRoleHierarchy =
+                  state.settings['enableRoleHierarchy'] as bool? ?? false;
+              _requireRoleApproval =
+                  state.settings['requireRoleApproval'] as bool? ?? true;
+            });
           }
-          
+
+          if (_saveDialogShown &&
+              (state is UsersError || state is UsersSettingsSaved)) {
+            // Close the save dialog only when the save has finished. Loading
+            // states can also come from the initial page load and have no dialog.
+            try {
+              Navigator.of(context, rootNavigator: true).pop();
+            } on Exception {
+              // The route may already have been closed during teardown.
+            }
+            _saveDialogShown = false;
+          }
+
           if (state is UsersError) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -144,7 +199,7 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
                 backgroundColor: AssyrianTheme.crimsonRed,
               ),
             );
-            setState(() => _isSaving = false);
+            if (mounted) setState(() => _isSaving = false);
           } else if (state is UsersSettingsSaved) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -152,7 +207,7 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
                 backgroundColor: Colors.green,
               ),
             );
-            setState(() => _isSaving = false);
+            if (mounted) setState(() => _isSaving = false);
           }
         },
         builder: (context, state) {
@@ -173,8 +228,10 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
       floatingActionButton: _canManageSettings
           ? FloatingActionButton(
               heroTag: 'users_settings_save_fab',
-              onPressed: _saveSettings,
-              backgroundColor: AssyrianTheme.primaryGold,
+              onPressed: _settingsLoaded && !_isSaving ? _saveSettings : null,
+              backgroundColor: _settingsLoaded && !_isSaving
+                  ? AssyrianTheme.primaryGold
+                  : Colors.grey,
               foregroundColor: AssyrianTheme.deepBlue,
               child: Icon(Icons.save, size: 28.sp),
             )
@@ -331,6 +388,8 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
   }
 
   Future<void> _resetToDefaults() async {
+    if (_isSaving || !_settingsLoaded) return;
+
     setState(() {
       _allowUserRegistration = true;
       _requireEmailVerification = true;
@@ -352,31 +411,7 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
       _requireRoleApproval = true;
     });
 
-    // ✅ حفظ الإعدادات الافتراضية على السيرفر بدلاً من التعديل المحلي فقط
-    final settings = {
-      'allowUserRegistration': _allowUserRegistration,
-      'requireEmailVerification': _requireEmailVerification,
-      'enableTwoFactorAuth': _enableTwoFactorAuth,
-      'allowPasswordReset': _allowPasswordReset,
-      'enableUserProfilePictures': _enableUserProfilePictures,
-      'enableUserNotifications': _enableUserNotifications,
-      'minPasswordLength': _minPasswordLength,
-      'requireUppercase': _requireUppercase,
-      'requireLowercase': _requireLowercase,
-      'requireNumbers': _requireNumbers,
-      'requireSpecialChars': _requireSpecialChars,
-      'passwordExpiryDays': _passwordExpiryDays,
-      'sessionTimeoutMinutes': _sessionTimeoutMinutes,
-      'allowMultipleSessions': _allowMultipleSessions,
-      'logoutOnInactivity': _logoutOnInactivity,
-      'allowRoleInheritance': _allowRoleInheritance,
-      'enableRoleHierarchy': _enableRoleHierarchy,
-      'requireRoleApproval': _requireRoleApproval,
-    };
-
-    if (mounted) {
-      context.read<UsersBloc>().add(SaveUsersSettingsEvent(settings));
-    }
+    _saveSettings();
   }
 
   Widget _buildSectionHeader(String title) {
@@ -610,23 +645,26 @@ class _UsersSettingsPageState extends State<UsersSettingsPage> {
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         child: SwitchListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-        title: Text(
-          title,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 13.sp,
-            color: AssyrianTheme.deepBlue,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 2,
           ),
-        ),
-        subtitle: Text(
-          subtitle,
-          style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
-        ),
-        value: value,
-        onChanged: onChanged,
-        activeThumbColor: AssyrianTheme.primaryGold,
-        activeTrackColor: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
+          title: Text(
+            title,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13.sp,
+              color: AssyrianTheme.deepBlue,
+            ),
+          ),
+          subtitle: Text(
+            subtitle,
+            style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
+          ),
+          value: value,
+          onChanged: onChanged,
+          activeThumbColor: AssyrianTheme.primaryGold,
+          activeTrackColor: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
           secondary: Icon(icon, color: AssyrianTheme.deepBlue, size: 20.sp),
         ),
       ),

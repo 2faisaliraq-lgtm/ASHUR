@@ -28,6 +28,7 @@ class _InventorySettingsPageState extends State<InventorySettingsPage> {
   final PermissionChecker _permissionChecker = PermissionChecker();
   bool _canManageSettings = false;
   bool _isSaving = false;
+  bool _settingsLoaded = false;
 
   // إعدادات المخزون العامة
   bool _enableStockTracking = true;
@@ -76,7 +77,9 @@ class _InventorySettingsPageState extends State<InventorySettingsPage> {
   }
 
   Future<void> _loadPermissions() async {
-    final canManageSettings = await _permissionChecker.hasPermission('inventory_settings_manage');
+    final canManageSettings = await _permissionChecker.hasPermission(
+      'inventory_settings_manage',
+    );
 
     if (mounted) {
       setState(() {
@@ -86,8 +89,11 @@ class _InventorySettingsPageState extends State<InventorySettingsPage> {
   }
 
   Future<void> _loadSettings() async {
+    if (mounted) setState(() => _settingsLoaded = false);
     try {
-      final settings = await SettingsService.getInventorySettings();
+      final settings = await SettingsService.getInventorySettings(
+        rethrowOnError: true,
+      );
       setState(() {
         _enableStockTracking = settings['enableStockTracking'] ?? true;
         _allowNegativeStock = settings['allowNegativeStock'] ?? false;
@@ -120,33 +126,40 @@ class _InventorySettingsPageState extends State<InventorySettingsPage> {
 
       // تحميل إعدادات إشعارات المخزون من إعدادات المستخدم الشخصية (معطلة افتراضياً: false)
       final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        final userSettings = await SettingsService.getUserNotificationSettings(uid);
-        if (mounted) {
-          setState(() {
-            _notifyNewProduct = userSettings['inventory_notify_new'] as bool? ?? false;
-            _alertOutOfStock = userSettings['inventory_alert_out_of_stock'] as bool? ?? false;
-            _alertLowStock = userSettings['inventory_alert_low_stock'] as bool? ?? false;
+      if (uid == null) throw Exception('يجب تسجيل الدخول لتحميل التفضيلات');
+      final userSettings = await SettingsService.getUserNotificationSettings(
+        uid,
+        rethrowOnError: true,
+      );
+      if (mounted) {
+        setState(() {
+          _notifyNewProduct =
+              userSettings['inventory_notify_new'] as bool? ?? false;
+          _alertOutOfStock =
+              userSettings['inventory_alert_out_of_stock'] as bool? ?? false;
+          _alertLowStock =
+              userSettings['inventory_alert_low_stock'] as bool? ?? false;
 
-            // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
-            final personalReminderDays =
-                userSettings['reminderDaysBefore'] as int?;
-            if (personalReminderDays != null) {
-              _reminderDaysBefore = personalReminderDays;
-            }
+          // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
+          final personalReminderDays =
+              userSettings['reminderDaysBefore'] as int?;
+          if (personalReminderDays != null) {
+            _reminderDaysBefore = personalReminderDays;
+          }
 
-            // ✅ قراءة warningDays من الإعدادات الشخصية إذا كانت موجودة
-            final personalWarningDays = userSettings['warningDays'] as List<dynamic>?;
-            if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
-              _inventoryWarningDays =
-                  personalWarningDays
-                      .map((day) => int.tryParse(day.toString()) ?? 1)
-                      .toList()
-                    ..sort();
-            }
-          });
-        }
+          // ✅ قراءة warningDays من الإعدادات الشخصية إذا كانت موجودة
+          final personalWarningDays =
+              userSettings['warningDays'] as List<dynamic>?;
+          if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
+            _inventoryWarningDays =
+                personalWarningDays
+                    .map((day) => int.tryParse(day.toString()) ?? 1)
+                    .toList()
+                  ..sort();
+          }
+        });
       }
+      if (mounted) setState(() => _settingsLoaded = true);
     } on Exception catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -160,7 +173,8 @@ class _InventorySettingsPageState extends State<InventorySettingsPage> {
   }
 
   Future<void> _saveSettings() async {
-    if (_isSaving) return;
+    if (_isSaving || !_settingsLoaded) return;
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -203,24 +217,24 @@ class _InventorySettingsPageState extends State<InventorySettingsPage> {
       await SettingsService.saveInventorySettings(settings);
 
       // ⚠️ ملاحظة اعتماد الإشعارات (توحيد مع SectionNotificationService):
-    // مفتاح 'inventoryAlertsEnabled' لا يُحفظ مباشرة في هذه الصفحة، بل يُحسب
-    // في SettingsService.getInventorySettings من
-    // (enableLowStockAlerts || enableExpiryAlerts). أي تغيير على هذين
-    // المفتاحين يغيّر إشعارات قسم المخزون بأكملها، بما فيها إشعارات
-    // "إضافة مادة جديدة" (inventory_notify_new)، لأن
-    // isSectionNotificationsEnabled('inventory') يتحقق من
-    // inventoryAlerts_enabled. إذا احتاج النظام فصل تنبيه المنتجات الجديدة
-    // عن تنبيهات المخزون المنخفض/المنتهي، عدل
-    // SectionNotificationService.isSectionNotificationsEnabled لل_section
-    // 'inventory' ليتحقق من inventory_notify_new أو inventoryAlertsEnabled.
-    //
-    // ⚠️ ملاحظة مفاتيح الإشعارات: هذه الصفحة تستخدم
-    // 'inventory_notify_new'، 'inventory_alert_out_of_stock'، و
-    // 'inventory_alert_low_stock'. البلوك في inventory_bloc.dart يستخدم
-    // 'inventory_notify_new' و 'inventory_notify_deleted' و
-    // 'inventory_notify_quantity_update'. SectionNotificationService يستخدم
-    // 'inventory_alert_out_of_stock' و 'inventory_alert_low_stock'. يجب
-    // تأمين توافق هذه المفاتيح عبر جميع الملفات عند أي تعديل مستقبلي.
+      // مفتاح 'inventoryAlertsEnabled' لا يُحفظ مباشرة في هذه الصفحة، بل يُحسب
+      // في SettingsService.getInventorySettings من
+      // (enableLowStockAlerts || enableExpiryAlerts). أي تغيير على هذين
+      // المفتاحين يغيّر إشعارات قسم المخزون بأكملها، بما فيها إشعارات
+      // "إضافة مادة جديدة" (inventory_notify_new)، لأن
+      // isSectionNotificationsEnabled('inventory') يتحقق من
+      // inventoryAlerts_enabled. إذا احتاج النظام فصل تنبيه المنتجات الجديدة
+      // عن تنبيهات المخزون المنخفض/المنتهي، عدل
+      // SectionNotificationService.isSectionNotificationsEnabled لل_section
+      // 'inventory' ليتحقق من inventory_notify_new أو inventoryAlertsEnabled.
+      //
+      // ⚠️ ملاحظة مفاتيح الإشعارات: هذه الصفحة تستخدم
+      // 'inventory_notify_new'، 'inventory_alert_out_of_stock'، و
+      // 'inventory_alert_low_stock'. البلوك في inventory_bloc.dart يستخدم
+      // 'inventory_notify_new' و 'inventory_notify_deleted' و
+      // 'inventory_notify_quantity_update'. SectionNotificationService يستخدم
+      // 'inventory_alert_out_of_stock' و 'inventory_alert_low_stock'. يجب
+      // تأمين توافق هذه المفاتيح عبر جميع الملفات عند أي تعديل مستقبلي.
 
       // حفظ تفضيلات إشعارات المخزون
       await SettingsService.setNotificationTypeEnabled(
@@ -242,7 +256,7 @@ class _InventorySettingsPageState extends State<InventorySettingsPage> {
         await SettingsService.saveUserNotificationSettings(uid, {
           'reminderDaysBefore': _reminderDaysBefore,
           'warningDays': _inventoryWarningDays,
-        });
+        }, rethrowOnError: true);
       }
 
       if (mounted) {
@@ -326,8 +340,10 @@ class _InventorySettingsPageState extends State<InventorySettingsPage> {
       floatingActionButton: _canManageSettings
           ? FloatingActionButton(
               heroTag: 'inventory_settings_save_fab',
-              onPressed: _saveSettings,
-              backgroundColor: AssyrianTheme.primaryGold,
+              onPressed: _settingsLoaded && !_isSaving ? _saveSettings : null,
+              backgroundColor: _settingsLoaded && !_isSaving
+                  ? AssyrianTheme.primaryGold
+                  : Colors.grey,
               foregroundColor: AssyrianTheme.deepBlue,
               child: Icon(Icons.save, size: 28.sp),
             )
@@ -896,7 +912,10 @@ class _InventorySettingsPageState extends State<InventorySettingsPage> {
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 2,
+            ),
             title: Text(
               title,
               style: TextStyle(

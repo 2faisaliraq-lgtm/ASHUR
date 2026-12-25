@@ -38,7 +38,7 @@ class CustomerNotificationService {
               as bool? ??
           true;
       if (!enabled || !sectionEnabled) continue;
-      await PushNotificationService.showLocalCustomerAlert(
+      final sent = await PushNotificationService.showLocalCustomerAlert(
         type: exceeded
             ? 'customer_alert_credit_limit'
             : 'customer_alert_high_debt',
@@ -52,6 +52,7 @@ class CustomerNotificationService {
           'cust_$exceeded',
         ),
       );
+      if (!sent) continue;
       shown[key] = DateTime.now().millisecondsSinceEpoch;
       changed = true;
     }
@@ -69,6 +70,9 @@ class CustomerNotificationService {
       'customers',
       'customer_notify_new',
     )) {
+      return;
+    }
+    if (await SectionNotificationSupport.isCurrentUserCreator(createdBy)) {
       return;
     }
     await PushNotificationService.showLocalCustomerAlert(
@@ -93,7 +97,9 @@ class CustomerNotificationService {
     )) {
       return;
     }
-    if (SectionNotificationSupport.isCurrentUserCreator(createdBy)) return;
+    if (await SectionNotificationSupport.isCurrentUserCreator(createdBy)) {
+      return;
+    }
     await PushNotificationService.showLocalCustomerAlert(
       type: 'customer_notify_zero_balance',
       title: '🎉 تصفير حساب عميل',
@@ -115,6 +121,9 @@ class CustomerNotificationService {
       'customers',
       'customer_notify_updated',
     )) {
+      return;
+    }
+    if (await SectionNotificationSupport.isCurrentUserCreator(createdBy)) {
       return;
     }
     await PushNotificationService.showLocalCustomerAlert(
@@ -211,6 +220,21 @@ class CustomerNotificationService {
       body:
           'تم تحديث بيانات العميل "${customer.name}" - رقم الهاتف: ${customer.phone}',
       type: 'customer_updated',
+      actorEmail: actorEmail,
+      data: {'customerId': customer.id, 'customer_id': customer.id},
+    );
+  }
+
+  static Future<void> notifyCustomerZeroBalanceOrg(
+    CustomerEntity customer, {
+    required String actorEmail,
+  }) async {
+    await _sendOrgNotification(
+      organizationEmail: customer.organizationEmail,
+      title: '🎉 تصفير حساب عميل',
+      body:
+          'تم تسديد كامل ديون العميل "${customer.name}" وأصبح رصيده ${customer.totalDebt.toStringAsFixed(0)} د.ع',
+      type: 'customer_zero_balance',
       actorEmail: actorEmail,
       data: {'customerId': customer.id, 'customer_id': customer.id},
     );

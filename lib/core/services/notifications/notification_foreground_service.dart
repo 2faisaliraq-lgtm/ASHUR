@@ -32,13 +32,33 @@ class NotificationForegroundService with WidgetsBindingObserver {
   static Future<void>? _inFlightCheck;
   static final NotificationForegroundService _observer =
       NotificationForegroundService();
+  static bool _observerRegistered = false;
   static const _checkCooldown = Duration(minutes: 15);
   static const _notificationCallablesUnavailableMessage =
       'OneSignal sending function is unavailable; deploy Firebase Functions before scheduling pushes.';
 
   static Future<void> initialize() async {
-    WidgetsBinding.instance.addObserver(_observer);
+    if (!_observerRegistered) {
+      WidgetsBinding.instance.addObserver(_observer);
+      FirebaseAuth.instance
+          .authStateChanges()
+          .listen(_handleAuthStateChange);
+      _observerRegistered = true;
+    }
     await _runChecks();
+  }
+
+  static void _handleAuthStateChange(User? user) {
+    if (user == null) {
+      _lastCheck = null;
+      return;
+    }
+    unawaited(() async {
+      final inFlight = _inFlightCheck;
+      if (inFlight != null) await inFlight;
+      _lastCheck = null;
+      await _runChecks(force: true);
+    }());
   }
 
   @override

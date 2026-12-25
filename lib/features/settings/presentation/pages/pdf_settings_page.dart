@@ -110,6 +110,7 @@ class _PdfSettingsPageState extends State<PdfSettingsPage> {
     if (_formKey.currentState != null && !_formKey.currentState!.validate()) {
       return;
     }
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل
     if (mounted) {
@@ -958,5 +959,3 @@ class _PdfSettingsPageState extends State<PdfSettingsPage> {
     super.dispose();
   }
 }
-
-

@@ -85,6 +85,14 @@ class DebtReminderService {
     String organizationName,
   ) async {
     try {
+      final messagingEnabled = await _notificationService
+          .isWhatsAppNotificationEnabled(organizationEmail);
+      final debtReminderEnabled = await _notificationService
+          .isNotificationTypeEnabled(organizationEmail, 'debtReminder');
+      if (!messagingEnabled || !debtReminderEnabled || customer.phone.isEmpty) {
+        return false;
+      }
+
       // جلب الفواتير المستحقة للعميل
       final invoicesSnapshot = await _firestore
           .collection('invoices')

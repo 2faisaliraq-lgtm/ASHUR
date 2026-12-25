@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ashur/core/services/notifications/sections/invoice_notification_service.dart';
 import 'package:ashur/core/services/notifications/sections/subscription_notification_service.dart';
+import 'package:ashur/core/services/notifications/notification_service.dart';
 import 'package:ashur/core/services/pdf/invoice_pdf_automation_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
@@ -765,7 +766,24 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
           // Firestore: إشعار Push + توليد وإرسال PDF)
           // مطابقةً لما كان يفعله InvoiceBloc بعد حفظ الفاتورة.
           if (createdInvoice != null) {
-            _notifySubscriptionInvoiceCreated(createdInvoice!);
+            _notifySubscriptionInvoiceCreated(
+              createdInvoice!,
+              customerMessageType: 'subscriptionCreated',
+            );
+          } else if (event.subscription.customerPhone?.isNotEmpty == true) {
+            unawaited(() async {
+              await NotificationService().sendSubscriptionNotification(
+                organizationEmail: event.subscription.organizationEmail,
+                customerPhone: event.subscription.customerPhone!,
+                customerName: event.subscription.customerName ?? 'عميلنا',
+                subscriptionName: event.subscription.name,
+                subscriptionType: event.subscription.type,
+                price: event.subscription.price,
+                startDate: event.subscription.startDate,
+                endDate: event.subscription.endDate,
+                duration: event.subscription.duration,
+              );
+            }());
           }
 
           await SubscriptionNotificationService.notifyNewSubscription(
@@ -1112,7 +1130,23 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
           // Firestore: إشعار Push + توليد وإرسال PDF)
           // مطابقةً لما كان يفعله InvoiceBloc بعد حفظ الفاتورة.
           if (createdInvoice != null) {
-            _notifySubscriptionInvoiceCreated(createdInvoice!);
+            _notifySubscriptionInvoiceCreated(
+              createdInvoice!,
+              customerMessageType: 'subscriptionRenewal',
+            );
+          } else if (subscription.customerPhone?.isNotEmpty == true) {
+            unawaited(() async {
+              await NotificationService().sendSubscriptionRenewalNotification(
+                organizationEmail: subscription.organizationEmail,
+                customerPhone: subscription.customerPhone!,
+                customerName: subscription.customerName ?? 'عميلنا',
+                subscriptionName: subscription.name,
+                subscriptionType: subscription.type,
+                startDate: subscription.startDate,
+                newEndDate: subscription.endDate,
+                price: subscription.price,
+              );
+            }());
           }
 
           await SubscriptionNotificationService.notifyRenewedSubscription(
@@ -1606,7 +1640,10 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
   /// توليد PDF فلا يمكن وضعها داخل المعاملة).
   /// مطابقةً لما كان يفعله InvoiceBloc._onAddInvoice
   /// بعد حفظ الفاتورة: إشعار تنظيمي + توليد وإرسال PDF.
-  void _notifySubscriptionInvoiceCreated(InvoiceEntity invoice) {
+  void _notifySubscriptionInvoiceCreated(
+    InvoiceEntity invoice, {
+    required String customerMessageType,
+  }) {
     // إرسال إشعار تنظيمي لبقية المستخدمين في نفس المؤسسة
     final actorEmail = invoice.createdBy;
 
@@ -1631,6 +1668,7 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
           pdfAutomationService.generateAndSendInvoicePdf(
             invoice: invoice,
             organizationEmail: invoice.organizationEmail,
+            customerMessageType: customerMessageType,
           ),
         );
       } on Exception catch (_) {

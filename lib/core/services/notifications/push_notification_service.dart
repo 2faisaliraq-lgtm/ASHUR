@@ -57,7 +57,8 @@ class PushNotificationService {
       type.startsWith('inventory') ||
       type.startsWith('rental') ||
       type.startsWith('maintenance') ||
-      type.startsWith('expense');
+      type.startsWith('expense') ||
+      type.startsWith('user');
 
   static Future<void> _processPendingNotificationClicks() async {
     if (_handlingNotificationClick ||
@@ -99,7 +100,12 @@ class PushNotificationService {
   }
 
   static Future<void> unregisterCurrentUserToken() async {
-    // Device subscriptions are maintained by the OneSignal SDK.
+    await OneSignalNotificationService.unregisterCurrentDevice();
+  }
+
+  static Future<void>
+  restoreCurrentUserNotificationsAfterSignOutFailure() async {
+    await OneSignalNotificationService.restoreCurrentUserAfterSignOutFailure();
   }
 
   static Future<bool> sendOneSignalToCurrentDevice({
@@ -189,6 +195,15 @@ class PushNotificationService {
         !(userSettings['enablePushNotifications'] as bool? ?? false)) {
       return false;
     }
+    final categoryMasterKey = switch (section) {
+      'customers' => 'enableCustomerEventNotifications',
+      'users' => 'enableUserEventNotifications',
+      _ => null,
+    };
+    if (categoryMasterKey != null &&
+        !(userSettings[categoryMasterKey] as bool? ?? true)) {
+      return false;
+    }
     final typeKey = OneSignalNotificationService.notificationKeyForType(type);
     if (!(userSettings[typeKey] as bool? ?? false)) return false;
 
@@ -264,7 +279,6 @@ class PushNotificationService {
       actorEmail: actorEmail,
       data: data,
       currentUserId: uid ?? await _effectiveNotificationUid(null),
-      respectUserSettings: true,
     );
   }
 
@@ -401,7 +415,7 @@ class PushNotificationService {
     return sent;
   }
 
-  static Future<void> showLocalInventoryAlert({
+  static Future<bool> showLocalInventoryAlert({
     required String title,
     required String message,
     String type = 'inventory_notify_new',
@@ -410,9 +424,9 @@ class PushNotificationService {
     String? uid,
   }) async {
     if (!await _isOneSignalAlertEnabled('inventory', type: type, uid: uid)) {
-      return;
+      return false;
     }
-    await sendOneSignalToCurrentDevice(
+    return sendOneSignalToCurrentDevice(
       title: title,
       message: message,
       type: type,
@@ -421,7 +435,7 @@ class PushNotificationService {
     );
   }
 
-  static Future<void> showLocalMaintenanceAlert({
+  static Future<bool> showLocalMaintenanceAlert({
     required String title,
     required String message,
     String type = 'maintenance_notify_new',
@@ -430,9 +444,9 @@ class PushNotificationService {
     String? uid,
   }) async {
     if (!await _isOneSignalAlertEnabled('maintenance', type: type, uid: uid)) {
-      return;
+      return false;
     }
-    await sendOneSignalToCurrentDevice(
+    return sendOneSignalToCurrentDevice(
       title: title,
       message: message,
       type: type,
@@ -441,7 +455,7 @@ class PushNotificationService {
     );
   }
 
-  static Future<void> showLocalRentalAlert({
+  static Future<bool> showLocalRentalAlert({
     required String title,
     required String message,
     String type = 'rental_notify_new',
@@ -450,9 +464,9 @@ class PushNotificationService {
     String? uid,
   }) async {
     if (!await _isOneSignalAlertEnabled('rentals', type: type, uid: uid)) {
-      return;
+      return false;
     }
-    await sendOneSignalToCurrentDevice(
+    return sendOneSignalToCurrentDevice(
       title: title,
       message: message,
       type: type,
@@ -461,15 +475,15 @@ class PushNotificationService {
     );
   }
 
-  static Future<void> showLocalInvoiceAlert({
+  static Future<bool> showLocalInvoiceAlert({
     required String title,
     required String message,
     String type = 'invoice_notify_new',
     int? notificationId,
     String? payload,
   }) async {
-    if (!await _isOneSignalAlertEnabled('invoices', type: type)) return;
-    await sendOneSignalToCurrentDevice(
+    if (!await _isOneSignalAlertEnabled('invoices', type: type)) return false;
+    return sendOneSignalToCurrentDevice(
       title: title,
       message: message,
       type: type,
@@ -477,7 +491,7 @@ class PushNotificationService {
     );
   }
 
-  static Future<void> showLocalExpenseAlert({
+  static Future<bool> showLocalExpenseAlert({
     required String title,
     required String message,
     String type = 'expenses_notify_new',
@@ -486,9 +500,9 @@ class PushNotificationService {
     String? uid,
   }) async {
     if (!await _isOneSignalAlertEnabled('expenses', type: type, uid: uid)) {
-      return;
+      return false;
     }
-    await sendOneSignalToCurrentDevice(
+    return sendOneSignalToCurrentDevice(
       title: title,
       message: message,
       type: type,
@@ -497,7 +511,7 @@ class PushNotificationService {
     );
   }
 
-  static Future<void> showLocalCustomerAlert({
+  static Future<bool> showLocalCustomerAlert({
     required String title,
     required String message,
     String type = 'customer_notify_new',
@@ -506,9 +520,9 @@ class PushNotificationService {
     String? uid,
   }) async {
     if (!await _isOneSignalAlertEnabled('customers', type: type, uid: uid)) {
-      return;
+      return false;
     }
-    await sendOneSignalToCurrentDevice(
+    return sendOneSignalToCurrentDevice(
       title: title,
       message: message,
       type: type,
@@ -517,38 +531,48 @@ class PushNotificationService {
     );
   }
 
-  static Future<void> cancelScheduledSubscriptionAlert(
+  static Future<bool> cancelScheduledSubscriptionAlert(
     int notificationId,
   ) async {
     final switchedUser = await SessionService.getSwitchedUser();
     final switchedUid = switchedUser?['id']?.toString();
-    final effectiveUid = switchedUid?.isNotEmpty == true
-        ? switchedUid!
-        : FirebaseAuth.instance.currentUser?.uid;
-    final key = '${_scheduledOneSignalIdsKey}_${effectiveUid ?? 'default'}';
-    final entries = List<String>.from(
-      SettingsService.getStringList(key) ?? const [],
-    );
-    final matching = entries
-        .where((entry) => entry.startsWith('$notificationId:'))
-        .toList();
-    for (final entry in matching) {
-      final messageId = entry.substring(notificationId.toString().length + 1);
-      try {
-        await OneSignalNotificationService.cancelScheduledNotification(
-          messageId,
-        );
-      } on Exception catch (_) {
-        // إلغاء الإشعار المجدول لا يوقف تحديث القائمة.
+    final authenticatedUid = FirebaseAuth.instance.currentUser?.uid;
+    final candidateUids = <String>{
+      if (switchedUid?.isNotEmpty == true) switchedUid!,
+      if (authenticatedUid?.isNotEmpty == true) authenticatedUid!,
+    };
+    var allCanceled = true;
+    for (final uid in candidateUids) {
+      final key = '${_scheduledOneSignalIdsKey}_$uid';
+      final entries = List<String>.from(
+        SettingsService.getStringList(key) ?? const [],
+      );
+      final matching = entries
+          .where((entry) => entry.startsWith('$notificationId:'))
+          .toList();
+      for (final entry in matching) {
+        final messageId = entry.substring(notificationId.toString().length + 1);
+        final canceled =
+            await OneSignalNotificationService.cancelScheduledNotification(
+              messageId,
+              uid: uid,
+            );
+        if (canceled) {
+          entries.remove(entry);
+        } else {
+          allCanceled = false;
+        }
       }
-      entries.remove(entry);
+      if (matching.isNotEmpty) {
+        await SettingsService.setStringList(key, entries);
+      }
     }
-    await SettingsService.setStringList(key, entries);
+    return allCanceled;
   }
 
   static Future<List<int>> pendingLocalNotificationIds() async => const <int>[];
 
-  static Future<void> enqueueNotification({
+  static Future<bool> enqueueNotification({
     required String title,
     required String body,
     required String type,
@@ -557,14 +581,14 @@ class PushNotificationService {
     String? uid,
   }) async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    if (user == null) return false;
     final emailService = EmailNormalizationService();
     final switchedUser = await SessionService.getSwitchedUser();
     final switchedUid = switchedUser?['id']?.toString();
     final effectiveUid =
         uid ?? (switchedUid?.isNotEmpty == true ? switchedUid! : user.uid);
     final effectiveEmail = user.email;
-    if (effectiveEmail == null || effectiveEmail.isEmpty) return;
+    if (effectiveEmail == null || effectiveEmail.isEmpty) return false;
     final normalizedEmail = emailService.normalize(effectiveEmail);
     final notificationData = <String, String>{
       for (final entry in (data ?? const <String, String>{}).entries)
@@ -586,12 +610,12 @@ class PushNotificationService {
           !(notificationSettings['enablePushNotifications'] as bool? ??
               false) ||
           !(notificationSettings[typeKey] as bool? ?? false)) {
-        return;
+        return false;
       }
       final globalSettings = await SettingsService.getNotificationSettings();
       if (!(globalSettings['enableNotifications'] as bool? ?? false) ||
           !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
-        return;
+        return false;
       }
     }
 
@@ -600,7 +624,7 @@ class PushNotificationService {
     // organization callable does not accept these alert preference keys.
     if (type == 'subscription_alert_expired' ||
         type == 'subscription_alert_expiring_soon') {
-      await sendOneSignalToCurrentDevice(
+      return sendOneSignalToCurrentDevice(
         title: title,
         message: body,
         type: type,
@@ -609,21 +633,25 @@ class PushNotificationService {
         uid: effectiveUid,
         organizationEmail: normalizedEmail,
       );
-      return;
     }
 
     // Deliver via the authenticated server callable. The old Firestore queue
     // had no deployed worker, so these reminders stayed pending indefinitely.
-    await OneSignalNotificationService.sendOrganizationNotification(
-      organizationEmail: normalizedEmail,
-      title: title,
-      body: body,
-      type: type,
-      actorEmail: effectiveEmail,
-      data: notificationData,
-      currentUserId: effectiveUid,
-      scheduledDate: scheduledAt.isAfter(DateTime.now()) ? scheduledAt : null,
-    );
+    final result =
+        await OneSignalNotificationService.sendOrganizationNotification(
+          organizationEmail: normalizedEmail,
+          title: title,
+          body: body,
+          type: type,
+          actorEmail: effectiveEmail,
+          data: notificationData,
+          currentUserId: effectiveUid,
+          scheduledDate: scheduledAt.isAfter(DateTime.now())
+              ? scheduledAt
+              : null,
+        );
+    final sent = result['sent'];
+    return sent is num && sent > 0;
   }
 
   static Future<String> _getCurrentDeviceId() async {

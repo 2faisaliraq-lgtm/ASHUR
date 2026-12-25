@@ -12,7 +12,6 @@ class NotificationDeliveryService {
     String? deviceId,
     String? currentUserId,
     Map<String, String>? data,
-    bool respectUserSettings = true,
   }) async {
     final delivery =
         await OneSignalNotificationService.sendOrganizationNotification(
@@ -22,7 +21,6 @@ class NotificationDeliveryService {
           type: type,
           actorEmail: actorEmail,
           data: data,
-          respectUserSettings: respectUserSettings,
           currentUserId: currentUserId,
         );
     final sent = delivery['sent'] is num

@@ -44,7 +44,7 @@ class MaintenanceNotificationService {
           true;
       if (!enabled || !sectionEnabled) continue;
 
-      await PushNotificationService.showLocalMaintenanceAlert(
+      final sent = await PushNotificationService.showLocalMaintenanceAlert(
         type: overdue
             ? 'maintenance_alert_overdue'
             : 'maintenance_alert_urgent',
@@ -58,6 +58,7 @@ class MaintenanceNotificationService {
           'maint_$overdue',
         ),
       );
+      if (!sent) continue;
       shown[key] = DateTime.now().millisecondsSinceEpoch;
       changed = true;
     }

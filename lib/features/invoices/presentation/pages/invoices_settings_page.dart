@@ -26,10 +26,12 @@ class _InvoicesSettingsPageState extends State<InvoicesSettingsPage> {
   final FormattingService _formattingService =
       GetIt.instance<FormattingService>();
   bool _isSaving = false;
+  bool _settingsLoaded = false;
 
   //✅ تم الإصلاح: TextEditingController مخزّن على مستوى State بدلاً من إنشائه داخل build
   // لتجنب فقدان حالة الحقل والنص المكتوب من المستخدم عند كل إعادة بناء.
-  final TextEditingController _invoicePrefixController = TextEditingController();
+  final TextEditingController _invoicePrefixController =
+      TextEditingController();
 
   // إعدادات الفواتير العامة
   bool _enableAutoNumbering = true;
@@ -85,8 +87,11 @@ class _InvoicesSettingsPageState extends State<InvoicesSettingsPage> {
   }
 
   Future<void> _loadSettings() async {
+    if (mounted) setState(() => _settingsLoaded = false);
     try {
-      final settings = await SettingsService.getInvoiceSettings();
+      final settings = await SettingsService.getInvoiceSettings(
+        rethrowOnError: true,
+      );
       _invoicePrefix = settings['invoicePrefix'] ?? 'INV';
       // ✅ تم الإصلاح: تهيئة الـ Controller بالقيمة المحمولة بدلاً من إنشاء جديد في كل build
       _invoicePrefixController.text = _invoicePrefix;
@@ -125,35 +130,44 @@ class _InvoicesSettingsPageState extends State<InvoicesSettingsPage> {
 
       // تحميل إعدادات إشعارات الفواتير من إعدادات المستخدم الشخصية (معطلة افتراضياً: false)
       final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        final userSettings = await SettingsService.getUserNotificationSettings(uid);
-        if (mounted) {
-          setState(() {
-            _notifyNewInvoice = userSettings['invoice_notify_new'] as bool? ?? false;
-            _notifyPaidInvoice = userSettings['invoice_notify_paid'] as bool? ?? false;
-            _notifyUpdatedInvoice = userSettings['invoice_notify_updated'] as bool? ?? false;
-            _alertOverdueInvoice = userSettings['invoice_alert_overdue'] as bool? ?? false;
-            _alertUnpaidInvoice = userSettings['invoice_alert_unpaid'] as bool? ?? false;
+      if (uid == null) throw Exception('يجب تسجيل الدخول لتحميل التفضيلات');
+      final userSettings = await SettingsService.getUserNotificationSettings(
+        uid,
+        rethrowOnError: true,
+      );
+      if (mounted) {
+        setState(() {
+          _notifyNewInvoice =
+              userSettings['invoice_notify_new'] as bool? ?? false;
+          _notifyPaidInvoice =
+              userSettings['invoice_notify_paid'] as bool? ?? false;
+          _notifyUpdatedInvoice =
+              userSettings['invoice_notify_updated'] as bool? ?? false;
+          _alertOverdueInvoice =
+              userSettings['invoice_alert_overdue'] as bool? ?? false;
+          _alertUnpaidInvoice =
+              userSettings['invoice_alert_unpaid'] as bool? ?? false;
 
-            // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
-            final personalReminderDays =
-                userSettings['reminderDaysBefore'] as int?;
-            if (personalReminderDays != null) {
-              _reminderDaysBefore = personalReminderDays;
-            }
+          // ✅ قراءة reminderDaysBefore من الإعدادات الشخصية إذا كانت موجودة
+          final personalReminderDays =
+              userSettings['reminderDaysBefore'] as int?;
+          if (personalReminderDays != null) {
+            _reminderDaysBefore = personalReminderDays;
+          }
 
-            // ✅ قراءة warningDays من الإعدادات الشخصية إذا كانت موجودة
-            final personalWarningDays = userSettings['warningDays'] as List<dynamic>?;
-            if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
-              _invoiceWarningDays =
-                  personalWarningDays
-                      .map((day) => int.tryParse(day.toString()) ?? 1)
-                      .toList()
-                    ..sort();
-            }
-          });
-        }
+          // ✅ قراءة warningDays من الإعدادات الشخصية إذا كانت موجودة
+          final personalWarningDays =
+              userSettings['warningDays'] as List<dynamic>?;
+          if (personalWarningDays != null && personalWarningDays.isNotEmpty) {
+            _invoiceWarningDays =
+                personalWarningDays
+                    .map((day) => int.tryParse(day.toString()) ?? 1)
+                    .toList()
+                  ..sort();
+          }
+        });
       }
+      if (mounted) setState(() => _settingsLoaded = true);
     } on Exception catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -167,7 +181,8 @@ class _InvoicesSettingsPageState extends State<InvoicesSettingsPage> {
   }
 
   Future<void> _saveSettings() async {
-    if (_isSaving) return;
+    if (_isSaving || !_settingsLoaded) return;
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -241,7 +256,7 @@ class _InvoicesSettingsPageState extends State<InvoicesSettingsPage> {
         await SettingsService.saveUserNotificationSettings(uid, {
           'reminderDaysBefore': _reminderDaysBefore,
           'warningDays': _invoiceWarningDays,
-        });
+        }, rethrowOnError: true);
       }
 
       if (mounted) {
@@ -349,8 +364,10 @@ class _InvoicesSettingsPageState extends State<InvoicesSettingsPage> {
       body: _buildSettingsContent(context),
       floatingActionButton: FloatingActionButton(
         heroTag: 'invoices_settings_save_fab',
-        onPressed: _saveSettings,
-        backgroundColor: AssyrianTheme.primaryGold,
+        onPressed: _settingsLoaded && !_isSaving ? _saveSettings : null,
+        backgroundColor: _settingsLoaded && !_isSaving
+            ? AssyrianTheme.primaryGold
+            : Colors.grey,
         foregroundColor: AssyrianTheme.deepBlue,
         child: Icon(Icons.save, size: 28.sp),
       ),
@@ -1156,7 +1173,10 @@ class _InvoicesSettingsPageState extends State<InvoicesSettingsPage> {
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           child: SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 2,
+            ),
             title: Text(
               title,
               style: TextStyle(

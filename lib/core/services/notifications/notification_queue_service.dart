@@ -64,6 +64,7 @@ class NotificationQueueService {
       'actorEmail': actorEmail,
       'createdAt': now,
       'receiversCount': 0,
+      'deliveryStatus': 'sent',
       'data': data ?? {},
     });
 

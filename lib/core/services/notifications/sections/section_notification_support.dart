@@ -19,10 +19,25 @@ class SectionNotificationSupport {
     return hash;
   }
 
-  static bool isCurrentUserCreator(String? createdBy) {
+  static Future<bool> isCurrentUserCreator(String? createdBy) async {
     if (createdBy == null || createdBy.isEmpty) return false;
+    final switchedUser = await SessionService.getSwitchedUser();
+    final switchedUserId = switchedUser?['id']?.toString();
     final currentUser = FirebaseAuth.instance.currentUser;
-    return currentUser != null && currentUser.uid == createdBy;
+    final String? effectiveUserId;
+    final String? effectiveUserEmail;
+    if (switchedUserId?.isNotEmpty == true) {
+      effectiveUserId = switchedUserId;
+      effectiveUserEmail = switchedUser?['email']?.toString();
+    } else {
+      effectiveUserId = currentUser?.uid;
+      effectiveUserEmail = currentUser?.email;
+    }
+    return createdBy == effectiveUserId ||
+        (switchedUserId?.isNotEmpty == true && createdBy == currentUser?.uid) ||
+        (effectiveUserEmail?.isNotEmpty == true &&
+            createdBy.trim().toLowerCase() ==
+                effectiveUserEmail!.trim().toLowerCase());
   }
 
   static String formatDate(DateTime date) {
@@ -135,6 +150,11 @@ class SectionNotificationSupport {
           !(userSettings['enablePushNotifications'] as bool? ?? false)) {
         return false;
       }
+      final categoryMasterKey = _personalCategoryMasterKey(sectionKey);
+      if (categoryMasterKey != null &&
+          !(userSettings[categoryMasterKey] as bool? ?? true)) {
+        return false;
+      }
     }
     if (!await _isOrganizationPushEnabled()) return false;
     final lastShown = shown[notificationKey];
@@ -177,6 +197,12 @@ class SectionNotificationSupport {
             !(userSettings['enablePushNotifications'] as bool? ?? false))) {
       return false;
     }
+    final categoryMasterKey = _personalCategoryMasterKey(sectionKey);
+    if (checkUserMaster &&
+        categoryMasterKey != null &&
+        !(userSettings[categoryMasterKey] as bool? ?? true)) {
+      return false;
+    }
     final aliases = await SettingsService.notificationKeyAliases();
     final mappedType = aliases[notificationType] ?? notificationType;
     if (!(userSettings[mappedType] as bool? ?? false)) return false;
@@ -198,6 +224,11 @@ class SectionNotificationSupport {
             !(userSettings['enablePushNotifications'] as bool? ?? false)) {
           return false;
         }
+        final categoryMasterKey = _personalCategoryMasterKey(sectionKey);
+        if (categoryMasterKey != null &&
+            !(userSettings[categoryMasterKey] as bool? ?? true)) {
+          return false;
+        }
       }
       final settings = switch (sectionKey) {
         'invoices' => await SettingsService.getInvoiceSettings(),
@@ -207,6 +238,7 @@ class SectionNotificationSupport {
         'rentals' => await SettingsService.getRentalSettings(),
         'expenses' => await SettingsService.getExpensesSettings(),
         'subscriptions' => await SettingsService.getSubscriptionSettings(),
+        'users' => await SettingsService.getUsersModuleSettings(),
         _ => <String, dynamic>{},
       };
       final enabledKey = switch (sectionKey) {
@@ -217,13 +249,21 @@ class SectionNotificationSupport {
         'rentals' => 'rentalAlertsEnabled',
         'expenses' => 'expensesAlertsEnabled',
         'subscriptions' => 'subscriptionAlertsEnabled',
+        'users' => 'enableUserNotifications',
         _ => '',
       };
-      return settings[enabledKey] as bool? ?? false;
+      return settings[enabledKey] as bool? ?? (sectionKey == 'users');
     } on Exception {
       return false;
     }
   }
+
+  static String? _personalCategoryMasterKey(String sectionKey) =>
+      switch (sectionKey) {
+        'customers' => 'enableCustomerEventNotifications',
+        'users' => 'enableUserEventNotifications',
+        _ => null,
+      };
 
   static Future<bool> _isOrganizationPushEnabled() async {
     final settings = await SettingsService.getNotificationSettings();

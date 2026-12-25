@@ -139,6 +139,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _saveSettings() async {
     if (_isSaving) return;
+    setState(() => _isSaving = true);
 
     // عرض نافذة التحميل فوراً
     if (mounted) {
@@ -747,7 +748,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 'الخدمة المستخدمة للتخزين السحابي',
                 _cloudProvider,
                 ['جوجل درايف', 'دروب بوكس', 'ون درايف', 'AWS S3'],
-                ['جوجل درايف', 'دروب بوكس', 'ون درايف', 'خدمة أمازون السحابية (S3)'],
+                [
+                  'جوجل درايف',
+                  'دروب بوكس',
+                  'ون درايف',
+                  'خدمة أمازون السحابية (S3)',
+                ],
                 (value) => setState(() => _cloudProvider = value!),
                 Icons.cloud,
               ),
@@ -845,22 +851,25 @@ class _SettingsPageState extends State<SettingsPage> {
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         child: SwitchListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-        title: Text(
-          title,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 13.sp,
-            color: AssyrianTheme.deepBlue,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 2,
           ),
-        ),
-        subtitle: Text(
-          subtitle,
-          style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
-        ),
-        value: value,
-        onChanged: onChanged,
-        activeThumbColor: AssyrianTheme.primaryGold,
+          title: Text(
+            title,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13.sp,
+              color: AssyrianTheme.deepBlue,
+            ),
+          ),
+          subtitle: Text(
+            subtitle,
+            style: TextStyle(fontSize: 11.sp, color: Colors.grey[600]),
+          ),
+          value: value,
+          onChanged: onChanged,
+          activeThumbColor: AssyrianTheme.primaryGold,
           activeTrackColor: AssyrianTheme.primaryGold.withValues(alpha: 0.3),
           secondary: Icon(icon, color: AssyrianTheme.deepBlue, size: 20.sp),
         ),
@@ -1138,7 +1147,4 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
   }
-
 }
-
-

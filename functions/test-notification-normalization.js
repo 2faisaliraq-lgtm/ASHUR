@@ -418,3 +418,4 @@ const activeOnlyRecipients = getRecipientPlayerIds([
   { id: "inactive", data: { oneSignalPlayerId: "inactive-device", isActive: false } },
 ], new Set());
 assert.deepStrictEqual([...activeOnlyRecipients], ["active-device"]);
+

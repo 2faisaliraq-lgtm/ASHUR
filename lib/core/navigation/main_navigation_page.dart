@@ -176,14 +176,9 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
             }
           });
         } else if (state is AuthError) {
-          // خطأ في المصادقة - العودة لشاشة تسجيل الدخول
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              Navigator.of(
-                context,
-              ).pushNamedAndRemoveUntil('/', (route) => false);
-            }
-          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(state.message)),
+          );
         }
       },
       child: _buildMainContent(),

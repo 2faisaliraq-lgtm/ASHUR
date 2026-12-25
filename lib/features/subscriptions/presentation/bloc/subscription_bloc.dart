@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:ashur/core/services/notifications/sections/invoice_notification_service.dart';
 import 'package:ashur/core/services/notifications/sections/subscription_notification_service.dart';
 import 'package:ashur/core/services/notifications/notification_service.dart';
 import 'package:ashur/core/services/pdf/invoice_pdf_automation_service.dart';
@@ -762,11 +761,10 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
           emit(SubscriptionError(failure.message));
         },
         (success) async {
-          // الآثار الجانبية للفاتورة (غير ذرية — خارج
-          // Firestore: إشعار Push + توليد وإرسال PDF)
-          // مطابقةً لما كان يفعله InvoiceBloc بعد حفظ الفاتورة.
+          // إرسال PDF للفاتورة خارج المعاملة؛ إشعار Push يُرسل من
+          // مشغّل Firestore عند حفظ مستند الفاتورة.
           if (createdInvoice != null) {
-            _notifySubscriptionInvoiceCreated(
+            _sendSubscriptionInvoicePdf(
               createdInvoice!,
               customerMessageType: 'subscriptionCreated',
             );
@@ -790,21 +788,6 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
             event.subscription,
             actorUid: event.subscription.createdBy,
           );
-
-          // إرسال إشعار تنظيمي بإنشاء اشتراك جديد
-          final subscriptionActorEmail = event.subscription.createdBy;
-          if (subscriptionActorEmail.isNotEmpty) {
-            unawaited(() async {
-              try {
-                await SubscriptionNotificationService.notifySubscriptionCreated(
-                  event.subscription,
-                  actorEmail: subscriptionActorEmail,
-                );
-              } on Exception catch (_) {
-                // فشل الإشعار لا يمنع إنشاء الاشتراك.
-              }
-            }());
-          }
 
           emit(const SubscriptionOperationSuccess('تم إنشاء الاشتراك بنجاح'));
         },
@@ -1126,11 +1109,10 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
             subscription.id,
           );
 
-          // الآثار الجانبية للفاتورة (غير ذرية — خارج
-          // Firestore: إشعار Push + توليد وإرسال PDF)
-          // مطابقةً لما كان يفعله InvoiceBloc بعد حفظ الفاتورة.
+          // إرسال PDF للفاتورة خارج المعاملة؛ إشعار Push يُرسل من
+          // مشغّل Firestore عند حفظ مستند الفاتورة.
           if (createdInvoice != null) {
-            _notifySubscriptionInvoiceCreated(
+            _sendSubscriptionInvoicePdf(
               createdInvoice!,
               customerMessageType: 'subscriptionRenewal',
             );
@@ -1153,22 +1135,6 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
             subscription,
             actorUid: FirebaseAuth.instance.currentUser?.uid,
           );
-
-          // إرسال إشعار تنظيمي بتجديد الاشتراك
-          final renewActorEmail =
-              FirebaseAuth.instance.currentUser?.email ?? '';
-          if (renewActorEmail.isNotEmpty) {
-            unawaited(() async {
-              try {
-                await SubscriptionNotificationService.notifySubscriptionRenewed(
-                  subscription,
-                  actorEmail: renewActorEmail,
-                );
-              } on Exception catch (_) {
-                // فشل الإشعار لا يمنع تجديد الاشتراك.
-              }
-            }());
-          }
 
           emit(const SubscriptionOperationSuccess('تم تجديد الاشتراك بنجاح'));
         },
@@ -1635,31 +1601,11 @@ class SubscriptionBloc extends Bloc<SubscriptionEvent, SubscriptionState> {
     );
   }
 
-  /// الآثار الجانبية لإنشاء فاتورة الاشتراك (غير ذرية —
-  /// تتطلب عمليات خارج Firestore مثل إشعارات Push و
-  /// توليد PDF فلا يمكن وضعها داخل المعاملة).
-  /// مطابقةً لما كان يفعله InvoiceBloc._onAddInvoice
-  /// بعد حفظ الفاتورة: إشعار تنظيمي + توليد وإرسال PDF.
-  void _notifySubscriptionInvoiceCreated(
+  /// توليد وإرسال PDF بعد إنشاء فاتورة الاشتراك.
+  void _sendSubscriptionInvoicePdf(
     InvoiceEntity invoice, {
     required String customerMessageType,
   }) {
-    // إرسال إشعار تنظيمي لبقية المستخدمين في نفس المؤسسة
-    final actorEmail = invoice.createdBy;
-
-    if (actorEmail.isNotEmpty) {
-      unawaited(() async {
-        try {
-          await InvoiceNotificationService.notifyInvoiceCreated(
-            invoice,
-            actorEmail: actorEmail,
-          );
-        } on Exception catch (_) {
-          // فشل الإشعار لا يمنع إنشاء الفاتورة.
-        }
-      }());
-    }
-
     // توليد وإرسال PDF تلقائياً للفاتورة
     if (invoice.customerPhone.isNotEmpty) {
       try {

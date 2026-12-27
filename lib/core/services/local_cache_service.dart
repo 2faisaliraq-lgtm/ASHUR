@@ -9,6 +9,11 @@ class LocalCacheService {
 
   static final LocalCacheService _instance = LocalCacheService._internal();
 
+  static const String _cachePrefix = 'ashur_cache_';
+
+  String _prefKey(String key) =>
+      key.startsWith(_cachePrefix) ? key : '$_cachePrefix$key';
+
   SharedPreferences? _prefs;
 
   /// تهيئة الخدمة
@@ -26,23 +31,31 @@ class LocalCacheService {
       'expiry': expiry?.inMilliseconds,
     };
 
-    return _prefs!.setString(key, jsonEncode(cacheData));
+    return _prefs!.setString(_prefKey(key), jsonEncode(cacheData));
   }
 
   /// استرجاع البيانات من التخزين المؤقت
   Future<T?> getCache<T>(String key) async {
     await init();
 
-    final cacheString = _prefs!.getString(key);
+    final cacheString = _prefs!.getString(_prefKey(key));
     if (cacheString == null) return null;
 
     try {
-      final cacheData = jsonDecode(cacheString) as Map<String, dynamic>;
-      final timestamp = cacheData['timestamp'] as int;
-      final expiry = cacheData['expiry'] as int?;
+      final decoded = jsonDecode(cacheString);
+      if (decoded is! Map<String, dynamic>) {
+        await removeCache(key);
+        return null;
+      }
+      final timestamp = decoded['timestamp'];
+      final expiry = decoded['expiry'];
+      if (timestamp is! int) {
+        await removeCache(key);
+        return null;
+      }
 
       // التحقق من انتهاء الصلاحية
-      if (expiry != null) {
+      if (expiry is int) {
         final expiryTime = DateTime.fromMillisecondsSinceEpoch(
           timestamp + expiry,
         );
@@ -52,8 +65,9 @@ class LocalCacheService {
         }
       }
 
-      return cacheData['data'] as T;
-    } on Exception catch (_) {
+      final value = decoded['data'];
+      return value is T ? value : null;
+    } on Object catch (_) {
       // إزالة البيانات التالفة
       await removeCache(key);
       return null;
@@ -63,25 +77,32 @@ class LocalCacheService {
   /// إزالة البيانات من التخزين المؤقت
   Future<bool> removeCache(String key) async {
     await init();
-    return _prefs!.remove(key);
+    return _prefs!.remove(_prefKey(key));
   }
 
-  /// مسح جميع البيانات المؤقتة
+  /// مسح جميع البيانات المؤقتة الخاصة بالتطبيق فقط
   Future<bool> clearCache() async {
     await init();
-    return _prefs!.clear();
+    final keys = _prefs!
+        .getKeys()
+        .where((k) => k.startsWith(_cachePrefix))
+        .toList();
+    for (final key in keys) {
+      await _prefs!.remove(key);
+    }
+    return true;
   }
 
   /// التحقق من وجود البيانات في التخزين المؤقت
   Future<bool> hasCache(String key) async {
     await init();
-    return _prefs!.containsKey(key);
+    return _prefs!.containsKey(_prefKey(key));
   }
 
   /// الحصول على جميع مفاتيح التخزين المؤقت
   Future<Set<String>> getAllKeys() async {
     await init();
-    return _prefs!.getKeys();
+    return _prefs!.getKeys().where((k) => k.startsWith(_cachePrefix)).toSet();
   }
 
   /// مسح البيانات المنتهية الصلاحية
@@ -96,21 +117,25 @@ class LocalCacheService {
       if (cacheString == null) continue;
 
       try {
-        final cacheData = jsonDecode(cacheString) as Map<String, dynamic>;
-        final timestamp = cacheData['timestamp'] as int;
-        final expiry = cacheData['expiry'] as int?;
+        final decoded = jsonDecode(cacheString);
+        if (decoded is! Map<String, dynamic>) {
+          await _prefs!.remove(key);
+          continue;
+        }
+        final timestamp = decoded['timestamp'];
+        final expiry = decoded['expiry'];
 
-        if (expiry != null) {
+        if (timestamp is int && expiry is int) {
           final expiryTime = DateTime.fromMillisecondsSinceEpoch(
             timestamp + expiry,
           );
           if (now.isAfter(expiryTime)) {
-            await removeCache(key);
+            await _prefs!.remove(key);
           }
         }
-      } on Exception catch (_) {
+      } on Object catch (_) {
         // إزالة البيانات التالفة
-        await removeCache(key);
+        await _prefs!.remove(key);
       }
     }
   }

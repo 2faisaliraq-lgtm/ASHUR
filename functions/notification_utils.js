@@ -26,12 +26,12 @@ function normalizeOrganizationEmail(email) {
 
 function playerIdsFor(userData) {
   const ids = new Set();
-  const legacyId = userData.oneSignalPlayerId;
+  const legacyId = userData.fcmToken;
   if (typeof legacyId === "string" && legacyId.trim()) ids.add(legacyId.trim());
-  if (Array.isArray(userData.oneSignalPlayerIds)) {
-    for (const playerId of userData.oneSignalPlayerIds) {
-      if (typeof playerId === "string" && playerId.trim()) {
-        ids.add(playerId.trim());
+  if (Array.isArray(userData.fcmTokens)) {
+    for (const token of userData.fcmTokens) {
+      if (typeof token === "string" && token.trim()) {
+        ids.add(token.trim());
       }
     }
   }

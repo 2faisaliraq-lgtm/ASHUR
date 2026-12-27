@@ -182,6 +182,32 @@ class ErrorHandler {
       return 'خطأ في الاتصال بالإنترنت.\n\nتحقق من اتصالك وحاول مرة أخرى.';
     }
 
+    // أخطاء بيانات الاعتماد المحددة (قبل الكلمات العامة)
+    if (errorLower.contains('invalid-credential') ||
+        errorLower.contains('invalid credential')) {
+      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.\n\nيرجى التحقق من البيانات والمحاولة مرة أخرى.';
+    }
+
+    if (errorLower.contains('wrong-password')) {
+      return 'كلمة المرور غير صحيحة.\n\nيرجى التحقق من كلمة المرور والمحاولة مرة أخرى.';
+    }
+
+    if (errorLower.contains('weak-password')) {
+      return 'كلمة المرور ضعيفة جداً.\n\nيرجى اختيار كلمة مرور أقوى.';
+    }
+
+    if (errorLower.contains('email-already-in-use')) {
+      return 'هذا البريد الإلكتروني مستخدم بالفعل.\n\nيرجى تسجيل الدخول أو استخدام بريد آخر.';
+    }
+
+    if (errorLower.contains('invalid-email')) {
+      return 'صيغة البريد الإلكتروني غير صحيحة.\n\nيرجى التحقق من البريد والمحاولة مرة أخرى.';
+    }
+
+    if (errorLower.contains('user-not-found')) {
+      return 'لا يوجد حساب بهذا البريد الإلكتروني.\n\nيرجى التحقق من البريد أو إنشاء حساب جديد.';
+    }
+
     // أخطاء بيانات المصادقة العامة
     if (errorLower.contains('credential')) {
       return 'بيانات الاعتماد غير صحيحة.\n\nيرجى التحقق من البيانات والمحاولة مرة أخرى.';
@@ -193,19 +219,8 @@ class ErrorHandler {
     }
 
     // أخطاء البريد الإلكتروني
-    if (errorLower.contains('email') || errorLower.contains('user-not-found')) {
+    if (errorLower.contains('email')) {
       return 'لا يوجد حساب بهذا البريد الإلكتروني.\n\nيرجى التحقق من البريد أو إنشاء حساب جديد.';
-    }
-
-    // خطأ بيانات اعتماد غير صالحة (invalid-credential)
-    if (errorLower.contains('invalid-credential') ||
-        errorLower.contains('invalid credential')) {
-      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.\n\nيرجى التحقق من البيانات والمحاولة مرة أخرى.';
-    }
-
-    // خطأ wrong-password
-    if (errorLower.contains('wrong-password')) {
-      return 'كلمة المرور غير صحيحة.\n\nيرجى التحقق من كلمة المرور والمحاولة مرة أخرى.';
     }
 
     // الرسالة الأصلية إذا لم تطابق أي نمط

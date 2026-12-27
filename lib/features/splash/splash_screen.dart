@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../core/widgets/loading_widget.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +19,7 @@ import '../../core/navigation/main_navigation_page.dart';
 import '../../core/navigation/navigation_service.dart';
 import '../../core/permissions/permission_checker.dart';
 import '../../core/services/auth_navigation_service.dart';
-import '../../core/services/notifications/one_signal_notification_service.dart';
+import '../../core/services/notifications/firebase_notification_service.dart';
 import '../../core/services/notifications/push_notification_service.dart';
 import '../../core/services/session_service.dart';
 import '../../core/services/enabled_modules_service.dart';
@@ -114,7 +115,9 @@ class _SplashScreenState extends State<SplashScreen>
             _isChecking = false;
             _nextScreen = nextScreen;
           });
-          PushNotificationService.setNavigationReady(true);
+          if (nextScreen is MainNavigationPage) {
+            PushNotificationService.setNavigationReady(true);
+          }
         }
         return;
       }
@@ -143,7 +146,9 @@ class _SplashScreenState extends State<SplashScreen>
       });
     }
     // إعادة المحاولة تلقائياً
-    _performAllChecks();
+    if (mounted) {
+      _performAllChecks();
+    }
   }
 
   Future<bool> _checkInternetAccess() async {
@@ -157,9 +162,13 @@ class _SplashScreenState extends State<SplashScreen>
         return false;
       }
 
+      if (kIsWeb) {
+        return true;
+      }
+
       final lookupResult = await InternetAddress.lookup('google.com');
       return lookupResult.isNotEmpty && lookupResult[0].rawAddress.isNotEmpty;
-    } on Exception catch (_) {
+    } on Object catch (_) {
       return false;
     }
   }
@@ -198,9 +207,9 @@ class _SplashScreenState extends State<SplashScreen>
       // استدعاء شبكي (استعلام + batch في Firestore) كان
       // يُنتظر في المسار الحرج فيؤخر التوجيه ويسبب تجمد
       // البدء. التسجيل غير ضروري للتوجيه ومسجّل أيضاً
-      // عبر مستمع authStateChanges داخل OneSignal.
+      // عبر مستمع authStateChanges داخل Firebase Messaging.
       unawaited(
-        OneSignalNotificationService.registerCurrentUserPlayerId().catchError(
+        FirebaseNotificationService.registerCurrentUserToken().catchError(
           (Object _) {},
         ),
       );

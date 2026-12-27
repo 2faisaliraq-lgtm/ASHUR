@@ -588,16 +588,18 @@ LoadingWidget(size: 16)
     setState(() => _isLoading = true);
 
     if (_loginMethod == AuthMethod.email) {
-      // ملاحظة: تحتاج إضافة VerifyEmailOTPForLogin في BLoC
-      // هذا مثال فقط
-      context.read<AuthBloc>().add(
-        VerifyEmailOTPRequested(
-          email: _emailController.text.trim(),
-          otpCode: _otpController.text.trim(),
-          name: '',
-          password: '',
-        ),
-      );
+      setState(() => _isLoading = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'تسجيل الدخول المباشر برمز البريد غير مفعّل حالياً، يرجى استخدام كلمة المرور أو خيار استعادة كلمة المرور.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
     } else {
       context.read<AuthBloc>().add(
         VerifyPhoneOTPRequested(
@@ -623,7 +625,7 @@ LoadingWidget(size: 16)
           SnackBar(
             content: Text(
               _loginMethod == AuthMethod.email
-                  ? 'تم إرسال رمز التحقق إلى البريد\n\n📧 تحقق من Console'
+                  ? 'تم إرسال رمز التحقق إلى بريدك الإلكتروني'
                   : 'تم إرسال رمز التحقق إلى الهاتف',
             ),
             duration: const Duration(seconds: 5),

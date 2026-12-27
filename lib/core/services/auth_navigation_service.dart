@@ -18,12 +18,12 @@ class AuthNavigationService {
       // التحقق من وجود مدير
       final hasAdmin = await AdminCheckMiddleware.checkAdminWithDetails();
 
-      if (!hasAdmin.hasAdmin) {
-        return AuthNavigationResult.needsAdminSetup();
-      }
-
       if (hasAdmin.checkFailed) {
         return AuthNavigationResult.error('تعذر التحقق من حالة المستخدم حالياً.\nيرجى التحقق من الاتصال والمحاولة مرة أخرى.');
+      }
+
+      if (!hasAdmin.hasAdmin) {
+        return AuthNavigationResult.needsAdminSetup();
       }
 
       final hasValidRole = await _checkUserHasValidRole(user.email);
@@ -114,15 +114,24 @@ class AuthNavigationService {
         return false;
       }
 
-      final rolesQuery = await FirebaseFirestore.instance
-          .collection(organizationId)
-          .doc('users')
-          .collection('roles')
-          .where(FieldPath.documentId, whereIn: roleIds)
-          .get()
-          .timeout(const Duration(seconds: 10));
+      for (var i = 0; i < roleIds.length; i += 10) {
+        final chunk = roleIds.sublist(
+          i,
+          i + 10 > roleIds.length ? roleIds.length : i + 10,
+        );
+        final rolesQuery = await FirebaseFirestore.instance
+            .collection(organizationId)
+            .doc('users')
+            .collection('roles')
+            .where(FieldPath.documentId, whereIn: chunk)
+            .get()
+            .timeout(const Duration(seconds: 10));
+        if (rolesQuery.docs.isNotEmpty) {
+          return true;
+        }
+      }
 
-      return rolesQuery.docs.isNotEmpty;
+      return false;
     } on Exception catch (e) {
       throw Exception('فشل التحقق من دور المستخدم: $e');
     }

@@ -14,6 +14,7 @@ service cloud.firestore {
     function isOwner(email) {
       return isAuthenticated() 
         && request.auth.token.email != null 
+        && request.auth.token.email_verified == true
         && normalizeEmail(request.auth.token.email) == normalizeEmail(email);
     }
 
@@ -27,7 +28,7 @@ service cloud.firestore {
         || domain == 'hotmail.com' || domain == 'live.com'
         || domain == 'yahoo.com' || domain == 'icloud.com'
         || domain == 'me.com';
-      let withoutPlus = ignoresPlus ? localPart.split('+')[0] : localPart;
+      let withoutPlus = ignoresPlus ? localPart.split('\\+')[0] : localPart;
       let normalizedLocal = isGmail ? withoutPlus.replace('\\.', '') : withoutPlus;
       return normalizedLocal + '@' + domain;
     }
@@ -155,7 +156,7 @@ service cloud.firestore {
 // 1. قاعدة التحديث (update) - مُصلحة:
 //    - تم السماح بجميع الحقول التي يُحدّثها التطبيق:
 //      name, email, phoneNumber, department, jobTitle,
-//      roleIds, accessCode, customPermissions, notificationEnabled, oneSignalPlayerId
+//      roleIds, accessCode, customPermissions, notificationEnabled, fcmToken(s)
 //      updatedAt, isActive
 //    - ⚠️ ⚠️ ⚠️ إصلاح حرجة: تم إضافة updatedAt و isActive
 //      لأن toggleUserStatus و updateUserNotificationSettings
@@ -208,7 +209,7 @@ match /{organizationEmail}/users/users/{userId} {
 // ⚠️ ⚠️ ⚠️ ملاحظة الذرّية الحرجة في قاعدة تحديث المستخدمين ⚠️ ⚠️ ⚠️
     // قاعدة التحديث تسمح بجميع الحقول التي يُحدّثها التطبيق:
     // name, email, phoneNumber, department, jobTitle,
-    // roleIds, accessCode, customPermissions, notificationEnabled, oneSignalPlayerId
+    // roleIds, accessCode, customPermissions, notificationEnabled, fcmToken(s)
     // updatedAt, isActive
     //
     // ⚠️ ⚠️ ⚠️ لماذا يجب أن تكون عملية التحديث ذرية بدقة فائقة؟ ⚠️ ⚠️ ⚠️
@@ -229,10 +230,13 @@ match /{organizationEmail}/users/users/{userId} {
                    && (request.resource.data.name is string
                        ? isNonEmptyString(request.resource.data.name)
                        : true)
-                   && request.resource.data.keys().hasOnly(['name', 'email', 'phoneNumber',
-                       'department', 'jobTitle', 'roleIds', 'accessCode',
-                       'customPermissions', 'notificationEnabled', 'oneSignalPlayerId',
-                       'oneSignalPlayerIds', 'updatedAt', 'isActive']);
+                   && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                       'name', 'email', 'phoneNumber', 'department', 'jobTitle',
+                       'roleIds', 'accessCode', 'customPermissions',
+                       'notificationEnabled', 'fcmToken', 'fcmTokens',
+                       'updatedAt', 'isActive',
+                       'lastLoginAt', 'photoUrl', 'isEmailVerified', 'provider'
+                   ]);
   // السماح بالقراءة لأي مستخدم مسجل دخول في نفس المؤسسة
   // لاسترجاع أسماء المستخدمين وتوكنات الإشعارات
   // ⚠️ ملاحظة: القراءة مسموح بها لأي مستخدم مسجل دخول في نفس المؤسسة
@@ -675,7 +679,7 @@ match /{organizationEmail}/permissions/{permissionId} {
 // 1. قاعدة التحديث (update) - مُصلحة:
 //    - تم السماح بجميع الحقول التي يُحدّثها التطبيق:
 //      name, email, phoneNumber, department, jobTitle,
-//      roleIds, accessCode, customPermissions, notificationEnabled, oneSignalPlayerId
+//      roleIds, accessCode, customPermissions, notificationEnabled, fcmToken(s)
 //      updatedAt, isActive
 //    - ⚠️ ⚠️ ⚠️ إصلاح حرجة: تم إضافة updatedAt و isActive
 //      لأن toggleUserStatus و updateUserNotificationSettings

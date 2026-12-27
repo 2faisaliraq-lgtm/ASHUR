@@ -141,7 +141,7 @@ test("does not cancel a schedule whose send time has already arrived", () => {
   );
 });
 
-test("server persists OneSignal schedule IDs and reconciles changed preferences", () => {
+test("server persists Firebase schedules and reconciles changed preferences", () => {
   const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
   const handlerStart = source.indexOf(
     "exports.sendDailySubscriptionExpiryNotifications =",
@@ -149,8 +149,9 @@ test("server persists OneSignal schedule IDs and reconciles changed preferences"
   const handlerEnd = source.indexOf("exports.sendTestNotification =", handlerStart);
   const handler = source.slice(handlerStart, handlerEnd);
   assert(handler.includes('managedBy: "subscription-expiry"'));
-  assert(handler.includes("oneSignalIds"));
-  assert(handler.includes("cancelScheduledMessage(messageId.trim())"));
+  assert(handler.includes('status: "pending"'));
+  assert(handler.includes("recipients: ids"));
+  assert(handler.includes("sendFirebasePush(ids"));
   assert(handler.includes("cancelFutureSubscriptionSchedules(organizationEmail)"));
   assert(handler.includes("isReminderForCurrentExpiry("));
   assert(handler.includes("daysBefore: entry.daysBefore"));
@@ -164,14 +165,15 @@ test("server persists OneSignal schedule IDs and reconciles changed preferences"
   assert(handler.includes("organization_email: organizationEmail"));
   assert(handler.includes("baghdadDateKey(remindAt) !== baghdadDateKey(now)"));
   const cancelStart = source.indexOf(
-    "exports.cancelSelfOneSignalNotification =",
+    "exports.cancelSelfFirebaseNotification =",
   );
   const cancelEnd = source.indexOf(
     "exports.sendOrganizationNotification =",
     cancelStart,
   );
   const cancelHandler = source.slice(cancelStart, cancelEnd);
-  assert(cancelHandler.includes('.where("messageId", "==", messageId)'));
+  assert(cancelHandler.includes("scheduleId"));
+  assert(cancelHandler.includes("scheduledFirebaseNotifications"));
   assert(cancelHandler.includes("deleteScheduleMetadata()"));
 });
 
@@ -185,14 +187,11 @@ test("sign-out cancels grouped expiry reminders that still target the device", (
     handlerStart,
   );
   const handler = source.slice(handlerStart, handlerEnd);
-  assert(handler.includes('.where("recipients", "array-contains", subscriptionId)'));
+  assert(handler.includes('.where("recipients", "array-contains", fcmToken)'));
   assert(handler.includes('schedule.managedBy !== "subscription-expiry"'));
-  assert(handler.includes("schedule.oneSignalIds"));
+  assert(handler.includes("schedule.recipients"));
   assert(handler.includes("remainingRecipients"));
-  assert(handler.includes("oneSignalIds: replacementMessageIds"));
-  assert(handler.includes('"subscription_expired", "subscription_expiring"'));
-  assert(handler.includes("toDateValue(subscriptionData.endDate)"));
-  assert(handler.includes("replacementBody = daysBefore === null"));
+  assert(handler.includes("if (remainingRecipients.length === 0)"));
   assert(handler.includes("scheduleDoc.ref.delete()"));
 
   const clientSource = fs.readFileSync(
@@ -203,7 +202,7 @@ test("sign-out cancels grouped expiry reminders that still target the device", (
       "core",
       "services",
       "notifications",
-      "one_signal_notification_service.dart",
+      "firebase_notification_service.dart",
     ),
     "utf8",
   );

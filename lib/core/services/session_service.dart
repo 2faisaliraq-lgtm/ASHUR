@@ -46,6 +46,7 @@ class SessionService {
 
     final userData = {
       'id': user.id,
+      'ownerUid': firebaseUser?.uid,
       'email': user.email,
       'name': user.name,
       'accessCode': user.roleCode,
@@ -76,8 +77,13 @@ class SessionService {
     await initialize();
 
     // التحقق من الذاكرة أولاً
+    final currentUid = FirebaseAuth.instance.currentUser?.uid;
     if (_cachedUserData != null) {
-      return _cachedUserData;
+      final cachedOwner = _cachedUserData!['ownerUid'];
+      if (cachedOwner == null || cachedOwner == currentUid) {
+        return _cachedUserData;
+      }
+      _cachedUserData = null;
     }
 
     // محاولة الحصول على الجلسة الحالية أولاً
@@ -97,6 +103,10 @@ class SessionService {
     // تحويل البيانات إلى النوع الصحيح
     if (userData != null && userData is Map) {
       final convertedData = Map<String, dynamic>.from(userData);
+      final ownerUid = convertedData['ownerUid'];
+      if (ownerUid != null && currentUid != null && ownerUid != currentUid) {
+        return null;
+      }
       _cachedUserData = convertedData; // حفظ في الذاكرة
       return convertedData;
     }
@@ -133,11 +143,15 @@ class SessionService {
       // تحويل البيانات إلى النوع الصحيح أولاً
       final convertedData = Map<String, dynamic>.from(userData);
 
-      return convertedData.containsKey('id') &&
-          convertedData.containsKey('email') &&
-          convertedData.containsKey('roles') &&
+      final hasRoles =
           convertedData['roles'] is List &&
           (convertedData['roles'] as List).isNotEmpty;
+      final hasCustomPerms =
+          convertedData['customPermissions'] is List &&
+          (convertedData['customPermissions'] as List).isNotEmpty;
+      return convertedData.containsKey('id') &&
+          convertedData.containsKey('email') &&
+          (hasRoles || hasCustomPerms);
     } on Exception catch (_) {
       return false;
     }

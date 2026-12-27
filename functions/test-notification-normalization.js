@@ -91,20 +91,20 @@ assert.strictEqual(normalizeOrganizationEmail("not-an-email"), "");
 console.log("Organization email normalization checks passed.");
 
 const recipients = getRecipientPlayerIds([
-  { id: "actor", data: { oneSignalPlayerId: "actor-old", oneSignalPlayerIds: ["actor-old", "actor-new"] } },
-  { id: "switchedActor", data: { oneSignalPlayerIds: ["role-device"] } },
-  { id: "enabled", data: { oneSignalPlayerId: "recipient-device" } },
-  { id: "optedOut", data: { oneSignalPlayerIds: ["disabled-device"], notificationEnabled: false } },
+  { id: "actor", data: { fcmToken: "actor-old", fcmTokens: ["actor-old", "actor-new"] } },
+  { id: "switchedActor", data: { fcmTokens: ["role-device"] } },
+  { id: "enabled", data: { fcmToken: "recipient-device" } },
+  { id: "optedOut", data: { fcmTokens: ["disabled-device"], notificationEnabled: false } },
 ], new Set(["actor", "switchedActor"]), new Set(["optedOut"]));
 assert.deepStrictEqual([...recipients].sort(), ["recipient-device"]);
 const optedOutAndActor = getRecipientPlayerIds([
-  { id: "actor", data: { oneSignalPlayerIds: ["actor-device"], notificationEnabled: false } },
-  { id: "recipient", data: { oneSignalPlayerId: "recipient-device" } },
+  { id: "actor", data: { fcmTokens: ["actor-device"], notificationEnabled: false } },
+  { id: "recipient", data: { fcmToken: "recipient-device" } },
 ], new Set(), new Set(["actor"]));
 assert.deepStrictEqual([...optedOutAndActor], ["recipient-device"]);
 assert.deepStrictEqual(
   [...getRecipientPlayerIds([
-    { id: "actor", data: { oneSignalPlayerId: "only-device" } },
+    { id: "actor", data: { fcmToken: "only-device" } },
   ], new Set(["actor"]))],
   [],
 );
@@ -139,7 +139,7 @@ assert.strictEqual(personalAlertPreferenceKey("customer_high_debt"), "customer_a
 assert.strictEqual(personalAlertPreferenceKey("inventory_low_stock"), "inventory_alert_low_stock");
 
 const categoryTestUsers = [
-  { id: "member-1", data: { oneSignalPlayerId: "player-1" } },
+  { id: "member-1", data: { fcmToken: "player-1" } },
 ];
 const baseCategorySettings = {
   enableNotifications: true,
@@ -270,9 +270,22 @@ assert(
   organizationNotificationSource.includes("actorDoc.id"),
   "A verified switched actor must not receive their own organization event notification",
 );
-const oneSignalClientSource = fs.readFileSync(
-  path.join(__dirname, "..", "lib", "core", "services", "notifications", "one_signal_notification_service.dart"),
+const firebaseClientSource = fs.readFileSync(
+  path.join(__dirname, "..", "lib", "core", "services", "notifications", "firebase_notification_service.dart"),
   "utf8",
+);
+const firebaseWebWorkerSource = fs.readFileSync(
+  path.join(__dirname, "..", "web", "firebase-messaging-sw.js"),
+  "utf8",
+);
+assert(
+  firebaseWebWorkerSource.includes("firebase.initializeApp(") &&
+    firebaseWebWorkerSource.includes("firebase.messaging();"),
+  "Web background notifications must initialize Firebase Messaging in a service worker",
+);
+assert(
+  firebaseClientSource.includes("serviceWorkerScriptPath: _webMessagingServiceWorker"),
+  "Web token registration must use the Firebase Messaging service worker",
 );
 const notificationNavigationSource = fs.readFileSync(
   path.join(
@@ -298,13 +311,13 @@ assert(
   "Notification clicks must be rejected when they belong to another organization",
 );
 assert(
-  oneSignalClientSource.includes("'actorEmail': effectiveActorEmail") &&
-    oneSignalClientSource.includes("'actorUid': effectiveActorUid"),
+  firebaseClientSource.includes("'actorEmail': switchedUid?.isNotEmpty") &&
+    firebaseClientSource.includes("'actorUid': switchedUid"),
   "Role-switched organization events must send the switched member identity",
 );
 const selfNotificationSource = functionSource.slice(
-  functionSource.indexOf("exports.sendSelfOneSignalNotification ="),
-  functionSource.indexOf("exports.cancelSelfOneSignalNotification ="),
+  functionSource.indexOf("exports.sendSelfFirebaseNotification ="),
+  functionSource.indexOf("exports.cancelSelfFirebaseNotification ="),
 );
 assert(
   selfNotificationSource.includes("selfOrganizationPreferenceByType") &&
@@ -414,8 +427,8 @@ for (const type of [
 console.log("Permission resolution and settings parsing checks passed.");
 
 const activeOnlyRecipients = getRecipientPlayerIds([
-  { id: "active", data: { oneSignalPlayerId: "active-device" } },
-  { id: "inactive", data: { oneSignalPlayerId: "inactive-device", isActive: false } },
+  { id: "active", data: { fcmToken: "active-device" } },
+  { id: "inactive", data: { fcmToken: "inactive-device", isActive: false } },
 ], new Set());
 assert.deepStrictEqual([...activeOnlyRecipients], ["active-device"]);
 

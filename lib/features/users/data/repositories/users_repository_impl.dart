@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../../core/email/email_normalization_service.dart';
@@ -523,11 +524,18 @@ class UsersRepositoryImpl implements UsersRepository {
       // إذا فشلت المعاملة يُحذف حساب Auth تلقائياً. التفاصيل والlimitations
       // في الملاحظة الشاملة أعلى الملف.
       UserCredential? userCredential;
+      FirebaseApp? secondaryApp;
 
-      // إنشاء حساب Firebase Auth أولاً لضمان عدم وجود حسابات يتيمة
+      try {
+      // إنشاء حساب Firebase Auth عبر تطبيق ثانوي مؤقت حتى لا يُسجَّل خروج المدير الحالي
       if (!useCurrentUser && email != null) {
         try {
-          userCredential = await auth.createUserWithEmailAndPassword(
+          secondaryApp = await Firebase.initializeApp(
+            name: 'user_creation_${DateTime.now().microsecondsSinceEpoch}',
+            options: Firebase.app().options,
+          );
+          final secondaryAuth = FirebaseAuth.instanceFor(app: secondaryApp);
+          userCredential = await secondaryAuth.createUserWithEmailAndPassword(
             email: email,
             password: accountPassword ?? roleCode,
           );
@@ -834,6 +842,15 @@ class UsersRepositoryImpl implements UsersRepository {
       return Right(
         UserManagementModel.fromJson({'id': userId, ...userData}).toEntity(),
       );
+      } finally {
+        if (secondaryApp != null) {
+          try {
+            await secondaryApp.delete();
+          } on Exception {
+            // تجاهل خطأ حذف التطبيق الثانوي
+          }
+        }
+      }
     } on Exception catch (e) {
       return Left(ServerFailure(message: _readableError(e)));
     }

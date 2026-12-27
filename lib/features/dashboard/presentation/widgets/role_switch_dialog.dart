@@ -11,7 +11,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/navigation/main_navigation_page.dart';
 import '../../../../core/permissions/permission_checker.dart';
-import '../../../../../core/services/notifications/one_signal_notification_service.dart';
+import '../../../../../core/services/notifications/firebase_notification_service.dart';
 import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
@@ -94,11 +94,7 @@ class _RoleSwitchDialogState extends State<RoleSwitchDialog> {
             ),
           ),
           child: isLoading
-              ? SizedBox(
-                  width: 16.w,
-                  height: 16.h,
-                  child: LoadingWidget(),
-                )
+              ? SizedBox(width: 16.w, height: 16.h, child: LoadingWidget())
               : Text(
                   'تبديل',
                   style: TextStyle(
@@ -267,7 +263,10 @@ class _RoleSwitchDialogState extends State<RoleSwitchDialog> {
       // الحصول على بيانات الأدوار (تقسيم إلى دفعات من 10 لأن Firestore يحد whereIn بـ 10 عناصر)
       final List<QueryDocumentSnapshot> allRoleDocs = [];
       for (int i = 0; i < targetRoleIds.length; i += 10) {
-        final batch = targetRoleIds.sublist(i, min(i + 10, targetRoleIds.length));
+        final batch = targetRoleIds.sublist(
+          i,
+          min(i + 10, targetRoleIds.length),
+        );
         final batchQuery = await FirebaseFirestore.instance
             .collection(organizationId)
             .doc('users')
@@ -345,7 +344,7 @@ class _RoleSwitchDialogState extends State<RoleSwitchDialog> {
       final organizationEmail = FirebaseAuth.instance.currentUser?.email;
 
       if (organizationEmail != null && organizationEmail.isNotEmpty) {
-        await OneSignalNotificationService.registerPlayerIdForUser(
+        await FirebaseNotificationService.registerPlayerIdForUser(
           uid: targetUserDoc.id,
           organizationEmail: organizationEmail,
         );
@@ -439,6 +438,3 @@ class _RoleSwitchDialogState extends State<RoleSwitchDialog> {
     );
   }
 }
-
-
-

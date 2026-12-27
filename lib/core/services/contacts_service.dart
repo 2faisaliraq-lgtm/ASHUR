@@ -244,6 +244,7 @@ class ContactsImportService {
 
   /// التحقق من توفر خدمة جهات الاتصال على المنصة
   static bool isContactsServiceAvailable() {
+    if (kIsWeb) return false;
     return Platform.isAndroid || Platform.isIOS;
   }
 }

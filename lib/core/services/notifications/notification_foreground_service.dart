@@ -35,14 +35,12 @@ class NotificationForegroundService with WidgetsBindingObserver {
   static bool _observerRegistered = false;
   static const _checkCooldown = Duration(minutes: 15);
   static const _notificationCallablesUnavailableMessage =
-      'OneSignal sending function is unavailable; deploy Firebase Functions before scheduling pushes.';
+      'Firebase notification callable is unavailable; deploy Firebase Functions before scheduling pushes.';
 
   static Future<void> initialize() async {
     if (!_observerRegistered) {
       WidgetsBinding.instance.addObserver(_observer);
-      FirebaseAuth.instance
-          .authStateChanges()
-          .listen(_handleAuthStateChange);
+      FirebaseAuth.instance.authStateChanges().listen(_handleAuthStateChange);
       _observerRegistered = true;
     }
     await _runChecks();
@@ -99,7 +97,9 @@ class NotificationForegroundService with WidgetsBindingObserver {
       _checkSection(orgEmail, _checkExpenses),
       _checkSection(orgEmail, _checkSubscriptions),
     ]);
-    _lastCheck = DateTime.now();
+    if (results.any((ok) => ok)) {
+      _lastCheck = DateTime.now();
+    }
   }
 
   static Future<bool> _checkSection(

@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../email/email_normalization_service.dart';
+
 /// يدير قائمة الإشعارات لكل مؤسسة مع حد أقصى 50 إشعار (الأقدم يخرج - FIFO)
 class NotificationQueueService {
   static const int maxNotificationsPerOrg = 50;
@@ -10,7 +12,7 @@ class NotificationQueueService {
   static CollectionReference<Map<String, dynamic>> _orgNotifications(
     String orgEmail,
   ) {
-    final normalized = orgEmail.trim().toLowerCase();
+    final normalized = EmailNormalizationService().normalize(orgEmail);
     return _db.collection(normalized).doc('notifications').collection('items');
   }
 
@@ -19,7 +21,7 @@ class NotificationQueueService {
     String orgEmail,
     String notificationId,
   ) {
-    final normalized = orgEmail.trim().toLowerCase();
+    final normalized = EmailNormalizationService().normalize(orgEmail);
     return _db
         .collection(normalized)
         .doc('notifications')
@@ -33,7 +35,7 @@ class NotificationQueueService {
     String orgEmail,
     String notificationId,
   ) {
-    final normalized = orgEmail.trim().toLowerCase();
+    final normalized = EmailNormalizationService().normalize(orgEmail);
     return _db
         .collection(normalized)
         .doc('notifications')
@@ -198,7 +200,7 @@ class NotificationQueueService {
     String orgEmail,
     String notificationId,
   ) async {
-    final normalized = orgEmail.trim().toLowerCase();
+    final normalized = EmailNormalizationService().normalize(orgEmail);
     final notificationRef = _db
         .collection(normalized)
         .doc('notifications')

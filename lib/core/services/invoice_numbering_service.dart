@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../email/email_normalization_service.dart';
+
 /// خدمة ترقيم موحد لجميع مستندات التطبيق (فواتير، إيصالات، صيانة، إيجار، إلخ)
 /// الصيغة: [رمز القسم]-YYYYMMDD-[رقم تتابعي 4 أرقام]
 class InvoiceNumberingService {
@@ -30,7 +32,7 @@ class InvoiceNumberingService {
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
     final prefix = '$code-$dateStr-';
 
-    final normalizedEmail = _normalizeEmail(organizationEmail);
+    final normalizedEmail = EmailNormalizationService().normalize(organizationEmail);
 
     final firestore = FirebaseFirestore.instance;
     final collection = _getCollection(firestore, normalizedEmail, section);
@@ -86,29 +88,29 @@ class InvoiceNumberingService {
     return codes[section] ?? 'DOC';
   }
 
-  String _normalizeEmail(String email) =>
-      email.replaceAll('@', '_at_').replaceAll('.', '_dot_');
-
   CollectionReference _getCollection(
-      FirebaseFirestore firestore, String email, String section) {
-    final orgPath = 'organizations_$email';
+    FirebaseFirestore firestore,
+    String normalizedEmail,
+    String section,
+  ) {
+    final orgDoc = firestore.collection(normalizedEmail);
     switch (section) {
       case 'sales':
       case 'purchase':
       case 'cash':
       case 'sales_return':
-        return firestore.collection('$orgPath/invoices');
+        return orgDoc.doc('invoices').collection('invoices');
       case 'receipt':
       case 'payment':
       case 'account_clearance':
       case 'opening_balance':
-        return firestore.collection('$orgPath/customer_invoices');
+        return orgDoc.doc('customers').collection('customer_invoices');
       case 'maintenance':
-        return firestore.collection('$orgPath/maintenance_invoices');
+        return orgDoc.doc('maintenance').collection('maintenance');
       case 'rental':
-        return firestore.collection('$orgPath/rental_invoices');
+        return orgDoc.doc('rentals').collection('rentals');
       default:
-        return firestore.collection('$orgPath/documents');
+        return orgDoc.doc('invoices').collection('invoices');
     }
   }
 }

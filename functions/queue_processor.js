@@ -1,6 +1,5 @@
 const admin = require("firebase-admin");
 
-const ONESIGNAL_APP_ID = "e309b00d-2d36-4285-ac55-f7b5831d731d";
 const FIRESTORE_PAGE_SIZE = 10;
 const QUEUE_COLLECTION = "notifications";
 const QUEUE_SUBCOLLECTION = "items";
@@ -139,10 +138,10 @@ function eligiblePlayerIds(users, userSettingsById, typeKey) {
     const preferenceKey = notificationPreferenceKeysByType[typeKey] || typeKey;
     const preferredValue = settings[preferenceKey] ?? settings[typeKey];
     if (!asBool(preferredValue, false)) continue;
-    const single = data.oneSignalPlayerId;
+    const single = data.fcmToken;
     if (typeof single === "string" && single.trim()) ids.add(single.trim());
-    if (Array.isArray(data.oneSignalPlayerIds)) {
-      for (const id of data.oneSignalPlayerIds) {
+    if (Array.isArray(data.fcmTokens)) {
+      for (const id of data.fcmTokens) {
         if (typeof id === "string" && id.trim()) ids.add(id.trim());
       }
     }
@@ -159,36 +158,25 @@ function isDeliveredNotificationHistory(item) {
   );
 }
 
-async function sendOneSignal(ids, notification, apiKey) {
+async function sendFirebase(ids, notification) {
   const allIds = Array.from(ids);
   if (allIds.length === 0) return { sent: 0, skipped: 0 };
   let sent = 0;
-  for (let index = 0; index < allIds.length; index += 2000) {
-    const batch = allIds.slice(index, index + 2000);
-    const response = await fetch("https://api.onesignal.com/notifications", {
-      method: "POST",
-      headers: { "Content-Type": "application/json; charset=utf-8", Authorization: `Key ${apiKey}` },
-      body: JSON.stringify({
-        app_id: ONESIGNAL_APP_ID,
-        include_subscription_ids: batch,
-        target_channel: "push",
-        headings: { en: notification.title, ar: notification.title },
-        contents: { en: notification.body, ar: notification.body },
-        data: {
+  for (let index = 0; index < allIds.length; index += 500) {
+    const batch = allIds.slice(index, index + 500);
+    const result = await admin.messaging().sendEachForMulticast({
+      tokens: batch,
+      notification: { title: notification.title, body: notification.body },
+      data: Object.fromEntries(
+        Object.entries({
           ...(notification.data || {}),
           organization_email: notification.organizationEmail || "",
-        },
-        android_sound: "default",
-        android_priority: 10,
-      }),
+        }).map(([key, value]) => [key, String(value)]),
+      ),
+      android: { priority: "high", notification: { channelId: "ashur_notifications", sound: "default" } },
+      apns: { payload: { aps: { sound: "default" } } },
     });
-    const responseBody = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(
-        `OneSignal rejected queued notification: ${response.status} ${JSON.stringify(responseBody).slice(0, 1000)}`,
-      );
-    }
-    sent += batch.length;
+    sent += result.successCount;
     await sleep(1000);
   }
   return { sent, skipped: allIds.length - sent };
@@ -217,7 +205,7 @@ async function readUsersAndSettings(db, organizationEmail) {
   return result;
 }
 
-async function processQueue(db, orgEmail, apiKey, totals) {
+async function processQueue(db, orgEmail, totals) {
   const queueRef = db.collection(orgEmail).doc(QUEUE_COLLECTION).collection(QUEUE_SUBCOLLECTION);
   let lastDocument = null;
   let processed = 0;
@@ -262,7 +250,7 @@ async function processQueue(db, orgEmail, apiKey, totals) {
           batchCount++;
           continue;
         }
-        const result = await sendOneSignal(
+        const result = await sendFirebase(
           recipients,
           {
             title: item.title || "إشعار",
@@ -270,7 +258,6 @@ async function processQueue(db, orgEmail, apiKey, totals) {
             organizationEmail: orgEmail,
             data: item.data || { type: item.type || "test_notification", organization_email: orgEmail },
           },
-          apiKey
         );
         totals.sent += result.sent;
         totals.skipped += result.skipped;
@@ -297,12 +284,6 @@ async function processQueue(db, orgEmail, apiKey, totals) {
 }
 
 async function run() {
-  const apiKey = process.env.ONESIGNAL_REST_API_KEY;
-  if (!apiKey) {
-    console.error("ONESIGNAL_REST_API_KEY environment variable is not set.");
-    process.exitCode = 1;
-    return;
-  }
   if (!admin.apps.length) admin.initializeApp({ credential: admin.credential.applicationDefault() });
   const db = admin.firestore();
 
@@ -331,7 +312,7 @@ async function run() {
 
   for (const orgEmail of orgEmails) {
     await sleep(5000);
-    await processQueue(db, orgEmail, apiKey, grandTotals);
+    await processQueue(db, orgEmail, grandTotals);
   }
 
   console.log("Queue processor run completed", grandTotals);

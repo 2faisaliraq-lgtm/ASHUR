@@ -82,7 +82,9 @@ class RateLimiterService {
 
   /// مسح سجلات المستخدم
   void clearUserRequests(String userId) {
-    _userRequests.removeWhere((key, _) => key.startsWith(userId));
+    _userRequests.removeWhere(
+      (key, _) => key == userId || key.startsWith('${userId}_'),
+    );
   }
 
   /// مسح جميع السجلات

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -126,6 +127,7 @@ $organizationName
 
   /// التحقق من وجود الواتساب على الجهاز
   static Future<bool> isWhatsAppInstalled() async {
+    if (kIsWeb) return false;
     try {
       if (Platform.isAndroid) {
         final uri = Uri.parse('whatsapp://send');
@@ -135,7 +137,7 @@ $organizationName
         return await canLaunchUrl(uri);
       }
       return false;
-    } on Exception catch (_) {
+    } on Object catch (_) {
       return false;
     }
   }

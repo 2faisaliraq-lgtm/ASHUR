@@ -179,10 +179,10 @@ class AppRoutes {
   /// مسارات مع معاملات
   static Route<dynamic>? onGenerateRoute(RouteSettings settings) {
     if (settings.name == null) {
-      throw Exception('اسم المسار غير محدد');
+      return null;
     }
 
-    final route = buildUserRoute(settings.name!, settings) ??
+    return buildUserRoute(settings.name!, settings) ??
         buildCustomerRoute(settings.name!, settings) ??
         buildInventoryRoute(settings.name!, settings) ??
         buildInvoiceRoute(settings.name!, settings) ??
@@ -191,11 +191,5 @@ class AppRoutes {
         buildSubscriptionRoute(settings.name!, settings) ??
         buildMaintenanceRoute(settings.name!, settings) ??
         buildReportRoute(settings.name!, settings);
-
-    if (route == null) {
-      throw Exception('لا يوجد معالج للمسار: ${settings.name}');
-    }
-
-    return route;
   }
 }

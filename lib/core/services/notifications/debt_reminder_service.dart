@@ -55,8 +55,9 @@ class DebtReminderService {
 
       // جلب جميع العملاء المدينين
       final customersSnapshot = await _firestore
+          .collection(normalizedEmail)
+          .doc('customers')
           .collection('customers')
-          .where('organizationEmail', isEqualTo: organizationEmail)
           .where('totalDebt', isGreaterThan: minimumDebt)
           .where('status', isEqualTo: 'active')
           .get();
@@ -94,9 +95,11 @@ class DebtReminderService {
       }
 
       // جلب الفواتير المستحقة للعميل
+      final normalizedEmail = _emailService.normalize(organizationEmail);
       final invoicesSnapshot = await _firestore
+          .collection(normalizedEmail)
+          .doc('invoices')
           .collection('invoices')
-          .where('organizationEmail', isEqualTo: organizationEmail)
           .where('customerId', isEqualTo: customer.id)
           .where('status', whereIn: ['unpaid', 'partial'])
           .get();
@@ -215,21 +218,21 @@ class DebtReminderService {
     final mapData = data as Map<String, dynamic>;
     return InvoiceEntity(
       id: doc.id,
-      invoiceNumber: data['invoiceNumber'] ?? '',
-      customerName: data['customerName'] ?? '',
-      customerPhone: data['customerPhone'] ?? '',
-      customerId: data['customerId'] ?? '',
-      invoiceDate: _toDate(data['invoiceDate']),
-      totalAmount: (data['totalAmount'] ?? 0).toDouble(),
-      paidAmount: (data['paidAmount'] ?? 0).toDouble(),
-      remainingAmount: (data['remainingAmount'] ?? 0).toDouble(),
-      status: data['status'] ?? 'unpaid',
-      type: data['type'] ?? 'sales',
+      invoiceNumber: mapData['invoiceNumber'] ?? '',
+      customerName: mapData['customerName'] ?? '',
+      customerPhone: mapData['customerPhone'] ?? '',
+      customerId: mapData['customerId'] ?? '',
+      invoiceDate: _toDate(mapData['invoiceDate']),
+      totalAmount: (mapData['totalAmount'] ?? 0).toDouble(),
+      paidAmount: (mapData['paidAmount'] ?? 0).toDouble(),
+      remainingAmount: (mapData['remainingAmount'] ?? 0).toDouble(),
+      status: mapData['status'] ?? 'unpaid',
+      type: mapData['type'] ?? 'sales',
       items: const [],
-      organizationEmail: data['organizationEmail'] ?? '',
-      createdAt: _toDate(data['createdAt']),
-      updatedAt: _toDate(data['updatedAt']),
-      createdBy: data['createdBy'] ?? '',
+      organizationEmail: mapData['organizationEmail'] ?? '',
+      createdAt: _toDate(mapData['createdAt']),
+      updatedAt: _toDate(mapData['updatedAt']),
+      createdBy: mapData['createdBy'] ?? '',
     );
   }
 

@@ -110,7 +110,7 @@ class AuthRepositoryImpl implements AuthRepository {
           ),
         );
       }
-      return Left(AuthFailure('فشل في تسجيل الدخول: $_readableError(e)'));
+      return Left(AuthFailure('فشل في تسجيل الدخول: ${_readableError(e)}'));
     }
   }
 
@@ -869,9 +869,11 @@ class AuthRepositoryImpl implements AuthRepository {
 
 /// استخراج رسالة خطأ مفهومة للمستخدم من أي استثناء.
 String _readableError(dynamic e) {
-  final message = (e as dynamic).message;
-  if (message is String && message.isNotEmpty) {
-    return message;
+  if (e is FirebaseAuthException && e.message != null && e.message!.isNotEmpty) {
+    return e.message!;
+  }
+  if (e is FirebaseException && e.message != null && e.message!.isNotEmpty) {
+    return e.message!;
   }
   final errorString = e.toString();
   if (errorString.startsWith('Exception: ')) {

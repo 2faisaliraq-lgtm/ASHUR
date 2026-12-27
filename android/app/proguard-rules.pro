@@ -20,3 +20,9 @@
 # Keep Flutter classes
 -keep class io.flutter.** { *; }
 -keep class io.flutter.plugins.** { *; }
+
+
+# MLKit / Mobile Scanner
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class dev.steenbakker.mobile_scanner.** { *; }

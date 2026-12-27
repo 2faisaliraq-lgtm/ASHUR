@@ -1,5 +1,5 @@
 import 'notification_queue_service.dart';
-import 'one_signal_notification_service.dart';
+import 'firebase_notification_service.dart';
 
 /// خدمة تسليم الإشعارات للمستخدمين المفعلين في المؤسسة
 class NotificationDeliveryService {
@@ -14,7 +14,7 @@ class NotificationDeliveryService {
     Map<String, String>? data,
   }) async {
     final delivery =
-        await OneSignalNotificationService.sendOrganizationNotification(
+        await FirebaseNotificationService.sendOrganizationNotification(
           organizationEmail: orgEmail,
           title: title,
           body: body,

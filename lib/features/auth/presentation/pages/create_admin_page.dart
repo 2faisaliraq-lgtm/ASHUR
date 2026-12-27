@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../../../core/widgets/loading_widget.dart';
@@ -12,7 +14,7 @@ import '../../../../core/middleware/admin_check_middleware.dart';
 import '../../../../core/mixins/save_operation_mixin.dart';
 import '../../../../core/permissions/permissions_manager.dart';
 import '../../../../../core/services/enabled_modules_service.dart';
-import '../../../../../core/services/notifications/one_signal_notification_service.dart';
+import '../../../../../core/services/notifications/firebase_notification_service.dart';
 import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
 import '../../../users/domain/entities/role_entity.dart';
@@ -47,6 +49,7 @@ class _CreateAdminPageState extends State<CreateAdminPage>
   bool _showAccountPassword = true; // إظهار حقل كلمة مرور الحساب للجميع
   bool _obscureAccountPassword = true; // إخفاء كلمة مرور الحساب
   late UsersBloc _usersBloc;
+  StreamSubscription<UsersState>? _usersBlocSubscription;
 
   // حالة الأقسام المفعلة
   Map<String, bool> _enabledModules = {};
@@ -67,7 +70,7 @@ class _CreateAdminPageState extends State<CreateAdminPage>
     });
 
     // الاستماع لحالة UsersBloc - تحسين لتجنب setState المتكرر
-    _usersBloc.stream.listen((state) {
+    _usersBlocSubscription = _usersBloc.stream.listen((state) {
       if (!mounted || _hasNavigated) return;
 
       if (state is UsersLoading) {
@@ -283,7 +286,7 @@ class _CreateAdminPageState extends State<CreateAdminPage>
 
         // الانتقال للداشبورد بعد تأخير قصير
         Future.delayed(const Duration(milliseconds: 1500), () {
-          if (mounted && !_hasNavigated) {
+          if (mounted) {
             Navigator.pushReplacementNamed(context, '/dashboard');
           }
         });
@@ -316,11 +319,11 @@ class _CreateAdminPageState extends State<CreateAdminPage>
 
   @override
   void dispose() {
+    _usersBlocSubscription?.cancel();
     _nameController.dispose();
     _emailController.dispose();
     _roleCodeController.dispose();
     _accountPasswordController.dispose();
-    _usersBloc.close();
     super.dispose();
   }
 
@@ -2100,7 +2103,7 @@ class _CreateAdminPageState extends State<CreateAdminPage>
 
       // حفظ الأقسام المفعلة
       final service = EnabledModulesService();
-      service.saveEnabledModules(_enabledModules);
+      await service.saveEnabledModules(_enabledModules);
 
       // حفظ دور المدير في Firestore مباشرة
       if (currentUser.email == null) {
@@ -2123,25 +2126,21 @@ class _CreateAdminPageState extends State<CreateAdminPage>
           .doc(currentUser.uid);
 
       await FirebaseFirestore.instance.runTransaction((transaction) async {
-        transaction.set(
-          roleRef,
-          {
-            'name': 'admin',
-            'displayName': 'المدير',
-            'description': 'دور المدير الأساسي مع جميع الصلاحيات',
-            'permissions': allPermissionIds,
-            'isActive': true, // إضافة isActive
-            'createdAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
+        transaction.set(roleRef, {
+          'name': 'admin',
+          'displayName': 'المدير',
+          'description': 'دور المدير الأساسي مع جميع الصلاحيات',
+          'permissions': allPermissionIds,
+          'isActive': true, // إضافة isActive
+          'createdAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
         // ⚠️ set بدمج (لا update) — مستند المستخدم قد
         // لا يوجد بعد (مسار الحساب الجديد) وupdate
         // يرمي not-found فتُلغى المعاملة. set بدمج
         // ينشئه أو يدمجه — ذري مع إنشاء الدور.
-        transaction.set(
-          adminUserRef,
-          {'roleIds': ['admin']},
-          SetOptions(merge: true),
-        );
+        transaction.set(adminUserRef, {
+          'roleIds': ['admin'],
+        }, SetOptions(merge: true));
       });
 
       if (mounted) {
@@ -2423,7 +2422,7 @@ class _CreateAdminPageState extends State<CreateAdminPage>
       final registerFuture = () async {
         final organizationEmail = currentUser.email;
         if (organizationEmail != null && organizationEmail.isNotEmpty) {
-          await OneSignalNotificationService.registerPlayerIdForUser(
+          await FirebaseNotificationService.registerPlayerIdForUser(
             uid: currentUser.uid,
             organizationEmail: organizationEmail,
           );
@@ -2513,9 +2512,3 @@ class _CreateAdminPageState extends State<CreateAdminPage>
     }
   }
 }
-
-
-
-
-
-

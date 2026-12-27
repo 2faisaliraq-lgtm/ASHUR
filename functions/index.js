@@ -30,9 +30,35 @@ function isNotificationSettingEnabled(settings, key, defaultValue = false) {
 admin.initializeApp();
 
 const db = admin.firestore();
-const ONESIGNAL_APP_ID = "e309b00d-2d36-4285-ac55-f7b5831d731d";
 const notificationSettingsCache = new Map();
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 دقائق
+
+async function sendFirebasePush(tokens, { title, body, data = {} }) {
+  const allTokens = [...new Set(tokens)].filter(
+    (token) => typeof token === "string" && token.trim(),
+  );
+  let sent = 0;
+  let failed = 0;
+  for (let index = 0; index < allTokens.length; index += 500) {
+    const batchTokens = allTokens.slice(index, index + 500);
+    const stringData = Object.fromEntries(
+      Object.entries(data).map(([key, value]) => [key, String(value)]),
+    );
+    const result = await admin.messaging().sendEachForMulticast({
+      tokens: batchTokens,
+      notification: { title, body },
+      data: stringData,
+      android: {
+        priority: "high",
+        notification: { channelId: "ashur_notifications", sound: "default" },
+      },
+      apns: { payload: { aps: { sound: "default" } } },
+    });
+    sent += result.successCount;
+    failed += result.failureCount;
+  }
+  return { sent, failed };
+}
 
 // Callable methods use the Admin SDK, which bypasses Firestore Rules. Bind
 // every client supplied tenant to the authenticated owner or a live member
@@ -40,6 +66,12 @@ const CACHE_TTL_MS = 5 * 60 * 1000; // 5 دقائق
 async function requireOrganizationAccess(context, requestedEmail) {
   if (!context?.auth) {
     throw new functions.https.HttpsError("unauthenticated", "يجب تسجيل الدخول");
+  }
+  if (context.auth.token?.email_verified !== true) {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "يجب تأكيد البريد الإلكتروني أولاً",
+    );
   }
 
   const organizationEmail = normalizeOrganizationEmail(requestedEmail);
@@ -200,39 +232,11 @@ async function sendScheduledOrganizationPush({
   type,
   data = {},
 }) {
-  const restApiKey = process.env.ONESIGNAL_REST_API_KEY;
-  if (!restApiKey) throw new Error("ONESIGNAL_REST_API_KEY is not configured");
-  const ids = Array.from(recipients);
-  const errors = [];
-  for (let index = 0; index < ids.length; index += 2000) {
-    const response = await fetch("https://api.onesignal.com/notifications", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        Authorization: `Key ${restApiKey}`,
-      },
-      body: JSON.stringify({
-        app_id: ONESIGNAL_APP_ID,
-        include_subscription_ids: ids.slice(index, index + 2000),
-        target_channel: "push",
-        headings: { en: title, ar: title },
-        contents: { en: body, ar: body },
-        data: { ...data, type, organization_email: organizationEmail },
-        android_sound: "default",
-        android_priority: 10,
-      }),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      errors.push(
-        `OneSignal batch ${Math.floor(index / 2000) + 1} failed ${response.status}: ${JSON.stringify(result).slice(0, 500)}`,
-      );
-      continue;
-    }
-  }
-  if (errors.length > 0) {
-    throw new Error(`OneSignal partial failures: ${errors.join("; ")}`);
-  }
+  await sendFirebasePush(Array.from(recipients), {
+    title,
+    body,
+    data: { ...data, type, organization_email: organizationEmail },
+  });
   await db
     .collection(organizationEmail)
     .doc("notifications")
@@ -247,7 +251,6 @@ async function sendScheduledOrganizationPush({
 }
 
 const onSubscriptionWrittenSendPush = functions
-  .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"] })
   .firestore.document(
     "{organizationEmail}/subscriptions/subscriptions/{subscriptionId}",
   )
@@ -323,7 +326,6 @@ const onSubscriptionWrittenSendPush = functions
   });
 
 const onInvoiceWrittenSendPush = functions
-  .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"] })
   .firestore.document("{organizationEmail}/invoices/invoices/{invoiceId}")
   .onWrite(async (change, context) => {
     if (!change.after.exists) return null;
@@ -878,7 +880,7 @@ exports.createSubscriptionAtomic = functions.https.onCall(
           if (!typeSnapshot.exists) {
             throw new Error("نوع الاشتراك غير موجود");
           }
-          if (typeSnapshot.data()?.["activationQuantity"] < 1) {
+          if ((Number(typeSnapshot.data()?.["activationQuantity"]) || 0) < 1) {
             throw new Error("لا توجد تفعيلات كافية للشحن");
           }
         }
@@ -1020,7 +1022,7 @@ exports.createSubscriptionAtomic = functions.https.onCall(
           // all reads to be executed before all writes."
           if (customerRef && customerSnapshot && customerSnapshot.exists) {
             transaction.update(customerRef, {
-              invoiceIds: admin.firestore.FieldValue.arrayUnion([invoice.id]),
+              invoiceIds: admin.firestore.FieldValue.arrayUnion(invoice.id),
               updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
           }
@@ -1429,7 +1431,7 @@ exports.renewSubscriptionAtomic = functions.https.onCall(
           if (!typeSnapshot.exists) {
             throw new Error("نوع الاشتراك غير موجود");
           }
-          if (typeSnapshot.data()?.["activationQuantity"] < 1) {
+          if ((Number(typeSnapshot.data()?.["activationQuantity"]) || 0) < 1) {
             throw new Error("لا توجد تفعيلات كافية للشحن");
           }
           // ✅ إصلاح تحقق يدوي (2026-10-08): أُزيلت الزيادة
@@ -1511,8 +1513,7 @@ exports.renewSubscriptionAtomic = functions.https.onCall(
             isAutoRenew != null
               ? isAutoRenew
               : (currentSubscription.isAutoRenew ?? false),
-          isPaid:
-            isPaid != null ? isPaid : (currentSubscription.isPaid ?? false),
+          isPaid: isPaid != null ? isPaid : false,
           totalPaid: 0,
           remainingAmount: currentSubscription.price ?? 0,
           nextBillingDate: admin.firestore.Timestamp.fromDate(newEndDate),
@@ -1962,9 +1963,12 @@ exports.updateSubscriptionStatusAtomic = functions.https.onCall(
         // داخل المعاملة ومقارنته مباشرة مع القيمة المتوقعة.
         if (expectedUpdatedAt) {
           const existingUpdatedAt = docSnapshot.data()["updatedAt"]?.toDate();
+          const expectedDate = toDateValue(expectedUpdatedAt);
           if (
             existingUpdatedAt &&
-            existingUpdatedAt.getTime() !== expectedUpdatedAt
+            expectedDate &&
+            !isNaN(expectedDate.getTime()) &&
+            existingUpdatedAt.getTime() !== expectedDate.getTime()
           ) {
             throw new Error(
               "تم تعديل الاشتراك من قبل مستخدم آخر، يرجى إعادة المحاولة",
@@ -1975,10 +1979,14 @@ exports.updateSubscriptionStatusAtomic = functions.https.onCall(
         const previousStatus = docSnapshot.data()["status"];
         const now = admin.firestore.FieldValue.serverTimestamp();
 
-        // Update status
+        // Update status (and subscriptionTypeId if changed)
         transaction.update(subscriptionDocRef, {
           status,
           updatedAt: now,
+          ...(newSubscriptionTypeId &&
+          newSubscriptionTypeId !== oldSubscriptionTypeId
+            ? { subscriptionTypeId: newSubscriptionTypeId }
+            : {}),
           ...(updatedBy ? { updatedBy } : {}),
           ...(reason ? { statusChangeReason: reason } : {}),
         });
@@ -2003,7 +2011,7 @@ exports.updateSubscriptionStatusAtomic = functions.https.onCall(
 
         // Update relatedLogIds in subscription document
         transaction.update(subscriptionDocRef, {
-          relatedLogIds: admin.firestore.FieldValue.arrayUnion([logDocRef.id]),
+          relatedLogIds: admin.firestore.FieldValue.arrayUnion(logDocRef.id),
         });
       });
 
@@ -2099,10 +2107,21 @@ exports.rechargeActivationsAtomic = functions.https.onCall(
       );
     }
 
-    if (quantity <= 0) {
+    if (!Number.isInteger(quantity) || quantity <= 0) {
       throw new functions.https.HttpsError(
         "invalid-argument",
-        "كمية الشحن يجب أن تكون أكبر من صفر",
+        "كمية الشحن يجب أن تكون عدداً صحيحاً أكبر من صفر",
+      );
+    }
+
+    if (
+      typeof pricePerActivation !== "number" ||
+      !Number.isFinite(pricePerActivation) ||
+      pricePerActivation < 0
+    ) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "سعر التفعيلة غير صالح",
       );
     }
 
@@ -2113,7 +2132,7 @@ exports.rechargeActivationsAtomic = functions.https.onCall(
     );
 
     const totalPrice = quantity * pricePerActivation;
-    const rechargeId = Date.now().toString();
+    const rechargeId = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
 
     try {
       await db.runTransaction(async (transaction) => {
@@ -3066,21 +3085,21 @@ exports.createCustomerAtomic = functions.https.onCall(async (data, context) => {
         statsDocRef,
         {
           totalCustomers: admin.firestore.FieldValue.increment(1),
-          activeCustomers: isActive
-            ? admin.firestore.FieldValue.increment(1)
-            : 0,
-          inactiveCustomers: isInactive
-            ? admin.firestore.FieldValue.increment(1)
-            : 0,
-          blockedCustomers: isBlocked
-            ? admin.firestore.FieldValue.increment(1)
-            : 0,
-          customersWithGroups: hasGroup
-            ? admin.firestore.FieldValue.increment(1)
-            : 0,
-          customersWithoutGroups: hasGroup
-            ? 0
-            : admin.firestore.FieldValue.increment(1),
+          activeCustomers: admin.firestore.FieldValue.increment(
+            isActive ? 1 : 0,
+          ),
+          inactiveCustomers: admin.firestore.FieldValue.increment(
+            isInactive ? 1 : 0,
+          ),
+          blockedCustomers: admin.firestore.FieldValue.increment(
+            isBlocked ? 1 : 0,
+          ),
+          customersWithGroups: admin.firestore.FieldValue.increment(
+            hasGroup ? 1 : 0,
+          ),
+          customersWithoutGroups: admin.firestore.FieldValue.increment(
+            hasGroup ? 0 : 1,
+          ),
           totalPurchases: admin.firestore.FieldValue.increment(
             statsOpeningBalance > 0 ? statsOpeningBalance : 0,
           ),
@@ -3088,12 +3107,9 @@ exports.createCustomerAtomic = functions.https.onCall(async (data, context) => {
           totalDebtAmount: admin.firestore.FieldValue.increment(
             statsOpeningBalance > 0 ? statsOpeningBalance : 0,
           ),
-          totalCreditAmount:
-            statsOpeningBalance < 0
-              ? admin.firestore.FieldValue.increment(
-                  Math.abs(statsOpeningBalance),
-                )
-              : 0,
+          totalCreditAmount: admin.firestore.FieldValue.increment(
+            statsOpeningBalance < 0 ? Math.abs(statsOpeningBalance) : 0,
+          ),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         },
         { merge: true },
@@ -3459,37 +3475,42 @@ exports.updateCustomerAtomic = functions.https.onCall(async (data, context) => {
       transaction.set(
         statsDocRef,
         {
-          totalCustomers: 0, // لا يتغير عدد العملاء عند التحديث
-          activeCustomers:
+          totalCustomers: admin.firestore.FieldValue.increment(0), // لا يتغير عدد العملاء عند التحديث
+          activeCustomers: admin.firestore.FieldValue.increment(
             isNewActive && !isOldActive
-              ? admin.firestore.FieldValue.increment(1)
+              ? 1
               : !isNewActive && isOldActive
-                ? admin.firestore.FieldValue.increment(-1)
+                ? -1
                 : 0,
-          inactiveCustomers:
+          ),
+          inactiveCustomers: admin.firestore.FieldValue.increment(
             isNewInactive && !isOldInactive
-              ? admin.firestore.FieldValue.increment(1)
+              ? 1
               : !isNewInactive && isOldInactive
-                ? admin.firestore.FieldValue.increment(-1)
+                ? -1
                 : 0,
-          blockedCustomers:
+          ),
+          blockedCustomers: admin.firestore.FieldValue.increment(
             isNewBlocked && !isOldBlocked
-              ? admin.firestore.FieldValue.increment(1)
+              ? 1
               : !isNewBlocked && isOldBlocked
-                ? admin.firestore.FieldValue.increment(-1)
+                ? -1
                 : 0,
-          customersWithGroups:
+          ),
+          customersWithGroups: admin.firestore.FieldValue.increment(
             hasNewGroup && !oldHasGroup
-              ? admin.firestore.FieldValue.increment(1)
+              ? 1
               : !hasNewGroup && oldHasGroup
-                ? admin.firestore.FieldValue.increment(-1)
+                ? -1
                 : 0,
-          customersWithoutGroups:
+          ),
+          customersWithoutGroups: admin.firestore.FieldValue.increment(
             hasNewGroup && !oldHasGroup
-              ? admin.firestore.FieldValue.increment(-1)
+              ? -1
               : !hasNewGroup && oldHasGroup
-                ? admin.firestore.FieldValue.increment(1)
+                ? 1
                 : 0,
+          ),
           totalPurchases: admin.firestore.FieldValue.increment(
             (statsOpeningBalance > 0 ? statsOpeningBalance : 0) -
               (statsOldOpeningBalance > 0 ? statsOldOpeningBalance : 0),
@@ -3699,7 +3720,7 @@ exports.deleteCustomerAtomic = functions.https.onCall(async (data, context) => {
           totalCreditAmount:
             oldOpeningBalance < 0
               ? admin.firestore.FieldValue.increment(
-                  Math.abs(oldOpeningBalance),
+                  -Math.abs(oldOpeningBalance),
                 )
               : admin.firestore.FieldValue.increment(0),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -3891,30 +3912,19 @@ exports.createInvoiceAtomic = functions.https.onCall(async (data, context) => {
       if (invoice.customerId) {
         if (customerSnapshot && customerSnapshot.exists) {
           let debtAmount = 0;
-          if (invoice.type === "cash") {
-            debtAmount = invoice.paidAmount;
-          } else if (
+          if (
             invoice.type === "sales" ||
             invoice.type === "subscription"
           ) {
-            debtAmount = invoice.remainingAmount;
-          } else if (invoice.type === "purchase") {
-            debtAmount = -invoice.totalAmount;
+            debtAmount = Number(invoice.remainingAmount) || 0;
+          } else if (
+            invoice.type === "purchase" ||
+            invoice.type === "sales_return"
+          ) {
+            debtAmount = -(Number(invoice.remainingAmount) || 0);
           }
 
           if (debtAmount !== 0) {
-            // ✅ تم الإصلاح: استخدام FieldValue.increment() للذريّة
-            //
-            // ✅ ملاحظة مهمة للمرمجين المستقبليين:
-            // تم تغيير تحديث totalDebt من Read-Modify-Write إلى FieldValue.increment().
-            // FieldValue.increment() يُنفَّذ ذرياً على جانب الخادم
-            // ولا يمكن أن يتأثر بالتعديلات المتزامنة.
-            //
-            // ✅ لماذا FieldValue.increment() ذري؟
-            // Firestore يضيف القيمة مباشرة إلى القيمة الحالية في الخادم.
-            // لا يحتاج إلى قراءة القيمة الحالية ثم كتابتها.
-            // هذا يمنع تماماً مشكلة Read-Modify-Write حيث يقوم مستخدمان
-            // بقراءة نفس القيمة ثم كتابة قيمة معدلة.
             transaction.update(customerRef, {
               totalDebt: admin.firestore.FieldValue.increment(debtAmount),
               updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -3923,18 +3933,14 @@ exports.createInvoiceAtomic = functions.https.onCall(async (data, context) => {
         }
       }
 
-      // ⚠️ إصلاح يدوي (2026-10-08): أُزيل قوس إغلاق زائد
-      // كان هنا يغلق معاملة runTransaction قبل أوانها، مما
-      // دفع كود الصندوق والسجل (أدناه) خارج المعاملة حيث
-      // transaction خارج النطاق — وهذا يكسر الذرية ويسبب
-      // خطأ نحويًا. كود الصندوق والسجل أدناه يجب أن يبقى
-      // داخل المعاملة ليكون ذرياً مع إنشاء الفاتورة وتحديث
-      // الدين. لا تُضِف قوس إغلاق هنا أبداً.
-
       // Update cashbox if applicable
-      if (invoice.paidAmount && invoice.paidAmount !== 0) {
-        const direction = invoice.type === "purchase" ? "out" : "in";
-        const amount = invoice.paidAmount;
+      const createPaidAmount = Number(invoice.paidAmount) || 0;
+      if (createPaidAmount !== 0) {
+        const direction =
+          invoice.type === "purchase" || invoice.type === "sales_return"
+            ? "out"
+            : "in";
+        const amount = createPaidAmount;
         if (cashboxSnapshot && cashboxSnapshot.exists) {
           transaction.update(cashboxRef, {
             currentBalance: admin.firestore.FieldValue.increment(
@@ -4106,9 +4112,14 @@ exports.updateInvoiceAtomic = functions.https.onCall(async (data, context) => {
       // Check for concurrent modification
       if (expectedUpdatedAt) {
         const existingUpdatedAt = docSnapshot.data()?.["updatedAt"]?.toDate();
+        const expectedTime =
+          typeof expectedUpdatedAt === "number"
+            ? expectedUpdatedAt
+            : new Date(expectedUpdatedAt).getTime();
         if (
           existingUpdatedAt &&
-          existingUpdatedAt.getTime() !== expectedUpdatedAt.getTime()
+          Number.isFinite(expectedTime) &&
+          existingUpdatedAt.getTime() !== expectedTime
         ) {
           throw new Error(
             "تم تعديل الفاتورة من قبل مستخدم آخر، يرجى إعادة المحاولة",
@@ -4118,14 +4129,8 @@ exports.updateInvoiceAtomic = functions.https.onCall(async (data, context) => {
 
       const prevInvoice = docSnapshot.data();
 
-      // ✅ إصلاح ذري (2026-10-08): قراءة مستندي العميل والصندوق
-      // قبل أي كتابة. Firestore يفرض قاعدة صارمة: جميع عمليات
-      // القراءة (transaction.get) يجب أن تتم قبل جميع عمليات
-      // الكتابة (set/update/delete) داخل نفس المعاملة.
-      // كان الكود يقرأ العميل والصندوق بعد transaction.update(invoiceDocRef)
-      // مما يخالف القاعدة ويسبب خطأ:
-      //   'Transactions require all reads to be executed before all writes.'
-      // ⚠️ لا تُرجع هذه القراءات إلى بعد الكتابات أبداً.
+      // ✅ قراءة مستندي العميل (الحالي والقديم عند التغيير) والصندوق
+      // قبل أي كتابة التزاماً بقواعد معاملات Firestore.
       let customerRef = null;
       let customerSnapshot = null;
       if (invoice.customerId) {
@@ -4137,6 +4142,17 @@ exports.updateInvoiceAtomic = functions.https.onCall(async (data, context) => {
         customerSnapshot = await transaction.get(customerRef);
       }
 
+      let prevCustomerRef = null;
+      let prevCustomerSnapshot = null;
+      if (prevInvoice.customerId && prevInvoice.customerId !== invoice.customerId) {
+        prevCustomerRef = db
+          .collection(normalizedEmail)
+          .doc("customers")
+          .collection("customers")
+          .doc(prevInvoice.customerId);
+        prevCustomerSnapshot = await transaction.get(prevCustomerRef);
+      }
+
       const cashboxRef = db
         .collection(normalizedEmail)
         .doc("cashbox")
@@ -4144,65 +4160,68 @@ exports.updateInvoiceAtomic = functions.https.onCall(async (data, context) => {
         .doc("main");
       const cashboxSnapshot = await transaction.get(cashboxRef);
 
+      // Helper to compute debt impact consistently across invoice types
+      const calcDebtImpact = (inv) => {
+        if (!inv) return 0;
+        if (inv.type === "sales" || inv.type === "subscription") {
+          return Number(inv.remainingAmount) || 0;
+        }
+        if (inv.type === "purchase") {
+          return -(Number(inv.remainingAmount) || 0);
+        }
+        if (inv.type === "sales_return") {
+          return -(Number(inv.remainingAmount) || 0);
+        }
+        return 0;
+      };
+
       // Update invoice document
       transaction.update(invoiceDocRef, {
         ...invoice,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
 
-      // Update customer debt if applicable
-      if (invoice.customerId) {
-        if (customerSnapshot && customerSnapshot.exists) {
-          const originalAmount =
-            prevInvoice.type === "cash"
-              ? prevInvoice.paidAmount
-              : prevInvoice.remainingAmount;
-          const newAmount =
-            invoice.type === "cash"
-              ? invoice.paidAmount
-              : invoice.remainingAmount;
-          const debtAmount = newAmount - originalAmount;
-
-          if (debtAmount !== 0) {
-            // ✅ تم الإصلاح: استخدام FieldValue.increment() للذريّة
-            //
-            // ✅ ملاحظة مهمة للمرمجين المستقبليين:
-            // تم تغيير تحديث totalDebt من Read-Modify-Write إلى FieldValue.increment().
-            // FieldValue.increment() يُنفَّذ ذرياً على جانب الخادم
-            // ولا يمكن أن يتأثر بالتعديلات المتزامنة.
-            //
-            // ✅ لماذا FieldValue.increment() ذري؟
-            // Firestore يضيف القيمة مباشرة إلى القيمة الحالية في الخادم.
-            // لا يحتاج إلى قراءة القيمة الحالية ثم كتابتها.
-            // هذا يمنع تماماً مشكلة Read-Modify-Write حيث يقوم مستخدمان
-            // بقراءة نفس القيمة ثم كتابة قيمة معدلة.
-            transaction.update(customerRef, {
-              totalDebt: admin.firestore.FieldValue.increment(debtAmount),
-              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-          }
+      // Reverse old customer debt when customerId changed
+      if (prevCustomerRef && prevCustomerSnapshot && prevCustomerSnapshot.exists) {
+        const oldDebt = calcDebtImpact(prevInvoice);
+        if (oldDebt !== 0) {
+          transaction.update(prevCustomerRef, {
+            totalDebt: admin.firestore.FieldValue.increment(-oldDebt),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
         }
       }
 
-      // ⚠️ إصلاح يدوي (2026-10-08): أُضيف قوس إغلاق
-      // أعلاه لإغلاق شرط invoice.customerId الذي كان
-      // مفتوحاً دون إغلاق، مما جعل كود الصندوق والسجل
-      // (أدناه) داخله خطأً، وأدى إلى عدم إغلاق معاملة
-      // runTransaction وخطأ نحويًا. كود الصندوق والسجل
-      // يجب أن يكون في مستوى المعاملة مباشرة.
-      // لا تُحذف أقواس الإغلاق أعلاه أبداً.
+      // Update customer debt if applicable
+      if (invoice.customerId && customerSnapshot && customerSnapshot.exists) {
+        const oldDebt =
+          prevInvoice.customerId === invoice.customerId
+            ? calcDebtImpact(prevInvoice)
+            : 0;
+        const newDebt = calcDebtImpact(invoice);
+        const debtAmount = newDebt - oldDebt;
 
-      // Update cashbox (net impact: reverse old + apply new)
+        if (debtAmount !== 0) {
+          transaction.update(customerRef, {
+            totalDebt: admin.firestore.FieldValue.increment(debtAmount),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+      }
+
+      // Update cashbox (net impact using paidAmount consistently)
       if (cashboxSnapshot.exists) {
         let netBalance = 0;
-        const prevDirection = prevInvoice.type === "purchase" ? "out" : "in";
-        const newDirection = invoice.type === "purchase" ? "out" : "in";
-        const prevAmount =
-          prevInvoice.type === "cash"
-            ? prevInvoice.paidAmount
-            : prevInvoice.totalAmount;
-        const newAmount =
-          invoice.type === "cash" ? invoice.paidAmount : invoice.totalAmount;
+        const prevDirection =
+          prevInvoice.type === "purchase" || prevInvoice.type === "sales_return"
+            ? "out"
+            : "in";
+        const newDirection =
+          invoice.type === "purchase" || invoice.type === "sales_return"
+            ? "out"
+            : "in";
+        const prevAmount = Number(prevInvoice.paidAmount) || 0;
+        const newAmount = Number(invoice.paidAmount) || 0;
         netBalance += prevDirection === "in" ? -prevAmount : prevAmount;
         netBalance += newDirection === "in" ? newAmount : -newAmount;
 
@@ -4210,7 +4229,7 @@ exports.updateInvoiceAtomic = functions.https.onCall(async (data, context) => {
           transaction.update(cashboxRef, {
             currentBalance: admin.firestore.FieldValue.increment(netBalance),
             lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
-            updatedBy: invoice.createdBy,
+            updatedBy: invoice.createdBy || context.auth.uid,
           });
         }
       }
@@ -4347,9 +4366,14 @@ exports.deleteInvoiceAtomic = functions.https.onCall(async (data, context) => {
       // Check for concurrent modification
       if (expectedUpdatedAt) {
         const existingUpdatedAt = invoiceData?.["updatedAt"]?.toDate();
+        const expectedTime =
+          typeof expectedUpdatedAt === "number"
+            ? expectedUpdatedAt
+            : new Date(expectedUpdatedAt).getTime();
         if (
           existingUpdatedAt &&
-          existingUpdatedAt.getTime() !== expectedUpdatedAt.getTime()
+          Number.isFinite(expectedTime) &&
+          existingUpdatedAt.getTime() !== expectedTime
         ) {
           throw new Error(
             "تم تعديل الفاتورة من قبل مستخدم آخر، يرجى إعادة المحاولة",
@@ -4390,30 +4414,19 @@ exports.deleteInvoiceAtomic = functions.https.onCall(async (data, context) => {
       if (invoiceData.customerId) {
         if (customerSnapshot && customerSnapshot.exists) {
           let debtAmount = 0;
-          if (invoiceData.type === "cash") {
-            debtAmount = invoiceData.paidAmount;
-          } else if (
+          if (
             invoiceData.type === "sales" ||
             invoiceData.type === "subscription"
           ) {
-            debtAmount = invoiceData.remainingAmount;
-          } else if (invoiceData.type === "purchase") {
-            debtAmount = -invoiceData.totalAmount;
+            debtAmount = Number(invoiceData.remainingAmount) || 0;
+          } else if (
+            invoiceData.type === "purchase" ||
+            invoiceData.type === "sales_return"
+          ) {
+            debtAmount = -(Number(invoiceData.remainingAmount) || 0);
           }
 
           if (debtAmount !== 0) {
-            // ✅ تم الإصلاح: استخدام FieldValue.increment() للذريّة
-            //
-            // ✅ ملاحظة مهمة للمرمجين المستقبليين:
-            // تم تغيير تحديث totalDebt من Read-Modify-Write إلى FieldValue.increment().
-            // FieldValue.increment() يُنفَّذ ذرياً على جانب الخادم
-            // ولا يمكن أن يتأثر بالتعديلات المتزامنة.
-            //
-            // ✅ لماذا FieldValue.increment() ذري؟
-            // Firestore يضيف القيمة مباشرة إلى القيمة الحالية في الخادم.
-            // لا يحتاج إلى قراءة القيمة الحالية ثم كتابتها.
-            // هذا يمنع تماماً مشكلة Read-Modify-Write حيث يقوم مستخدمان
-            // بقراءة نفس القيمة ثم كتابة قيمة معدلة.
             transaction.update(customerRef, {
               totalDebt: admin.firestore.FieldValue.increment(-debtAmount),
               invoiceCount: admin.firestore.FieldValue.increment(-1),
@@ -4423,28 +4436,22 @@ exports.deleteInvoiceAtomic = functions.https.onCall(async (data, context) => {
         }
       }
 
-      // ⚠️ إصلاح يدوي (2026-10-08): أُضيف قوس إغلاق
-      // أعلاه لإغلاق شرط invoiceData.customerId الذي كان
-      // مفتوحاً دون إغلاق، مما جعل كود الصندوق والسجل
-      // (أدناه) داخله خطأً، وأدى إلى عدم إغلاق معاملة
-      // runTransaction وخطأ نحويًا. كود الصندوق والسجل
-      // يجب أن يكون في مستوى المعاملة مباشرة.
-      // لا تُحذف أقواس الإغلاق أعلاه أبداً.
-
-      // Reverse cashbox impact
+      // Reverse cashbox impact using paidAmount consistently
       if (cashboxSnapshot.exists) {
-        const direction = invoiceData.type === "purchase" ? "out" : "in";
-        const amount =
-          invoiceData.type === "cash"
-            ? invoiceData.paidAmount
-            : invoiceData.totalAmount;
-        transaction.update(cashboxRef, {
-          currentBalance: admin.firestore.FieldValue.increment(
-            direction === "in" ? -amount : amount,
-          ),
-          lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
-          updatedBy: context.auth.uid,
-        });
+        const direction =
+          invoiceData.type === "purchase" || invoiceData.type === "sales_return"
+            ? "out"
+            : "in";
+        const amount = Number(invoiceData.paidAmount) || 0;
+        if (amount !== 0) {
+          transaction.update(cashboxRef, {
+            currentBalance: admin.firestore.FieldValue.increment(
+              direction === "in" ? -amount : amount,
+            ),
+            lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+            updatedBy: context.auth.uid,
+          });
+        }
       }
 
       // Create log entry
@@ -4781,6 +4788,7 @@ exports.resetPasswordWithOTP = functions.https.onCall(async (data) => {
   try {
     const user = await admin.auth().getUserByEmail(normalizedEmail);
     await admin.auth().updateUser(user.uid, { password: newPassword });
+    await admin.auth().revokeRefreshTokens(user.uid);
   } catch (error) {
     if (error.code === "auth/user-not-found") {
       throw new functions.https.HttpsError("not-found", "المستخدم غير موجود");
@@ -4899,11 +4907,9 @@ exports.preventInvoicesForDeletedCustomers = functions.firestore
 // ✅ نهاية التحقق من العمليات الذرية في قسم الاشتراكات ✅
 // ════════════════════════════════════════════════════════════════════════
 
-// Send OneSignal alerts to the active app user’s registered device. The
+// Send FCM alerts to the active app user’s registered device. The
 // Firebase owner can act for a verified role-switched member in the same org.
-exports.sendSelfOneSignalNotification = functions
-  .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"] })
-  .https.onCall(async (data, context) => {
+exports.sendSelfFirebaseNotification = functions.https.onCall(async (data, context) => {
     if (!context.auth) {
       throw new functions.https.HttpsError(
         "unauthenticated",
@@ -4913,9 +4919,9 @@ exports.sendSelfOneSignalNotification = functions
 
     const title = typeof data?.title === "string" ? data.title.trim() : "";
     const body = typeof data?.body === "string" ? data.body.trim() : "";
-    const subscriptionId =
-      typeof data?.subscriptionId === "string"
-        ? data.subscriptionId.trim()
+    const fcmToken =
+      typeof data?.fcmToken === "string"
+        ? data.fcmToken.trim()
         : "";
     const requestedUserId =
       typeof data?.userId === "string" ? data.userId.trim() : "";
@@ -4948,7 +4954,7 @@ exports.sendSelfOneSignalNotification = functions
       body.length > 2000 ||
       !notificationType ||
       !notificationKey ||
-      !subscriptionId ||
+      !fcmToken ||
       requestedUserId.length > 128 ||
       requestedUserId.includes("/") ||
       notificationKey.length > 100 ||
@@ -5479,11 +5485,11 @@ exports.sendSelfOneSignalNotification = functions
       }
     }
     const ownedIds = new Set([
-      ...(typeof userData.oneSignalPlayerId === "string"
-        ? [userData.oneSignalPlayerId]
+      ...(typeof userData.fcmToken === "string"
+        ? [userData.fcmToken]
         : []),
-      ...(Array.isArray(userData.oneSignalPlayerIds)
-        ? userData.oneSignalPlayerIds
+      ...(Array.isArray(userData.fcmTokens)
+        ? userData.fcmTokens
         : []),
     ]
       .filter((id) => typeof id === "string")
@@ -5492,122 +5498,49 @@ exports.sendSelfOneSignalNotification = functions
     if (userData.notificationEnabled === false) {
       return { sent: 0, message: "إشعارات هذا المستخدم متوقفة" };
     }
-    if (!ownedIds.has(subscriptionId)) {
+    if (!ownedIds.has(fcmToken)) {
       throw new functions.https.HttpsError(
         "permission-denied",
         "الجهاز غير مرتبط بحسابك",
       );
     }
 
-    const restApiKey = process.env.ONESIGNAL_REST_API_KEY;
-    if (!restApiKey) {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "خدمة الإشعارات غير مهيأة",
-      );
-    }
-    const message = {
-      app_id: ONESIGNAL_APP_ID,
-      include_subscription_ids: [subscriptionId],
-      target_channel: "push",
-      headings: { en: title, ar: title },
-      contents: { en: body, ar: body },
-      data: {
-        ...additionalData,
-        type: notificationType,
-        organization_email: organizationEmail,
-        ...(notificationId === null
-          ? {}
-          : { notificationId: String(notificationId) }),
+    const messageData = {
+      ...additionalData,
+      type: notificationType,
+      organization_email: organizationEmail,
+      ...(notificationId === null
+        ? {}
+        : { notificationId: String(notificationId) }),
+      title,
+      body,
+    };
+    if (sendAfter) {
+      const scheduleRef = userRef.collection("scheduledFirebaseNotifications").doc();
+      await scheduleRef.set({
+        status: "pending",
+        recipients: [fcmToken],
+        organizationEmail,
+        userId,
         title,
         body,
-      },
-      android_sound: "default",
-      android_priority: 10,
-    };
-    if (sendAfter) message.send_after = sendAfter;
-
-    const response = await fetch("https://api.onesignal.com/notifications", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        Authorization: `Key ${restApiKey}`,
-      },
-      body: JSON.stringify(message),
-    });
-    const responseBody = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      console.error(
-        `OneSignal rejected self notification: ${response.status} ${JSON.stringify(responseBody).slice(0, 1000)}`,
-      );
-      throw new functions.https.HttpsError(
-        "internal",
-        "تعذر إرسال الإشعار عبر OneSignal",
-      );
-    }
-
-    if (sendAfter && typeof responseBody.id === "string") {
-      const scheduleKey =
-        notificationId === null
-          ? ""
-          : `local_${userId}_${notificationId}_${responseBody.id}`;
-      const userScheduleRef = userRef
-        .collection("oneSignalScheduledNotifications")
-        .doc(responseBody.id);
-      const userScheduleData = {
-        subscriptionId,
+        data: messageData,
+        type: notificationType,
         notificationId,
-        scheduleKey,
-        sendAfter: admin.firestore.Timestamp.fromDate(new Date(sendAfter)),
+        scheduledAt: admin.firestore.Timestamp.fromDate(new Date(sendAfter)),
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      };
-      const scheduleBatch = db.batch();
-      scheduleBatch.set(userScheduleRef, userScheduleData);
-      if (scheduleKey) {
-        const organizationScheduleRef = db
-          .collection(organizationEmail)
-          .doc("system")
-          .collection("notificationSchedules")
-          .doc(scheduleKey);
-        scheduleBatch.set(organizationScheduleRef, {
-          userId,
-          messageId: responseBody.id,
-          scheduledAt: admin.firestore.Timestamp.fromDate(
-            new Date(sendAfter),
-          ),
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-      }
-      try {
-        await scheduleBatch.commit();
-      } catch (error) {
-        try {
-          await fetch(
-            `https://api.onesignal.com/notifications/${encodeURIComponent(responseBody.id)}?app_id=${ONESIGNAL_APP_ID}`,
-            {
-              method: "DELETE",
-              headers: { Authorization: `Key ${restApiKey}` },
-            },
-          );
-        } catch (cancelError) {
-          console.error(
-            `Failed to clean up untracked OneSignal schedule ${responseBody.id}: ${cancelError}`,
-          );
-        }
-        throw error;
-      }
-    } else if (sendAfter) {
-      throw new functions.https.HttpsError(
-        "internal",
-        "لم تُرجع خدمة الإشعارات معرّف الجدولة",
-      );
+      });
+      return { sent: 1, messageId: scheduleRef.id };
     }
-    return { sent: 1, messageId: responseBody.id ?? null };
+    const result = await sendFirebasePush([fcmToken], {
+      title,
+      body,
+      data: messageData,
+    });
+    return { sent: result.sent, messageId: null };
   });
 
-exports.cancelSelfOneSignalNotification = functions
-  .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"] })
-  .https.onCall(async (data, context) => {
+exports.cancelSelfFirebaseNotification = functions.https.onCall(async (data, context) => {
     if (!context.auth) {
       throw new functions.https.HttpsError(
         "unauthenticated",
@@ -5615,7 +5548,7 @@ exports.cancelSelfOneSignalNotification = functions
       );
     }
     const messageId =
-      typeof data?.messageId === "string" ? data.messageId.trim() : "";
+      typeof data?.scheduleId === "string" ? data.scheduleId.trim() : "";
     const requestedUserId =
       typeof data?.userId === "string" ? data.userId.trim() : "";
     const callerEmail = context.auth.token.email;
@@ -5668,7 +5601,7 @@ exports.cancelSelfOneSignalNotification = functions
         "حساب المستخدم غير نشط أو غير مسجل",
       );
     }
-    const schedulesRef = userRef.collection("oneSignalScheduledNotifications");
+    const schedulesRef = userRef.collection("scheduledFirebaseNotifications");
     let scheduleRef = schedulesRef.doc(messageId);
     let scheduleSnapshot = await scheduleRef.get();
     let scheduleData = scheduleSnapshot.exists ? scheduleSnapshot.data() : null;
@@ -5721,283 +5654,62 @@ exports.cancelSelfOneSignalNotification = functions
         await organizationScheduleToDelete.delete();
       }
     };
-    const restApiKey = process.env.ONESIGNAL_REST_API_KEY;
-    if (!restApiKey) {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "خدمة الإشعارات غير مهيأة",
-      );
-    }
-    const response = await fetch(
-      `https://api.onesignal.com/notifications/${encodeURIComponent(messageId)}?app_id=e309b00d-2d36-4285-ac55-f7b5831d731d`,
-      { method: "DELETE", headers: { Authorization: `Key ${restApiKey}` } },
-    );
-    const responseBody = await response.json().catch(() => ({}));
-    if (response.status === 404) {
-      await deleteScheduleMetadata();
-      return { canceled: true, alreadyAbsent: true };
-    }
-    if (!response.ok) {
-      console.error(
-        `OneSignal rejected cancellation: ${response.status} ${JSON.stringify(responseBody).slice(0, 1000)}`,
-      );
-      throw new functions.https.HttpsError(
-        "internal",
-        "تعذر إلغاء الإشعار المجدول",
-      );
-    }
     await deleteScheduleMetadata();
     return { canceled: true };
   });
 
-// Cancel group subscription-expiry schedules that still target the device
-// being signed out. These OneSignal schedules can outlive the user's session.
-exports.cancelSubscriptionExpirySchedulesForDevice = functions
-  .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"] })
-  .https.onCall(async (data, context) => {
+// Remove this FCM token from pending group expiry reminders before sign-out.
+exports.cancelSubscriptionExpirySchedulesForDevice = functions.https.onCall(
+  async (data, context) => {
     if (!context.auth) {
-      throw new functions.https.HttpsError(
-        "unauthenticated",
-        "يجب تسجيل الدخول",
-      );
+      throw new functions.https.HttpsError("unauthenticated", "يجب تسجيل الدخول");
     }
-    const subscriptionId =
-      typeof data?.subscriptionId === "string"
-        ? data.subscriptionId.trim()
-        : "";
-    const requestedUserId =
-      typeof data?.userId === "string" ? data.userId.trim() : "";
+    const fcmToken = typeof data?.fcmToken === "string" ? data.fcmToken.trim() : "";
+    const userId = typeof data?.userId === "string" ? data.userId.trim() : context.auth.uid;
     const callerEmail = context.auth.token.email;
-    if (
-      !subscriptionId ||
-      subscriptionId.length > 128 ||
-      requestedUserId.length > 128 ||
-      requestedUserId.includes("/") ||
-      typeof callerEmail !== "string" ||
-      !callerEmail.includes("@")
-    ) {
-      throw new functions.https.HttpsError(
-        "invalid-argument",
-        "بيانات إلغاء الجدولة غير صالحة",
-      );
+    if (!fcmToken || fcmToken.length > 4096 || !userId || userId.includes("/") || typeof callerEmail !== "string" || !callerEmail.includes("@")) {
+      throw new functions.https.HttpsError("invalid-argument", "بيانات إلغاء الجدولة غير صالحة");
     }
-
     const organizationEmail = normalizeOrganizationEmail(callerEmail);
-    const userId = requestedUserId || context.auth.uid;
-    const usersRef = db
-      .collection(organizationEmail)
-      .doc("users")
-      .collection("users");
-    const [authenticatedUserSnapshot, targetUserSnapshot] = await Promise.all([
+    const usersRef = db.collection(organizationEmail).doc("users").collection("users");
+    const [callerSnapshot, targetSnapshot] = await Promise.all([
       usersRef.doc(context.auth.uid).get(),
       usersRef.doc(userId).get(),
     ]);
-    if (
-      !authenticatedUserSnapshot.exists ||
-      authenticatedUserSnapshot.data()?.isActive === false ||
-      !targetUserSnapshot.exists ||
-      targetUserSnapshot.data()?.isActive === false
-    ) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "حساب المؤسسة أو المستخدم غير نشط",
-      );
+    if (!callerSnapshot.exists || callerSnapshot.data()?.isActive === false || !targetSnapshot.exists || targetSnapshot.data()?.isActive === false) {
+      throw new functions.https.HttpsError("permission-denied", "حساب المؤسسة أو المستخدم غير نشط");
     }
-    const authenticatedUserData = authenticatedUserSnapshot.data() || {};
-    const isOrganizationOwner =
-      normalizeOrganizationEmail(String(authenticatedUserData.email ?? "")) ===
-      organizationEmail;
-    if (userId !== context.auth.uid && !isOrganizationOwner) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "لا يمكن إلغاء جدولة مستخدم آخر",
-      );
+    const caller = callerSnapshot.data() || {};
+    const isOwner = normalizeOrganizationEmail(String(caller.email || "")) === organizationEmail;
+    if (userId !== context.auth.uid && !isOwner) {
+      throw new functions.https.HttpsError("permission-denied", "لا يمكن إلغاء جدولة مستخدم آخر");
     }
-    const targetUserData = targetUserSnapshot.data() || {};
-    const registeredIds = new Set([
-      ...(typeof targetUserData.oneSignalPlayerId === "string"
-        ? [targetUserData.oneSignalPlayerId]
-        : []),
-      ...(Array.isArray(targetUserData.oneSignalPlayerIds)
-        ? targetUserData.oneSignalPlayerIds
-        : []),
+    const target = targetSnapshot.data() || {};
+    const tokens = new Set([
+      ...(typeof target.fcmToken === "string" ? [target.fcmToken] : []),
+      ...(Array.isArray(target.fcmTokens) ? target.fcmTokens : []),
     ]);
-    if (!registeredIds.has(subscriptionId)) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "الجهاز غير مرتبط بحسابك",
-      );
+    if (!tokens.has(fcmToken)) {
+      throw new functions.https.HttpsError("permission-denied", "الجهاز غير مرتبط بحسابك");
     }
-
-    const schedulesSnapshot = await db
-      .collection(organizationEmail)
-      .doc("system")
-      .collection("notificationSchedules")
-      .where("recipients", "array-contains", subscriptionId)
-      .get();
-    const now = Date.now();
+    const schedules = await db.collection(organizationEmail).doc("system").collection("notificationSchedules").where("recipients", "array-contains", fcmToken).get();
     let canceledSchedules = 0;
-    for (const scheduleDoc of schedulesSnapshot.docs) {
+    for (const scheduleDoc of schedules.docs) {
       const schedule = scheduleDoc.data() || {};
-      const sendAt = schedule.sendAt?.toDate
-        ? schedule.sendAt.toDate()
-        : new Date(schedule.sendAt);
-      if (
-        schedule.managedBy !== "subscription-expiry" ||
-        schedule.scheduled !== true ||
-        !Number.isFinite(sendAt.getTime()) ||
-        sendAt.getTime() <= now
-      ) {
-        continue;
-      }
-      const messageIds = Array.isArray(schedule.oneSignalIds)
-        ? schedule.oneSignalIds.filter(
-            (messageId) => typeof messageId === "string" && messageId.trim(),
-          )
-        : [];
-      for (const messageId of messageIds) {
-        const response = await fetch(
-          `https://api.onesignal.com/notifications/${encodeURIComponent(messageId)}?app_id=${ONESIGNAL_APP_ID}`,
-          {
-            method: "DELETE",
-            headers: {
-              Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
-            },
-          },
-        );
-        const responseBody = await response.json().catch(() => ({}));
-        if (!response.ok && response.status !== 404) {
-          throw new functions.https.HttpsError(
-            "internal",
-            `تعذر إلغاء تذكير الاشتراك المجدول: ${response.status} ${JSON.stringify(responseBody).slice(0, 500)}`,
-          );
-        }
-      }
-      const remainingRecipients = Array.isArray(schedule.recipients)
-        ? schedule.recipients.filter(
-            (recipientId) =>
-              typeof recipientId === "string" && recipientId !== subscriptionId,
-          )
-        : [];
-      let replacementTitle = schedule.title;
-      let replacementBody = schedule.body;
-      if (
-        (typeof replacementTitle !== "string" ||
-          typeof replacementBody !== "string") &&
-        typeof schedule.subscriptionId === "string" &&
-        ["subscription_expired", "subscription_expiring"].includes(schedule.type)
-      ) {
-        const subscriptionSnapshot = await db
-          .collection(organizationEmail)
-          .doc("subscriptions")
-          .collection("subscriptions")
-          .doc(schedule.subscriptionId)
-          .get();
-        const subscriptionData = subscriptionSnapshot.exists
-          ? subscriptionSnapshot.data() || {}
-          : {};
-        const customerName = subscriptionData.customerName || "المشترك";
-        if (schedule.type === "subscription_expired") {
-          replacementTitle = "انتهى الاشتراك";
-          replacementBody = `انتهى اشتراك ${customerName} بتاريخ ${sendAt.toLocaleString("ar-IQ", { timeZone: "Asia/Baghdad" })}. يرجى مراجعة التجديد.`;
-        } else {
-          const endDate = toDateValue(subscriptionData.endDate);
-          const daysBefore = endDate
-            ? Math.max(
-                0,
-                Math.round((endDate.getTime() - sendAt.getTime()) / 86400000),
-              )
-            : null;
-          replacementTitle = "اشتراك يقترب من الانتهاء";
-          replacementBody = daysBefore === null
-            ? `اشتراك ${customerName} يقترب من الانتهاء. يرجى مراجعة التجديد.`
-            : `اشتراك ${customerName} ينتهي خلال ${daysBefore} يوم. يرجى مراجعة التجديد.`;
-        }
-      }
-      if (
-        remainingRecipients.length > 0 &&
-        typeof schedule.subscriptionId === "string" &&
-        typeof schedule.type === "string" &&
-        typeof replacementTitle === "string" &&
-        typeof replacementBody === "string"
-      ) {
-        const replacementMessageIds = [];
-        try {
-          for (
-            let index = 0;
-            index < remainingRecipients.length;
-            index += 2000
-          ) {
-            const response = await fetch(
-              "https://api.onesignal.com/notifications",
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json; charset=utf-8",
-                  Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
-                },
-                body: JSON.stringify({
-                  app_id: ONESIGNAL_APP_ID,
-                  include_subscription_ids: remainingRecipients.slice(
-                    index,
-                    index + 2000,
-                  ),
-                  target_channel: "push",
-                  headings: { en: replacementTitle, ar: replacementTitle },
-                  contents: { en: replacementBody, ar: replacementBody },
-                  data: {
-                    type: schedule.type,
-                    subscription_id: schedule.subscriptionId,
-                    organization_email: organizationEmail,
-                  },
-                  send_after: sendAt.toISOString(),
-                  android_sound: "default",
-                  android_priority: 10,
-                }),
-              },
-            );
-            const responseBody = await response.json().catch(() => ({}));
-            if (!response.ok || typeof responseBody.id !== "string") {
-              throw new functions.https.HttpsError(
-                "internal",
-                `تعذر إعادة جدولة تذكير بقية المستخدمين: ${response.status} ${JSON.stringify(responseBody).slice(0, 500)}`,
-              );
-            }
-            replacementMessageIds.push(responseBody.id);
-          }
-          await scheduleDoc.ref.update({
-            recipients: remainingRecipients,
-            title: replacementTitle,
-            body: replacementBody,
-            oneSignalIds: replacementMessageIds,
-          });
-        } catch (error) {
-          for (const messageId of replacementMessageIds) {
-            await fetch(
-              `https://api.onesignal.com/notifications/${encodeURIComponent(messageId)}?app_id=${ONESIGNAL_APP_ID}`,
-              {
-                method: "DELETE",
-                headers: {
-                  Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
-                },
-              },
-            ).catch(() => {});
-          }
-          throw error;
-        }
-      } else {
+      if (schedule.managedBy !== "subscription-expiry" || schedule.scheduled !== true) continue;
+      const remainingRecipients = (Array.isArray(schedule.recipients) ? schedule.recipients : []).filter((token) => token !== fcmToken);
+      if (remainingRecipients.length === 0) {
         await scheduleDoc.ref.delete();
+      } else {
+        await scheduleDoc.ref.update({ recipients: remainingRecipients });
       }
       canceledSchedules++;
     }
     return { canceledSchedules };
-  });
-
-// Organization push notifications are sent from trusted server code so the
-// OneSignal REST API key is never shipped in the client application.
-exports.sendOrganizationNotification = functions
-  .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"] })
-  .https.onCall(async (data, context) => {
+  },
+);
+// Organization push notifications are sent with Firebase Admin Messaging.
+exports.sendOrganizationNotification = functions.https.onCall(async (data, context) => {
     if (!context.auth) {
       throw new functions.https.HttpsError(
         "unauthenticated",
@@ -6613,21 +6325,6 @@ exports.sendOrganizationNotification = functions
       return { sent: 0, message: "لا يوجد مستلمون مفعّلون للإشعارات" };
     }
 
-    const restApiKey = process.env.ONESIGNAL_REST_API_KEY;
-    if (!restApiKey) {
-      console.error("ONESIGNAL_REST_API_KEY secret is not configured");
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "خدمة الإشعارات غير مهيأة",
-      );
-    }
-
-    const playerIds = Array.from(recipientPlayerIds);
-    const chunks = [];
-    for (let index = 0; index < playerIds.length; index += 2000) {
-      chunks.push(playerIds.slice(index, index + 2000));
-    }
-
     const rawData = data?.data;
     const notificationData = {};
     if (rawData && typeof rawData === "object" && !Array.isArray(rawData)) {
@@ -6663,62 +6360,114 @@ exports.sendOrganizationNotification = functions
         ? data.scheduleKey.slice(0, 180)
         : "";
 
-    const errors = [];
-    for (const playerIdChunk of chunks) {
-      const response = await fetch("https://api.onesignal.com/notifications", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          Authorization: `Key ${restApiKey}`,
-        },
-        body: JSON.stringify({
-          app_id: ONESIGNAL_APP_ID,
-          include_subscription_ids: playerIdChunk,
-          target_channel: "push",
-          contents: { en: body, ar: body },
-          headings: { en: title, ar: title },
-          data: notificationData,
-          ...(scheduleAt ? { send_after: scheduleAt.toISOString() } : {}),
-          android_sound: "default",
-          android_priority: 10,
-        }),
+    if (scheduleAt) {
+      const scheduleRef = db
+        .collection(organizationEmail)
+        .doc("system")
+        .collection("notificationSchedules")
+        .doc(scheduleKey || db.collection("scheduledIds").doc().id);
+      await scheduleRef.set({
+        status: "pending",
+        scheduled: true,
+        recipients: [...recipientPlayerIds],
+        title,
+        body,
+        type,
+        data: notificationData,
+        scheduledAt: admin.firestore.Timestamp.fromDate(scheduleAt),
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-
-      const responseBody = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        errors.push(
-          `OneSignal batch failed ${response.status}: ${JSON.stringify(responseBody).slice(0, 1000)}`,
-        );
-        continue;
-      }
-      if (scheduleAt && scheduleKey && typeof responseBody.id === "string") {
-        await db
-          .collection(organizationEmail)
-          .doc("system")
-          .collection("notificationSchedules")
-          .doc(scheduleKey)
-          .set({
-            messageId: responseBody.id,
-            scheduledAt: admin.firestore.Timestamp.fromDate(scheduleAt),
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-      }
+      return { sent: recipientPlayerIds.size, scheduled: true, messageId: scheduleRef.id };
     }
 
-    if (errors.length > 0) {
-      throw new functions.https.HttpsError(
-        "internal",
-        `تعذر إرسال إشعار المؤسسة: ${errors.join("; ")}`,
-      );
-    }
-
-    return { sent: recipientPlayerIds.size };
+    const delivery = await sendFirebasePush([...recipientPlayerIds], {
+      title,
+      body,
+      data: notificationData,
+    });
+    return { sent: delivery.sent, failed: delivery.failed };
   });
 
-// Daily server-side subscription expiry reminders; this executes even when all
-// clients are closed and uses the OneSignal REST key only on the server.
+exports.processScheduledFirebaseNotifications = functions
+  .runWith({ timeoutSeconds: 120, maxInstances: 1 })
+  .pubsub.schedule("every 1 minutes")
+  .timeZone("UTC")
+  .onRun(async () => {
+    const [organizationSchedules, personalSchedules] = await Promise.all([
+      db.collectionGroup("notificationSchedules").where("status", "==", "pending").limit(500).get(),
+      db.collectionGroup("scheduledFirebaseNotifications").where("status", "==", "pending").limit(500).get(),
+    ]);
+    const pendingDocs = new Map(
+      [...organizationSchedules.docs, ...personalSchedules.docs].map((doc) => [doc.ref.path, doc]),
+    );
+    const now = Date.now();
+    let sent = 0;
+    let failed = 0;
+
+    for (const scheduleDoc of pendingDocs.values()) {
+      const schedule = scheduleDoc.data() || {};
+      const rawScheduleTime = schedule.scheduledAt || schedule.sendAt;
+      const scheduledAt = rawScheduleTime?.toDate
+        ? rawScheduleTime.toDate()
+        : new Date(rawScheduleTime);
+      if (!Number.isFinite(scheduledAt.getTime()) || scheduledAt.getTime() > now) {
+        continue;
+      }
+      const claimed = await db.runTransaction(async (transaction) => {
+        const fresh = await transaction.get(scheduleDoc.ref);
+        if (!fresh.exists || fresh.data()?.status !== "pending") return false;
+        transaction.update(scheduleDoc.ref, {
+          status: "processing",
+          processingAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        return true;
+      });
+      if (!claimed) continue;
+
+      try {
+        const recipients = Array.isArray(schedule.recipients)
+          ? schedule.recipients.filter((token) => typeof token === "string" && token)
+          : [];
+        if (recipients.length > 0) {
+          const result = await sendFirebasePush(recipients, {
+            title: String(schedule.title || "إشعار"),
+            body: String(schedule.body || ""),
+            data: {
+              ...(schedule.data && typeof schedule.data === "object"
+                ? schedule.data
+                : {}),
+              ...(schedule.type ? { type: schedule.type } : {}),
+            },
+          });
+          sent += result.sent;
+          failed += result.failed;
+        }
+        await scheduleDoc.ref.update({
+          status: "sent",
+          scheduled: false,
+          sentAt: admin.firestore.FieldValue.serverTimestamp(),
+          sentCount: recipients.length,
+        });
+      } catch (error) {
+        await scheduleDoc.ref.update({
+          status: "pending",
+          attempts: admin.firestore.FieldValue.increment(1),
+          lastError: String(error).slice(0, 500),
+        });
+        failed++;
+      }
+    }
+    console.log("Scheduled Firebase notifications processed", {
+      candidates: pendingDocs.size,
+      sent,
+      failed,
+    });
+    return null;
+  });
+
+// Daily server-side subscription reminder reconciliation using Firebase tokens.
 exports.sendDailySubscriptionExpiryNotifications = functions
-  .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"], timeoutSeconds: 540 })
+  .runWith({ timeoutSeconds: 540 })
   .pubsub.schedule("every 60 minutes")
   .timeZone("UTC")
   .onRun(async () => {
@@ -6739,24 +6488,6 @@ exports.sendDailySubscriptionExpiryNotifications = functions
     }
     const now = new Date();
     const summary = { organizations: 0, notifications: 0 };
-    const cancelScheduledMessage = async (messageId) => {
-      const response = await fetch(
-        `https://api.onesignal.com/notifications/${encodeURIComponent(messageId)}?app_id=e309b00d-2d36-4285-ac55-f7b5831d731d`,
-        {
-          method: "DELETE",
-          headers: {
-            Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
-          },
-        },
-      );
-      const responseBody = await response.json().catch(() => ({}));
-      if (response.status === 404) return;
-      if (!response.ok) {
-        throw new Error(
-          `OneSignal rejected scheduled reminder cancellation: ${response.status} ${JSON.stringify(responseBody).slice(0, 500)}`,
-        );
-      }
-    };
     const cancelFutureSubscriptionSchedules = async (organizationEmail) => {
       const schedulesRef = db
         .collection(organizationEmail)
@@ -6768,11 +6499,6 @@ exports.sendDailySubscriptionExpiryNotifications = functions
       for (const scheduleDoc of snapshot.docs) {
         const existing = scheduleDoc.data() || {};
         if (!shouldReplaceScheduledReminder(existing, null, now)) continue;
-        for (const messageId of existing.oneSignalIds || []) {
-          if (typeof messageId === "string" && messageId.trim()) {
-            await cancelScheduledMessage(messageId.trim());
-          }
-        }
         await scheduleDoc.ref.delete();
       }
     };
@@ -6860,15 +6586,15 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         }
 
         const playerIds = new Set();
-        if (typeof userData.oneSignalPlayerId === "string") {
-          const playerId = userData.oneSignalPlayerId.trim();
-          if (playerId) playerIds.add(playerId);
+        if (typeof userData.fcmToken === "string") {
+          const token = userData.fcmToken.trim();
+          if (token) playerIds.add(token);
         }
-        if (Array.isArray(userData.oneSignalPlayerIds)) {
-          for (const rawPlayerId of userData.oneSignalPlayerIds) {
-            if (typeof rawPlayerId !== "string") continue;
-            const playerId = rawPlayerId.trim();
-            if (playerId) playerIds.add(playerId);
+        if (Array.isArray(userData.fcmTokens)) {
+          for (const rawToken of userData.fcmTokens) {
+            if (typeof rawToken !== "string") continue;
+            const token = rawToken.trim();
+            if (token) playerIds.add(token);
           }
         }
         if (playerIds.size === 0) continue;
@@ -6962,7 +6688,8 @@ exports.sendDailySubscriptionExpiryNotifications = functions
             title: "انتهى الاشتراك",
             body: `انتهى اشتراك ${customerName} بتاريخ ${expiryDateTime}. يرجى مراجعة التجديد.`,
           });
-        } else if (
+        }
+        if (
           subscription.status === "active" &&
           msRemaining > 0 &&
           expirationEnabled &&
@@ -6973,7 +6700,7 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         ) {
           // ✅ تذكير "قرب الانتهاء" لكل مستخدم وفق أيام تحذيره الشخصية:
           // التذكير يُرسل عند لحظة (وقت الانتهاء - أيام التحذير) بالساعة
-          // والدقيقة، ويُجدول عبر send_after في OneSignal عند المستقبل.
+          // والدقيقة، ويُجدول في Firestore ثم يرسله Firebase عند استحقاقه.
           // نجمع المستلمين حسب لحظة التذكير الدقيقة نفسها لتجنب التكرار.
           const remindersByMoment = new Map();
           for (const [userId, eligibleUser] of eligibleUsersById.entries()) {
@@ -7055,8 +6782,8 @@ exports.sendDailySubscriptionExpiryNotifications = functions
         .where("managedBy", "==", "subscription-expiry")
         .get();
       // Remove or replace future schedules whose recipients or preferences
-      // changed since the previous hourly run. Each saved OneSignal ID can be
-      // canceled before it reaches the device.
+      // changed since the previous hourly run. Pending Firestore schedules are
+      // deleted or replaced before the Firebase delivery worker claims them.
       for (const scheduleDoc of existingSchedulesSnapshot.docs) {
         const existing = scheduleDoc.data() || {};
         if (!shouldReplaceScheduledReminder(
@@ -7065,11 +6792,6 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           now,
         )) {
           continue;
-        }
-        for (const messageId of existing.oneSignalIds || []) {
-          if (typeof messageId === "string" && messageId.trim()) {
-            await cancelScheduledMessage(messageId.trim());
-          }
         }
         await scheduleDoc.ref.delete();
       }
@@ -7123,22 +6845,26 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           }
         }
         if (
-          !asBool(
-            currentSubscriptionSettings.subscriptionAlertsEnabled,
+          !isNotificationSettingEnabled(
+            currentSubscriptionSettings,
+            "subscriptionAlertsEnabled",
             true,
           ) ||
-          !asBool(
-            currentSubscriptionSettings.subscriptionAlertPushEnabled,
+          !isNotificationSettingEnabled(
+            currentSubscriptionSettings,
+            "subscriptionAlertPushEnabled",
             true,
           ) ||
           (reminder.type === "subscription_expiring" &&
-            !asBool(
-              currentSubscriptionSettings.subscriptionAlertRenewalEnabled,
+            !isNotificationSettingEnabled(
+              currentSubscriptionSettings,
+              "subscriptionAlertRenewalEnabled",
               true,
             )) ||
           (reminder.type === "subscription_expired" &&
-            !asBool(
-              currentSubscriptionSettings.subscriptionAlertExpiredEnabled,
+            !isNotificationSettingEnabled(
+              currentSubscriptionSettings,
+              "subscriptionAlertExpiredEnabled",
               true,
             ))
         ) {
@@ -7220,53 +6946,15 @@ exports.sendDailySubscriptionExpiryNotifications = functions
           // لم يحين وقت الانتهاء بعد والاشتراك ما زال سارياً → لا إرسال الآن.
           continue;
         }
-        const oneSignalIds = [];
-        try {
-          for (let index = 0; index < ids.length; index += 2000) {
-            const response = await fetch(
-              "https://api.onesignal.com/notifications",
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json; charset=utf-8",
-                  Authorization: `Key ${process.env.ONESIGNAL_REST_API_KEY}`,
-                },
-                body: JSON.stringify({
-                  app_id: "e309b00d-2d36-4285-ac55-f7b5831d731d",
-                  include_subscription_ids: ids.slice(index, index + 2000),
-                  target_channel: "push",
-                  headings: { en: reminder.title, ar: reminder.title },
-                  contents: { en: reminder.body, ar: reminder.body },
-                  data: {
-                    type: reminder.type,
-                    subscription_id: reminder.subscriptionId,
-                    organization_email: organizationEmail,
-                  },
-                  ...(futureSendAt
-                    ? { send_after: futureSendAt.toISOString() }
-                    : {}),
-                  android_sound: "default",
-                  android_priority: 10,
-                }),
-              },
-            );
-            const responseBody = await response.json().catch(() => ({}));
-            if (!response.ok) {
-              throw new Error(
-                `OneSignal rejected scheduled reminder: ${response.status} ${JSON.stringify(responseBody).slice(0, 500)}`,
-              );
-            }
-            if (futureSendAt && typeof responseBody.id === "string") {
-              oneSignalIds.push(responseBody.id);
-            }
-          }
-          if (futureSendAt && oneSignalIds.length === 0) {
-            throw new Error(
-              "OneSignal did not return an ID for a future subscription reminder",
-            );
-          }
+        const notificationData = {
+          type: reminder.type,
+          subscription_id: reminder.subscriptionId,
+          organization_email: organizationEmail,
+        };
+        if (futureSendAt) {
           await scheduleRef.set({
             managedBy: "subscription-expiry",
+            status: "pending",
             type: reminder.type,
             subscriptionId: reminder.subscriptionId,
             organizationEmail,
@@ -7274,20 +6962,28 @@ exports.sendDailySubscriptionExpiryNotifications = functions
             recipients: ids,
             title: reminder.title,
             body: reminder.body,
+            data: notificationData,
+            scheduledAt: admin.firestore.Timestamp.fromDate(reminder.sendAt),
             sendAt: admin.firestore.Timestamp.fromDate(reminder.sendAt),
-            scheduled: Boolean(futureSendAt),
-            oneSignalIds,
+            scheduled: true,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        } else {
+          await sendFirebasePush(ids, {
+            title: reminder.title,
+            body: reminder.body,
+            data: notificationData,
+          });
+          await scheduleRef.set({
+            managedBy: "subscription-expiry",
+            type: reminder.type,
+            subscriptionId: reminder.subscriptionId,
+            organizationEmail,
+            recipients: ids,
+            scheduled: false,
+            status: "sent",
             sentAt: admin.firestore.FieldValue.serverTimestamp(),
           });
-        } catch (error) {
-          for (const messageId of oneSignalIds) {
-            await cancelScheduledMessage(messageId).catch((cancelError) => {
-              console.error(
-                `Failed to cancel partial subscription reminder: ${cancelError}`,
-              );
-            });
-          }
-          throw error;
         }
         summary.notifications++;
       }
@@ -7297,9 +6993,7 @@ exports.sendDailySubscriptionExpiryNotifications = functions
     return null;
   });
 
-exports.sendTestNotification = functions
-  .runWith({ secrets: ["ONESIGNAL_REST_API_KEY"] })
-  .https.onCall(async (data, context) => {
+exports.sendTestNotification = functions.https.onCall(async (data, context) => {
     if (!context.auth) {
       throw new functions.https.HttpsError(
         "unauthenticated",
@@ -7328,14 +7022,6 @@ exports.sendTestNotification = functions
       throw new functions.https.HttpsError(
         "invalid-argument",
         "بيانات الإشعار غير صالحة",
-      );
-    }
-
-    const restApiKey = process.env.ONESIGNAL_REST_API_KEY;
-    if (!restApiKey) {
-      throw new functions.https.HttpsError(
-        "internal",
-        "مفتاح OneSignal غير مُconfigured على السيرفر",
       );
     }
 
@@ -7396,33 +7082,15 @@ exports.sendTestNotification = functions
       return { success: true, sent: 0, message: "لا توجد أجهزة مسجلة" };
     }
 
-    // إرسال عبر OneSignal REST API من السيرفر
-    for (let index = 0; index < ids.length; index += 2000) {
-      const response = await fetch("https://api.onesignal.com/notifications", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          Authorization: `Key ${restApiKey}`,
-        },
-        body: JSON.stringify({
-          app_id: ONESIGNAL_APP_ID,
-          include_subscription_ids: ids.slice(index, index + 2000),
-          target_channel: "push",
-          headings: { en: title, ar: title },
-          contents: { en: body, ar: body },
-          data: { type, actor_email: context.auth.uid },
-          android_sound: "default",
-          android_priority: 10,
-        }),
-      });
-      const responseBody = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new functions.https.HttpsError(
-          "internal",
-          `فشل إرسال OneSignal: ${response.status}`,
-        );
-      }
-    }
+    const delivery = await sendFirebasePush(ids, {
+      title,
+      body,
+      data: {
+        type,
+        actor_email: context.auth.token?.email || context.auth.uid,
+        organization_email: normalizedEmail,
+      },
+    });
 
     // تسجيل الإشعار في Firestore
     await db
@@ -7434,9 +7102,9 @@ exports.sendTestNotification = functions
         body,
         type,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        actorEmail: context.auth.uid,
+        actorEmail: context.auth.token?.email || context.auth.uid,
         sentTo: ids.length,
       });
 
-    return { success: true, sent: ids.length };
+    return { success: true, sent: delivery.sent };
   });

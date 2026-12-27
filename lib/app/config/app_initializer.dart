@@ -19,7 +19,6 @@ import '../../core/services/settings_service.dart';
 import '../../core/services/notifications/sections/subscription_notification_service.dart';
 import '../../core/services/notifications/push_notification_service.dart';
 import '../../core/services/notifications/notification_foreground_service.dart';
-import '../../core/services/notifications/one_signal_notification_service.dart';
 import '../../features/auth/auth_injection.dart';
 import '../../features/customers/injection_container.dart';
 import '../../features/invoices/injection_container.dart';
@@ -45,7 +44,7 @@ class AppInitializer {
       await Hive.initFlutter();
       await Future.wait([SessionService.initialize(), _initFirebaseCore()]);
       _initFirebaseServicesSync();
-      _initCoreDependencies();
+      await _initCoreDependencies();
       PermissionsInitializer.initialize();
       SettingsService.initialize();
       await Future.wait([
@@ -57,8 +56,10 @@ class AppInitializer {
       ]);
 
       _initCompleter!.complete();
-    } on Exception catch (e) {
-      _initCompleter!.completeError(e);
+    } on Object catch (e) {
+      if (!_initCompleter!.isCompleted) {
+        _initCompleter!.completeError(e);
+      }
     }
 
     return _initCompleter!.future;
@@ -120,7 +121,7 @@ class AppInitializer {
   /// تهيئة Firebase App Check في الخلفية
   static Future<void> _initFirebaseAppCheck() async {
     try {
-      if (kDebugMode) {
+      if (kDebugMode || kIsWeb) {
         return;
       }
 

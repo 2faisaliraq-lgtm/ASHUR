@@ -8,7 +8,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/navigation/main_navigation_page.dart';
 import '../../../../core/navigation/navigation_service.dart';
-import '../../../../../core/services/notifications/one_signal_notification_service.dart';
+import '../../../../../core/services/notifications/firebase_notification_service.dart';
 import '../../../../../core/services/session_service.dart';
 import '../../../../../core/services/logger_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
@@ -107,17 +107,25 @@ class _RoleAccessCodePageState extends State<RoleAccessCodePage>
         return;
       }
 
-      // الحصول على بيانات الأدوار
-      final rolesQuery = await FirebaseFirestore.instance
-          .collection(organizationId)
-          .doc('users')
-          .collection('roles')
-          .where(FieldPath.documentId, whereIn: targetRoleIds)
-          .where('isActive', isEqualTo: true)
-          .get()
-          .timeout(const Duration(seconds: 10));
+      // الحصول على بيانات الأدوار على دفعات لتفادي حد whereIn
+      final roleDocs = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+      for (var i = 0; i < targetRoleIds.length; i += 10) {
+        final chunk = targetRoleIds.sublist(
+          i,
+          i + 10 > targetRoleIds.length ? targetRoleIds.length : i + 10,
+        );
+        final chunkQuery = await FirebaseFirestore.instance
+            .collection(organizationId)
+            .doc('users')
+            .collection('roles')
+            .where(FieldPath.documentId, whereIn: chunk)
+            .where('isActive', isEqualTo: true)
+            .get()
+            .timeout(const Duration(seconds: 10));
+        roleDocs.addAll(chunkQuery.docs);
+      }
 
-      if (rolesQuery.docs.isEmpty) {
+      if (roleDocs.isEmpty) {
         setState(() {
           _errorMessage = 'الأدوار المرتبطة برمز الوصول غير صالحة';
           _isVerifying = false;
@@ -126,7 +134,7 @@ class _RoleAccessCodePageState extends State<RoleAccessCodePage>
       }
 
       // إنشاء قائمة الأدوار
-      final roles = rolesQuery.docs.map((doc) {
+      final roles = roleDocs.map((doc) {
         final data = doc.data();
         return RoleEntity(
           id: doc.id,
@@ -152,7 +160,14 @@ class _RoleAccessCodePageState extends State<RoleAccessCodePage>
         roleCode: roleCode,
         customPermissions: customPermissions, // ✅ الصلاحيات المخصصة
         roles: roles,
-        createdAt: targetUserData['createdAt']?.toDate() ?? DateTime.now(),
+        createdAt: () {
+          final raw = targetUserData['createdAt'];
+          if (raw is Timestamp) return raw.toDate();
+          if (raw is DateTime) return raw;
+          if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
+          if (raw is String) return DateTime.tryParse(raw) ?? DateTime.now();
+          return DateTime.now();
+        }(),
       );
 
       // تبديل المستخدم
@@ -164,18 +179,22 @@ class _RoleAccessCodePageState extends State<RoleAccessCodePage>
           'id': targetUserDoc.id,
           'email': targetUserData['email'] ?? '',
           'name': targetUserData['name'] ?? '',
-          'roles': roles.map((r) => {
-            'id': r.id,
-            'name': r.name,
-            'displayName': r.displayName,
-            'permissions': r.permissions,
-          }).toList(),
+          'roles': roles
+              .map(
+                (r) => {
+                  'id': r.id,
+                  'name': r.name,
+                  'displayName': r.displayName,
+                  'permissions': r.permissions,
+                },
+              )
+              .toList(),
           'switchedAt': DateTime.now().toIso8601String(),
         };
 
         final organizationEmail = FirebaseAuth.instance.currentUser?.email;
         if (organizationEmail != null && organizationEmail.isNotEmpty) {
-          await OneSignalNotificationService.registerPlayerIdForUser(
+          await FirebaseNotificationService.registerPlayerIdForUser(
             uid: targetUserDoc.id,
             organizationEmail: organizationEmail,
           );
@@ -235,13 +254,6 @@ class _RoleAccessCodePageState extends State<RoleAccessCodePage>
             ),
             Text(
               'البريد: ${targetUser.email}',
-              style: const TextStyle(
-                color: AssyrianTheme.deepBlue,
-                fontFamily: 'Cairo',
-              ),
-            ),
-            Text(
-              'رمز الوصول: ${targetUser.roleCode}',
               style: const TextStyle(
                 color: AssyrianTheme.deepBlue,
                 fontFamily: 'Cairo',
@@ -814,9 +826,3 @@ class _RoleAccessCodePageState extends State<RoleAccessCodePage>
     );
   }
 }
-
-
-
-
-
-

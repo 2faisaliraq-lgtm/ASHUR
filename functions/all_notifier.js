@@ -1,10 +1,10 @@
 const admin = require("firebase-admin");
 
-const ONESIGNAL_APP_ID = "e309b00d-2d36-4285-ac55-f7b5831d731d";
 const FIRESTORE_PAGE_SIZE = 10;
 const NOTIFICATION_SCHEDULES_COLLECTION = "notificationSchedules";
 const SUBSCRIPTION_WARNING_DAYS_KEY = "subscriptionWarningDays";
 const LEGACY_WARNING_DAYS_KEY = "warningDays";
+const MAX_WARNING_DAYS = 7;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -142,10 +142,10 @@ function eligiblePlayerIds(users, userSettingsById, typeKey) {
     const preferenceKey = notificationPreferenceAliases[typeKey] || typeKey;
     const preferredValue = settings[preferenceKey] ?? settings[typeKey];
     if (!asBool(preferredValue, false)) continue;
-    const single = data.oneSignalPlayerId;
+    const single = data.fcmToken;
     if (typeof single === "string" && single.trim()) ids.add(single.trim());
-    if (Array.isArray(data.oneSignalPlayerIds)) {
-      for (const id of data.oneSignalPlayerIds) {
+    if (Array.isArray(data.fcmTokens)) {
+      for (const id of data.fcmTokens) {
         if (typeof id === "string" && id.trim()) ids.add(id.trim());
       }
     }
@@ -153,36 +153,41 @@ function eligiblePlayerIds(users, userSettingsById, typeKey) {
   return ids;
 }
 
-async function sendOneSignal(ids, notification, apiKey, sendAfter) {
+async function sendFirebase(ids, notification, _apiKey, sendAfter) {
   const allIds = Array.from(ids);
   if (allIds.length === 0) return;
-  for (let index = 0; index < allIds.length; index += 2000) {
-    const batch = allIds.slice(index, index + 2000);
-    const response = await fetch("https://api.onesignal.com/notifications", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        Authorization: `Key ${apiKey}`,
-      },
-      body: JSON.stringify({
-        app_id: ONESIGNAL_APP_ID,
-        include_subscription_ids: batch,
-        target_channel: "push",
-        headings: { en: notification.title, ar: notification.title },
-        contents: { en: notification.body, ar: notification.body },
+  const orgEmail = notification.data?.organization_email;
+  if (sendAfter && orgEmail) {
+    const type = notification.data?.type || "notification";
+    const entityId = notification.data?.subscription_id || "scheduled";
+    const scheduleId = `all_${type}_${entityId}_${sendAfter.getTime()}`;
+    await admin.firestore()
+      .collection(orgEmail)
+      .doc("system")
+      .collection(NOTIFICATION_SCHEDULES_COLLECTION)
+      .doc(scheduleId)
+      .set({
+        status: "pending",
+        scheduled: true,
+        recipients: allIds,
+        title: notification.title,
+        body: notification.body,
+        type,
         data: notification.data,
-        // ✅ إرسال بتوقيت دقيق (send_after) عند توفره — الساعة والدقيقة.
-        ...(sendAfter ? { send_after: sendAfter.toISOString() } : {}),
-        android_sound: "default",
-        android_priority: 10,
-      }),
+        scheduledAt: admin.firestore.Timestamp.fromDate(sendAfter),
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+    return;
+  }
+  for (let index = 0; index < allIds.length; index += 500) {
+    const batch = allIds.slice(index, index + 500);
+    await admin.messaging().sendEachForMulticast({
+      tokens: batch,
+      notification: { title: notification.title, body: notification.body },
+      data: Object.fromEntries(Object.entries(notification.data || {}).map(([key, value]) => [key, String(value)])),
+      android: { priority: "high", notification: { channelId: "ashur_notifications", sound: "default" } },
+      apns: { payload: { aps: { sound: "default" } } },
     });
-    const responseBody = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(
-        `OneSignal rejected notification: ${response.status} ${JSON.stringify(responseBody).slice(0, 1000)}`,
-      );
-    }
     await sleep(1000);
   }
 }
@@ -300,6 +305,29 @@ async function processSubscriptions(
     organizationSettings.subscriptionAlertExpiredEnabled,
     true,
   );
+  const latestAlertsEnabled = alertsEnabled;
+  const latestRenewalEnabled = renewalEnabled;
+  const latestExpiredEnabled = expiredEnabled;
+  const latestPushEnabled = asBool(
+    organizationSettings.subscriptionAlertPushEnabled,
+    true,
+  );
+  const latestWarningDays = organizationWarningDays;
+  const latestUsersSnapshot = await db
+    .collection(orgEmail)
+    .doc("users")
+    .collection("users")
+    .get();
+  const latestSettingsById = new Map();
+  for (const userDoc of latestUsersSnapshot.docs) {
+    const settingsDoc = await userDoc.ref
+      .collection("notification_settings")
+      .doc("settings")
+      .get();
+    if (settingsDoc.exists) {
+      latestSettingsById.set(userDoc.id, settingsDoc.data() || {});
+    }
+  }
 
   let lastDocument = null;
   while (true) {
@@ -328,56 +356,6 @@ async function processSubscriptions(
         const remindMomentFor = (daysBefore) =>
           new Date(endDate.getTime() - daysBefore * 86400000);
         const dateKey = utcDay(new Date()).toString();
-        const latestSettingsSnapshot = await db
-          .collection(orgEmail)
-          .doc("settings")
-          .collection("settings")
-          .get();
-        const latestSettings = {};
-        for (const settingDoc of latestSettingsSnapshot.docs) {
-          const setting = settingDoc.data();
-          if (setting.category === "subscriptions" && setting.key) {
-            latestSettings[setting.key] = setting.value;
-          }
-        }
-        const latestWarningDays =
-          Object.prototype.hasOwnProperty.call(
-            latestSettings,
-            SUBSCRIPTION_WARNING_DAYS_KEY,
-          )
-            ? parseWarningDays(latestSettings[SUBSCRIPTION_WARNING_DAYS_KEY])
-            : organizationWarningDays;
-        const latestAlertsEnabled = asBool(
-          latestSettings.subscriptionAlertsEnabled,
-          true,
-        );
-        const latestRenewalEnabled = asBool(
-          latestSettings.subscriptionAlertRenewalEnabled,
-          true,
-        );
-        const latestExpiredEnabled = asBool(
-          latestSettings.subscriptionAlertExpiredEnabled,
-          true,
-        );
-        const latestPushEnabled = asBool(
-          latestSettings.subscriptionAlertPushEnabled,
-          true,
-        );
-        const latestUsersSnapshot = await db
-          .collection(orgEmail)
-          .doc("users")
-          .collection("users")
-          .get();
-        const latestSettingsById = new Map();
-        for (const userDoc of latestUsersSnapshot.docs) {
-          const settingsDoc = await userDoc.ref
-            .collection("notification_settings")
-            .doc("settings")
-            .get();
-          if (settingsDoc.exists) {
-            latestSettingsById.set(userDoc.id, settingsDoc.data() || {});
-          }
-        }
         if (endDate.getTime() <= Date.now() || item.status === "expired") {
           // ✅ لا يُرسل إشعار الانتهاء قبل بلوغ لحظة الاستحقاق نفسها
           // (الحالة هنا تعني أن اللحظة بلوغت أو تجاوزت).
@@ -403,7 +381,7 @@ async function processSubscriptions(
             "subscription_alert_expired",
             dateKey,
             () =>
-              sendOneSignal(
+              sendFirebase(
                 recipients,
                 {
                   title: "انتهى الاشتراك",
@@ -483,11 +461,11 @@ async function processSubscriptions(
               remindDaysBefore = userDay;
             }
             const deviceIds = [
-              ...(typeof user.data.oneSignalPlayerId === "string"
-                ? [user.data.oneSignalPlayerId.trim()]
+              ...(typeof user.data.fcmToken === "string"
+                ? [user.data.fcmToken.trim()]
                 : []),
-              ...(Array.isArray(user.data.oneSignalPlayerIds)
-                ? user.data.oneSignalPlayerIds
+              ...(Array.isArray(user.data.fcmTokens)
+                ? user.data.fcmTokens
                     .filter((playerId) => typeof playerId === "string")
                     .map((playerId) => playerId.trim())
                 : []),
@@ -509,7 +487,7 @@ async function processSubscriptions(
             "subscription_alert_expiring_soon",
             momentKey,
             () =>
-              sendOneSignal(
+              sendFirebase(
                 recipients,
                 {
                   title: "تذكير بانتهاء الاشتراك",
@@ -577,7 +555,7 @@ async function processCustomers(
             "customer_alert_credit_limit",
             utcDay(new Date()).toString(),
             () =>
-              sendOneSignal(
+              sendFirebase(
                 recipients,
                 {
                   title: "تجاوز حد الائتمان",
@@ -604,7 +582,7 @@ async function processCustomers(
             "customer_alert_high_debt",
             utcDay(new Date()).toString(),
             () =>
-              sendOneSignal(
+              sendFirebase(
                 recipients,
                 {
                   title: "ديون عميل مرتفعة",
@@ -669,7 +647,7 @@ async function processMaintenance(
             type,
             utcDay(new Date()).toString(),
             () =>
-              sendOneSignal(
+              sendFirebase(
                 recipients,
                 {
                   title: daysRemaining < 0 ? "صيانة متأخرة" : "صيانة قادمة",
@@ -737,7 +715,7 @@ async function processRentals(
             type,
             utcDay(new Date()).toString(),
             () =>
-              sendOneSignal(
+              sendFirebase(
                 recipients,
                 {
                   title:
@@ -808,7 +786,7 @@ async function processExpenses(
             "expenses_alert_pending",
             utcDay(new Date()).toString(),
             () =>
-              sendOneSignal(
+              sendFirebase(
                 recipients,
                 {
                   title: daysRemaining < 0 ? "مصروف متأخر" : "مصروف مستحق",
@@ -838,12 +816,6 @@ async function processExpenses(
 }
 
 async function run() {
-  const apiKey = process.env.ONESIGNAL_REST_API_KEY;
-  if (!apiKey) {
-    console.error("ONESIGNAL_REST_API_KEY environment variable is not set.");
-    process.exitCode = 1;
-    return;
-  }
   if (!admin.apps.length)
     admin.initializeApp({ credential: admin.credential.applicationDefault() });
   const db = admin.firestore();
@@ -925,7 +897,7 @@ async function run() {
     };
 
     for (const section of sectionProcessors) {
-      await section.fn(db, orgEmail, users, settingsById, apiKey, totals);
+      await section.fn(db, orgEmail, users, settingsById, null, totals);
     }
 
     grandTotals.scanned += totals.scanned;

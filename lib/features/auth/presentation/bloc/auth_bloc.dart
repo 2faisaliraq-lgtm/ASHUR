@@ -638,8 +638,8 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
         AuthNavigationService.clearFirstLoginState(),
       ]);
 
-      // إغلاق الـ Stream وتنظيف الموارد لتجنب تسرب الذاكرة
-      SessionService.dispose();
+      // ملاحظة: لا نستدعي SessionService.dispose() هنا حتى لا يُغلق البث
+      // وتنفصل PermissionChecker بعد إعادة تسجيل الدخول؛ clearAll() كافٍ.
 
       final result = await signOutUseCase();
       var signOutFailed = false;
@@ -843,7 +843,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
           .collection(organizationId)
           .doc('users')
           .collection('users')
-          .where('email', isEqualTo: userEmail)
+          .where('email', isEqualTo: organizationId)
           .limit(1)
           .get()
           .timeout(const Duration(seconds: 10));
@@ -873,17 +873,24 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
             return false;
           }
 
-          // التحقق من وجود الأدوار في قاعدة البيانات
-          final rolesQuery = await FirebaseFirestore.instance
-              .collection(organizationId)
-              .doc('users')
-              .collection('roles')
-              .where(FieldPath.documentId, whereIn: roleIds)
-              .get()
-              .timeout(const Duration(seconds: 10));
-
-          // التأكد من وجود دور واحد على الأقل صالح
-          return rolesQuery.docs.isNotEmpty;
+          // التحقق من وجود الأدوار في قاعدة البيانات على دفعات لتفادي حد whereIn
+          for (var i = 0; i < roleIds.length; i += 10) {
+            final chunk = roleIds.sublist(
+              i,
+              i + 10 > roleIds.length ? roleIds.length : i + 10,
+            );
+            final rolesQuery = await FirebaseFirestore.instance
+                .collection(organizationId)
+                .doc('users')
+                .collection('roles')
+                .where(FieldPath.documentId, whereIn: chunk)
+                .get()
+                .timeout(const Duration(seconds: 10));
+            if (rolesQuery.docs.isNotEmpty) {
+              return true;
+            }
+          }
+          return false;
         }
 
         return false;
@@ -897,26 +904,26 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
         return false;
       }
 
-      // التحقق من وجود الأدوار في قاعدة البيانات مع timeout أطول
-      final rolesQuery = await FirebaseFirestore.instance
-          .collection(organizationId)
-          .doc('users')
-          .collection('roles')
-          .where(FieldPath.documentId, whereIn: roleIds)
-          .get()
-          .timeout(const Duration(seconds: 10));
-
-      // التأكد من وجود دور واحد على الأقل صالح
-      return rolesQuery.docs.isNotEmpty;
-    } on Exception catch (_) {
-      // في حالة الخطأ، محاولة أخيرة باستخدام AdminCheckService
-      try {
-        final adminCheckService = AdminCheckService();
-        return await adminCheckService.hasAdminUser();
-      } on Exception {
-        // في حالة فشل جميع المحاولات، نعتبر أن المستخدم ليس له دور صحيح
-        return false;
+      // التحقق من وجود الأدوار في قاعدة البيانات على دفعات لتفادي حد whereIn
+      for (var i = 0; i < roleIds.length; i += 10) {
+        final chunk = roleIds.sublist(
+          i,
+          i + 10 > roleIds.length ? roleIds.length : i + 10,
+        );
+        final rolesQuery = await FirebaseFirestore.instance
+            .collection(organizationId)
+            .doc('users')
+            .collection('roles')
+            .where(FieldPath.documentId, whereIn: chunk)
+            .get()
+            .timeout(const Duration(seconds: 10));
+        if (rolesQuery.docs.isNotEmpty) {
+          return true;
+        }
       }
+      return false;
+    } on Exception catch (_) {
+      return false;
     }
   }
 

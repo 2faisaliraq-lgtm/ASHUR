@@ -497,7 +497,6 @@
   "entryPoints": [
     "ios\\Flutter\\flutter_export_environment.sh",
     "lib\\core\\navigation\\main_navigation_page.dart",
-    "lib\\core\\services\\one_signal_notification_service.dart",
     "lib\\core\\widgets\\connection_monitor.dart",
     "macos\\Flutter\\ephemeral\\flutter_export_environment.sh"
   ],
@@ -1256,11 +1255,6 @@
       },
       {
         "path": "C:\\Users\\faisa\\AppData\\Local\\Programs\\Microsoft VS Code\\lib\\core\\navigation\\main_navigation_page.dart",
-        "type": "Unknown",
-        "description": ""
-      },
-      {
-        "path": "C:\\Users\\faisa\\AppData\\Local\\Programs\\Microsoft VS Code\\lib\\core\\services\\one_signal_notification_service.dart",
         "type": "Unknown",
         "description": ""
       },

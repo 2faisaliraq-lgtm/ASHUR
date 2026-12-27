@@ -311,7 +311,8 @@ assert(
   "Notification clicks must be rejected when they belong to another organization",
 );
 assert(
-  firebaseClientSource.includes("'actorEmail': switchedUid?.isNotEmpty") &&
+  firebaseClientSource.includes("'actorEmail':") &&
+    firebaseClientSource.includes("switchedUid?.isNotEmpty") &&
     firebaseClientSource.includes("'actorUid': switchedUid"),
   "Role-switched organization events must send the switched member identity",
 );

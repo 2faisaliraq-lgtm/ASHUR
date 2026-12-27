@@ -1,9 +1,6 @@
 name: All notifications
 
 on:
-  schedule:
-    # Run every 5 minutes at minute 0 UTC (every 5 minutes at minute 3 Iraq time, UTC+3).
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 concurrency:

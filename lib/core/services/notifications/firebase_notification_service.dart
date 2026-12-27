@@ -25,7 +25,7 @@ class FirebaseNotificationService {
     'FIREBASE_WEB_VAPID_KEY',
   );
   static const String _webMessagingServiceWorker =
-      'firebase-messaging-sw.js';
+      '/firebase-messaging-sw.js';
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'ashur_notifications',
     'إشعارات أشور',

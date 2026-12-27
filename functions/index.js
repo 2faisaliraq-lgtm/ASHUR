@@ -19,6 +19,9 @@ const {
   isReminderForCurrentExpiry,
   shouldReplaceScheduledReminder,
 } = require("./subscription_expiry_utils");
+const {
+  runPeriodicNotificationSweep,
+} = require("./all_notifier");
 
 function isNotificationSettingEnabled(settings, key, defaultValue = false) {
   if (!settings || settings[key] === undefined || settings[key] === null) {
@@ -6465,7 +6468,19 @@ exports.processScheduledFirebaseNotifications = functions
     return null;
   });
 
-// Daily server-side subscription reminder reconciliation using Firebase tokens.
+// Firebase replaces the former GitHub Actions sweep for date-based alerts.
+// This runs less often and limits every section query to one organization,
+// while FCM schedules due at an exact time are still dispatched above.
+exports.processPeriodicFirebaseNotifications = functions
+  .runWith({ timeoutSeconds: 540, maxInstances: 1 })
+  .pubsub.schedule("every 60 minutes")
+  .timeZone("UTC")
+  .onRun(async () => {
+    await runPeriodicNotificationSweep();
+    return null;
+  });
+
+// Hourly server-side subscription reminder reconciliation using Firebase tokens.
 exports.sendDailySubscriptionExpiryNotifications = functions
   .runWith({ timeoutSeconds: 540 })
   .pubsub.schedule("every 60 minutes")

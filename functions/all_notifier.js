@@ -331,7 +331,11 @@ async function processSubscriptions(
 
   let lastDocument = null;
   while (true) {
-    let query = db.collectionGroup("subscriptions").limit(FIRESTORE_PAGE_SIZE);
+    let query = db
+      .collection(orgEmail)
+      .doc("subscriptions")
+      .collection("subscriptions")
+      .limit(FIRESTORE_PAGE_SIZE);
     if (lastDocument) query = query.startAfter(lastDocument);
     const page = await query.get();
     if (page.empty) break;
@@ -524,7 +528,11 @@ async function processCustomers(
 ) {
   let lastDocument = null;
   while (true) {
-    let query = db.collectionGroup("customers").limit(FIRESTORE_PAGE_SIZE);
+    let query = db
+      .collection(orgEmail)
+      .doc("customers")
+      .collection("customers")
+      .limit(FIRESTORE_PAGE_SIZE);
     if (lastDocument) query = query.startAfter(lastDocument);
     const page = await query.get();
     if (page.empty) break;
@@ -618,7 +626,11 @@ async function processMaintenance(
 ) {
   let lastDocument = null;
   while (true) {
-    let query = db.collectionGroup("maintenance").limit(FIRESTORE_PAGE_SIZE);
+    let query = db
+      .collection(orgEmail)
+      .doc("maintenance")
+      .collection("maintenance")
+      .limit(FIRESTORE_PAGE_SIZE);
     if (lastDocument) query = query.startAfter(lastDocument);
     const page = await query.get();
     if (page.empty) break;
@@ -686,7 +698,11 @@ async function processRentals(
 ) {
   let lastDocument = null;
   while (true) {
-    let query = db.collectionGroup("rentals").limit(FIRESTORE_PAGE_SIZE);
+    let query = db
+      .collection(orgEmail)
+      .doc("rentals")
+      .collection("rentals")
+      .limit(FIRESTORE_PAGE_SIZE);
     if (lastDocument) query = query.startAfter(lastDocument);
     const page = await query.get();
     if (page.empty) break;
@@ -757,7 +773,11 @@ async function processExpenses(
 ) {
   let lastDocument = null;
   while (true) {
-    let query = db.collectionGroup("expenses").limit(FIRESTORE_PAGE_SIZE);
+    let query = db
+      .collection(orgEmail)
+      .doc("expenses")
+      .collection("expenses")
+      .limit(FIRESTORE_PAGE_SIZE);
     if (lastDocument) query = query.startAfter(lastDocument);
     const page = await query.get();
     if (page.empty) break;
@@ -819,9 +839,9 @@ async function run() {
   if (!admin.apps.length)
     admin.initializeApp({ credential: admin.credential.applicationDefault() });
   const db = admin.firestore();
-  const today = new Date();
+  userSettingsCache.clear();
 
-  let grandTotals = {
+  const grandTotals = {
     scanned: 0,
     sent: 0,
     skipped: 0,
@@ -830,62 +850,28 @@ async function run() {
     errors: 0,
   };
 
+  const organizationsSnapshot = await db.collectionGroup("users").get();
   const orgEmails = new Set();
-
-  const sectionProcessors = [
-    {
-      name: "subscriptions",
-      fn: processSubscriptions,
-      typeKeys: [
-        "subscription_alert_expired",
-        "subscription_alert_expiring_soon",
-      ],
-    },
-    {
-      name: "customers",
-      fn: processCustomers,
-      typeKeys: ["customer_alert_high_debt", "customer_alert_credit_limit"],
-    },
-    {
-      name: "maintenance",
-      fn: processMaintenance,
-      typeKeys: ["maintenance_alert_overdue", "maintenance_alert_urgent"],
-    },
-    {
-      name: "rentals",
-      fn: processRentals,
-      typeKeys: ["rental_alert_expired", "rental_alert_expiring_soon"],
-    },
-    {
-      name: "expenses",
-      fn: processExpenses,
-      typeKeys: ["expenses_alert_pending"],
-    },
-  ];
-
-  for (const section of sectionProcessors) {
-    let lastDocument = null;
-    while (true) {
-      let query = db.collectionGroup(section.name).limit(FIRESTORE_PAGE_SIZE);
-      if (lastDocument) query = query.startAfter(lastDocument);
-      const page = await query.get();
-      if (page.empty) break;
-      lastDocument = page.docs[page.docs.length - 1];
-
-      for (const doc of page.docs) {
-        const item = doc.data();
-        const oe = normalizeOrganizationEmail(item.organizationEmail || "");
-        if (!oe.includes("@")) continue;
-        orgEmails.add(oe);
-      }
-
-      await sleep(1000);
-      if (page.size < FIRESTORE_PAGE_SIZE) break;
-    }
+  for (const userDoc of organizationsSnapshot.docs) {
+    const usersCollection = userDoc.ref.parent;
+    if (usersCollection.id !== "users") continue;
+    const usersDocument = usersCollection.parent;
+    if (usersDocument?.id !== "users") continue;
+    const organizationCollection = usersDocument.parent;
+    const organizationEmail = normalizeOrganizationEmail(
+      organizationCollection?.id,
+    );
+    if (organizationEmail.includes("@")) orgEmails.add(organizationEmail);
   }
 
+  const sectionProcessors = [
+    processCustomers,
+    processMaintenance,
+    processRentals,
+    processExpenses,
+  ];
+
   for (const orgEmail of orgEmails) {
-    await sleep(5000);
     const { users, settingsById } = await readUsersAndSettings(db, orgEmail);
     const totals = {
       scanned: 0,
@@ -896,15 +882,21 @@ async function run() {
       errors: 0,
     };
 
-    for (const section of sectionProcessors) {
-      await section.fn(db, orgEmail, users, settingsById, null, totals);
+    for (const processSection of sectionProcessors) {
+      await processSection(db, orgEmail, users, settingsById, null, totals);
     }
 
     grandTotals.scanned += totals.scanned;
+    grandTotals.sent += totals.sent;
+    grandTotals.skipped += totals.skipped;
+    grandTotals.no_recipients += totals.no_recipients;
+    grandTotals.duplicate += totals.duplicate;
     grandTotals.errors += totals.errors;
+    await sleep(1000);
   }
 
-  console.log("All notifications run completed", grandTotals);
+  console.log("Periodic Firebase notification sweep completed", grandTotals);
+  return grandTotals;
 }
 
 if (require.main === module) {
@@ -915,6 +907,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  runPeriodicNotificationSweep: run,
   normalizeOrganizationEmail,
   toDate,
   utcDay,

@@ -82,9 +82,11 @@ async function enqueueScheduledNotificationTask(
   expectedAtMs,
   nowMs = Date.now(),
 ) {
+  const checkpointMs =
+    Math.floor((nowMs + MAX_TASK_SCHEDULE_AHEAD_MS) / 86400000) * 86400000;
   const wakeAtMs = Math.min(
     expectedAtMs,
-    nowMs + MAX_TASK_SCHEDULE_AHEAD_MS,
+    checkpointMs,
   );
   const queue = scheduledTaskQueue();
   try {
@@ -237,7 +239,10 @@ async function isOrganizationAlertEnabled(organizationEmail, type) {
   const settings = await getOrganizationNotificationSettings(organizationEmail, {
     useCache: false,
   });
-  const notifications = settings.notifications || {};
+  const notifications = {
+    ...(settings.system || {}),
+    ...(settings.notifications || {}),
+  };
   if (
     !isNotificationSettingEnabled(notifications, "enableNotifications") ||
     !isNotificationSettingEnabled(notifications, "enablePushNotifications")
@@ -295,6 +300,9 @@ async function resolveScheduledRecipients(schedule) {
     );
   }
   if (schedule.userId && organizationEmail) {
+    if (!(await isOrganizationAlertEnabled(organizationEmail, String(schedule.type || "")))) {
+      return [];
+    }
     const userRef = db
       .collection(organizationEmail)
       .doc("users")
@@ -330,6 +338,7 @@ async function resolveScheduledRecipients(schedule) {
 async function writeScheduledNotification({
   organizationEmail,
   key,
+  subscriptionId,
   sendAt,
   type,
   title,
@@ -355,6 +364,7 @@ async function writeScheduledNotification({
     scheduled: true,
     managedBy: "event-driven-notification",
     organizationEmail,
+    ...(subscriptionId ? { subscriptionId } : {}),
     type,
     title,
     body,
@@ -6817,6 +6827,7 @@ exports.deliverScheduledFirebaseNotification = onTaskDispatched(
         await writeScheduledNotification({
           organizationEmail: schedule.organizationEmail,
           key: scheduleRef.id + "_daily_" + String(nextAt.getTime()),
+          subscriptionId: schedule.subscriptionId,
           sendAt: nextAt,
           type: schedule.type,
           title: schedule.title,
@@ -6920,15 +6931,37 @@ exports.scheduleExpenseAlertsOnWrite = functions.firestore
 exports.scheduleSubscriptionAlertsOnWrite = functions.firestore
   .document("{organizationEmail}/subscriptions/subscriptions/{subscriptionId}")
   .onWrite(async (change, context) => {
+    const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
+    if (!organizationEmail.includes("@")) return null;
+    const subscriptionId = context.params.subscriptionId;
+    const existingSchedules = await db
+      .collection(organizationEmail)
+      .doc("system")
+      .collection("notificationSchedules")
+      .where("subscriptionId", "==", subscriptionId)
+      .get();
+    for (const scheduleDoc of existingSchedules.docs) {
+      const existing = scheduleDoc.data() || {};
+      if (
+        existing.status === "pending" &&
+        ["subscription-expiry", "event-driven-notification"].includes(existing.managedBy)
+      ) {
+        await scheduleDoc.ref.update({
+          status: "cancelled",
+          scheduled: false,
+          canceledAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+    }
     if (!change.after.exists) return null;
     const item = change.after.data() || {};
     if (!["active", "expired"].includes(item.status)) return null;
-    const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
     const endDate = notificationDate(item.endDate);
-    if (!organizationEmail.includes("@") || !endDate) return null;
+    if (!endDate) return null;
     const recipientUserIds = await getActiveOrganizationUserIds(organizationEmail);
     const common = {
       organizationEmail,
+      subscriptionId,
       recipientUserIds,
       sourcePath: change.after.ref.path,
       sourceDateField: "endDate",
@@ -6973,6 +7006,49 @@ exports.scheduleSubscriptionAlertsOnWrite = functions.firestore
         recipientUserIds: group.userIds,
         sourceAllowedStatuses: ["active"],
       });
+    }
+    return null;
+  });
+
+async function rescheduleOrganizationSubscriptions(organizationEmail) {
+  const snapshot = await db
+    .collection(organizationEmail)
+    .doc("subscriptions")
+    .collection("subscriptions")
+    .get();
+  for (const subscriptionDoc of snapshot.docs) {
+    await exports.scheduleSubscriptionAlertsOnWrite.run(
+      { before: subscriptionDoc, after: subscriptionDoc },
+      {
+        params: {
+          organizationEmail,
+          subscriptionId: subscriptionDoc.id,
+        },
+      },
+    );
+  }
+}
+
+exports.rescheduleSubscriptionAlertsOnUserSettingsWrite = functions.firestore
+  .document("{organizationEmail}/users/users/{userId}/notification_settings/settings")
+  .onWrite(async (_change, context) => {
+    const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
+    if (organizationEmail.includes("@")) {
+      await rescheduleOrganizationSubscriptions(organizationEmail);
+    }
+    return null;
+  });
+
+exports.rescheduleSubscriptionAlertsOnOrganizationSettingsWrite = functions.firestore
+  .document("{organizationEmail}/settings/settings/{settingId}")
+  .onWrite(async (change, context) => {
+    const setting = change.after.exists
+      ? change.after.data() || {}
+      : change.before.data() || {};
+    if (! ["notifications", "subscriptions"].includes(setting.category)) return null;
+    const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
+    if (organizationEmail.includes("@")) {
+      await rescheduleOrganizationSubscriptions(organizationEmail);
     }
     return null;
   });

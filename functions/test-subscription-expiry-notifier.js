@@ -141,29 +141,30 @@ test("does not cancel a schedule whose send time has already arrived", () => {
   );
 });
 
-test("server persists Firebase schedules and reconciles changed preferences", () => {
+test("subscription and date alerts are scheduled from Firestore writes", () => {
   const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
-  const handlerStart = source.indexOf(
-    "exports.sendDailySubscriptionExpiryNotifications =",
+  const subscriptionStart = source.indexOf(
+    "exports.scheduleSubscriptionAlertsOnWrite =",
   );
-  const handlerEnd = source.indexOf("exports.sendTestNotification =", handlerStart);
-  const handler = source.slice(handlerStart, handlerEnd);
-  assert(handler.includes('managedBy: "subscription-expiry"'));
-  assert(handler.includes('status: "pending"'));
-  assert(handler.includes("recipients: ids"));
-  assert(handler.includes("sendFirebasePush(ids"));
-  assert(handler.includes("cancelFutureSubscriptionSchedules(organizationEmail)"));
-  assert(handler.includes("isReminderForCurrentExpiry("));
-  assert(handler.includes("daysBefore: entry.daysBefore"));
-  assert(handler.includes("subscriptionId: subscriptionDoc.id"));
-  assert(handler.includes("subscription_id: reminder.subscriptionId"));
-  assert(handler.includes("title: reminder.title"));
-  assert(handler.includes("body: reminder.body"));
-  assert(handler.includes("daysBefore: reminder.daysBefore ?? null"));
-  assert(handler.includes("toDateValue(currentSubscription.endDate)"));
-  assert(handler.includes("organizationEmail,"));
-  assert(handler.includes("organization_email: organizationEmail"));
-  assert(handler.includes("baghdadDateKey(remindAt) !== baghdadDateKey(now)"));
+  const subscriptionEnd = source.indexOf(
+    "async function rescheduleOrganizationSubscriptions",
+    subscriptionStart,
+  );
+  const subscriptionHandler = source.slice(subscriptionStart, subscriptionEnd);
+  assert(subscriptionHandler.includes("writeScheduledNotification"));
+  assert(subscriptionHandler.includes('"subscription_alert_expired"'));
+  assert(subscriptionHandler.includes('"subscription_alert_expiring_soon"'));
+  assert(subscriptionHandler.includes('sourceAllowedStatuses: ["active", "expired"]'));
+  assert(subscriptionHandler.includes("readPersonalWarningDays"));
+  assert(subscriptionHandler.includes('.where("subscriptionId", "==", subscriptionId)'));
+  assert(subscriptionHandler.includes('status: "cancelled"'));
+
+  assert(source.includes('dateFields: ["dueDate", "scheduledDate"]'));
+  assert(source.includes('dateFields: ["endDate", "dueDate"]'));
+  assert(source.includes('dateFields: ["date", "dueDate"]'));
+  assert(source.includes("rescheduleSubscriptionAlertsOnUserSettingsWrite"));
+  assert(source.includes("rescheduleSubscriptionAlertsOnOrganizationSettingsWrite"));
+
   const cancelStart = source.indexOf(
     "exports.cancelSelfFirebaseNotification =",
   );
@@ -177,22 +178,42 @@ test("server persists Firebase schedules and reconciles changed preferences", ()
   assert(cancelHandler.includes("deleteScheduleMetadata()"));
 });
 
-test("sign-out cancels grouped expiry reminders that still target the device", () => {
+test("scheduled notification delivery uses Cloud Tasks instead of periodic scans", () => {
   const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
-  const handlerStart = source.indexOf(
-    "exports.cancelSubscriptionExpirySchedulesForDevice =",
-  );
-  const handlerEnd = source.indexOf(
-    "exports.sendOrganizationNotification =",
-    handlerStart,
-  );
-  const handler = source.slice(handlerStart, handlerEnd);
-  assert(handler.includes('.where("recipients", "array-contains", fcmToken)'));
-  assert(handler.includes('schedule.managedBy !== "subscription-expiry"'));
-  assert(handler.includes("schedule.recipients"));
-  assert(handler.includes("remainingRecipients"));
-  assert(handler.includes("if (remainingRecipients.length === 0)"));
-  assert(handler.includes("scheduleDoc.ref.delete()"));
+  assert(source.includes('getFunctions().taskQueue("deliverScheduledFirebaseNotification")'));
+  assert(source.includes("exports.deliverScheduledFirebaseNotification = onTaskDispatched("));
+  assert(source.includes("enqueueScheduledNotificationTask(snapshot.ref.path, sendAt.getTime())"));
+  assert(source.includes("getCurrentAlertRecipients("));
+  assert(source.includes("schedule.recipientUserIds"));
+  assert(source.includes("status: \"processing\""));
+  assert(source.includes("sourceIsStillValid(schedule)"));
+  assert(source.includes("...(settings.system || {})"));
+  assert(!source.includes("exports.processScheduledFirebaseNotifications ="));
+  assert(!source.includes("exports.processPeriodicFirebaseNotifications ="));
+  assert(!source.includes("exports.sendDailySubscriptionExpiryNotifications ="));
+});
+
+test("pending records and schedules are backfilled once per organization", () => {
+  const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+  const start = source.indexOf("async function ensureNotificationTaskBackfill");
+  const end = source.indexOf("async function getCurrentAlertRecipients", start);
+  const backfill = source.slice(start, end);
+  assert(backfill.includes('doc("eventDrivenBackfill")'));
+  assert(backfill.includes('status: "complete"'));
+  assert(backfill.includes("handler.run("));
+  assert(backfill.includes('where("status", "==", "pending")'));
+  assert(backfill.includes("enqueueScheduledNotificationTask"));
+});
+
+test("scheduled user notifications recheck current preferences and device tokens", () => {
+  const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+  const start = source.indexOf("async function resolveScheduledRecipients");
+  const end = source.indexOf("async function writeScheduledNotification", start);
+  const resolver = source.slice(start, end);
+  assert(resolver.includes('"enableNotifications"'));
+  assert(resolver.includes('"enablePushNotifications"'));
+  assert(resolver.includes("currentTokens"));
+  assert(resolver.includes("schedule.notificationKey"));
 
   const clientSource = fs.readFileSync(
     path.join(

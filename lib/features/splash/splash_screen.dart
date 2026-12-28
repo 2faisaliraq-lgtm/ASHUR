@@ -127,27 +127,17 @@ class _SplashScreenState extends State<SplashScreen>
       }
     }
 
-    // بعد فشل 3 محاولات - نعرض نفس شاشة التحميل مع رسالة انقطاع الاتصال
     if (mounted) {
       setState(() {
-        _loadingText = 'لا يوجد اتصال بالخادم';
+        _isChecking = false;
+        _nextScreen = _buildCheckErrorScreen(
+          title: 'تعذر تحميل بيانات المؤسسة',
+          message:
+              'تعذر قراءة بيانات المؤسسة بعد عدة محاولات. إذا ظهر '
+              'PERMISSION_DENIED، تحقق من تطابق بريد الحساب مع المؤسسة '
+              'ومن قواعد Firestore المنشورة على المشروع، ثم أعد المحاولة.',
+        );
       });
-    }
-    await Future.delayed(const Duration(seconds: 2));
-    if (mounted) {
-      setState(() {
-        _loadingText = 'جاري إعادة المحاولة...';
-      });
-    }
-    await Future.delayed(const Duration(seconds: 2));
-    if (mounted) {
-      setState(() {
-        _loadingText = 'لا يوجد اتصال بالخادم';
-      });
-    }
-    // إعادة المحاولة تلقائياً
-    if (mounted) {
-      _performAllChecks();
     }
   }
 
@@ -203,6 +193,24 @@ class _SplashScreenState extends State<SplashScreen>
         return const LoginPage();
       }
 
+      // Refresh the authenticated user's claims before checking owner-only
+      // Firestore rules. A stale ID token can otherwise fail the splash check.
+      await user.reload();
+      final refreshedUser = FirebaseAuth.instance.currentUser;
+      if (refreshedUser == null) {
+        await _waitForMinTime(startTime, minDisplayDuration);
+        return const LoginPage();
+      }
+      await refreshedUser.getIdToken(true);
+      if (!refreshedUser.emailVerified) {
+        return _buildCheckErrorScreen(
+          title: 'تحقق من البريد الإلكتروني',
+          message:
+              'هذا الحساب غير موثق، لذلك يرفض Firestore قراءة بيانات المؤسسة. '
+              'وثّق البريد الإلكتروني ثم اضغط «إعادة المحاولة».',
+        );
+      }
+
       // ⚠️ تسجيل Player ID في الخلفية (غير حاجب):
       // استدعاء شبكي (استعلام + batch في Firestore) كان
       // يُنتظر في المسار الحرج فيؤخر التوجيه ويسبب تجمد
@@ -215,16 +223,16 @@ class _SplashScreenState extends State<SplashScreen>
       );
 
       final userEntity = UserEntity(
-        id: user.uid,
-        email: user.email ?? '',
-        name: user.displayName,
-        phoneNumber: user.phoneNumber,
-        photoUrl: user.photoURL,
-        provider: user.providerData.isEmpty
+        id: refreshedUser.uid,
+        email: refreshedUser.email ?? '',
+        name: refreshedUser.displayName,
+        phoneNumber: refreshedUser.phoneNumber,
+        photoUrl: refreshedUser.photoURL,
+        provider: refreshedUser.providerData.isEmpty
             ? null
-            : user.providerData.first.providerId,
-        createdAt: user.metadata.creationTime ?? DateTime.now(),
-        lastLoginAt: user.metadata.lastSignInTime,
+            : refreshedUser.providerData.first.providerId,
+        createdAt: refreshedUser.metadata.creationTime ?? DateTime.now(),
+        lastLoginAt: refreshedUser.metadata.lastSignInTime,
       );
 
       if (mounted) {

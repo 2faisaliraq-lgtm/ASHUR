@@ -24,8 +24,7 @@ class FirebaseNotificationService {
   static const String _webVapidKey = String.fromEnvironment(
     'FIREBASE_WEB_VAPID_KEY',
   );
-  static const String _webMessagingServiceWorker =
-      '/firebase-messaging-sw.js';
+  static const String _webMessagingServiceWorker = '/firebase-messaging-sw.js';
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'ashur_notifications',
     'إشعارات أشور',
@@ -39,9 +38,14 @@ class FirebaseNotificationService {
   static final EmailNormalizationService _emailService =
       EmailNormalizationService();
   static bool _initialized = false;
+  static bool _messagingSupported = false;
   static bool _isSigningOut = false;
+  static bool _requiresExplicitRegistration = false;
   static Future<void>? _initializing;
-  static StreamSubscription<String>? _tokenSubscription;
+  static Future<void>? _registrationInFlight;
+  static Completer<String>? _registrationCompleter;
+  static String? _currentInstallationId;
+  static StreamSubscription<String>? _registrationSubscription;
   static StreamSubscription<User?>? _authSubscription;
   static StreamSubscription<RemoteMessage>? _foregroundSubscription;
   static StreamSubscription<RemoteMessage>? _openedSubscription;
@@ -125,6 +129,28 @@ class FirebaseNotificationService {
       _initialized = true;
       return;
     }
+    _messagingSupported = true;
+    _registrationSubscription ??= _messaging.onRegistered.listen(
+      (installationId) {
+        if (installationId.isEmpty) return;
+        _currentInstallationId = installationId;
+        _requiresExplicitRegistration = false;
+        final completer = _registrationCompleter;
+        if (completer != null && !completer.isCompleted) {
+          completer.complete(installationId);
+        }
+        if (!_isSigningOut) {
+          unawaited(
+            registerCurrentUserToken(
+              installationId: installationId,
+            ).catchError((_) {}),
+          );
+        }
+      },
+      onError: (Object error) {
+        debugPrint('FCM installation registration stream failed: $error');
+      },
+    );
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
     await _localNotifications.initialize(
       settings: const InitializationSettings(
@@ -186,11 +212,6 @@ class FirebaseNotificationService {
       );
     }
 
-    _tokenSubscription ??= _messaging.onTokenRefresh.listen((token) {
-      if (!_isSigningOut && token.isNotEmpty) {
-        unawaited(registerCurrentUserToken(token: token).catchError((_) {}));
-      }
-    });
     _authSubscription ??= FirebaseAuth.instance.authStateChanges().listen((
       user,
     ) {
@@ -232,23 +253,56 @@ class FirebaseNotificationService {
     );
   }
 
-  static Future<String?> getCurrentDeviceToken() async {
+  static Future<String?> getCurrentDeviceRegistrationId() async {
+    if (!_initialized) await initialize();
+    if (!_messagingSupported) return null;
+    if (kIsWeb && _webVapidKey.isEmpty) return null;
+    final currentInstallationId = _currentInstallationId;
+    if (currentInstallationId != null && currentInstallationId.isNotEmpty) {
+      return currentInstallationId;
+    }
+
+    final completer = _registrationCompleter ??= Completer<String>();
     try {
-      if (kIsWeb) {
-        if (_webVapidKey.isEmpty) return null;
-        return await _messaging.getToken(
-          vapidKey: _webVapidKey,
-          serviceWorkerScriptPath: _webMessagingServiceWorker,
+      final registrationInFlight = _registrationInFlight;
+      if (registrationInFlight != null) {
+        await registrationInFlight;
+      } else if (kIsWeb || _requiresExplicitRegistration) {
+        final registration = _messaging.register(
+          vapidKey: kIsWeb ? _webVapidKey : null,
+          serviceWorkerScriptPath: kIsWeb ? _webMessagingServiceWorker : null,
         );
+        _registrationInFlight = registration;
+        try {
+          await registration;
+        } finally {
+          if (identical(_registrationInFlight, registration)) {
+            _registrationInFlight = null;
+          }
+        }
       }
-      return await _messaging.getToken();
+      return await completer.future.timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      debugPrint('FCM installation registration timed out');
+      return _currentInstallationId;
     } on FirebaseException catch (error) {
-      debugPrint('FCM token retrieval failed: ${error.code}');
+      debugPrint(
+        'FCM installation registration failed: ${error.code} '
+        '${error.message ?? ''}',
+      );
       return null;
+    } on Exception catch (error) {
+      debugPrint('FCM installation registration failed: $error');
+      return null;
+    } finally {
+      if (identical(_registrationCompleter, completer)) {
+        _registrationCompleter = null;
+      }
     }
   }
 
-  static Future<void> registerCurrentUserToken({String? token}) async {
+  static Future<void> registerCurrentUserToken({String? installationId}) async {
+    if (!_initialized) await initialize();
     if (_isSigningOut) return;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null || user.email == null || user.email!.isEmpty) return;
@@ -257,22 +311,27 @@ class FirebaseNotificationService {
     await registerPlayerIdForUser(
       uid: switchedUid?.isNotEmpty == true ? switchedUid! : user.uid,
       organizationEmail: _emailService.normalize(user.email!),
-      token: token,
+      installationId: installationId,
     );
   }
 
   static Future<void> registerPlayerIdForUser({
     required String uid,
     required String organizationEmail,
-    String? token,
+    String? installationId,
   }) async {
     if (_isSigningOut) return;
-    final fcmToken = token ?? await getCurrentDeviceToken();
-    if (fcmToken == null || fcmToken.isEmpty || _isSigningOut) return;
+    final currentInstallationId =
+        installationId ?? await getCurrentDeviceRegistrationId();
+    if (currentInstallationId == null ||
+        currentInstallationId.isEmpty ||
+        _isSigningOut) {
+      return;
+    }
     await _storeToken(
       uid: uid,
       organizationEmail: organizationEmail,
-      token: fcmToken,
+      token: currentInstallationId,
     );
   }
 
@@ -406,7 +465,7 @@ class FirebaseNotificationService {
     try {
       final result = await FirebaseFunctions.instance
           .httpsCallable('cancelSelfFirebaseNotification')
-          .call({'scheduleId': messageId, if (uid != null) 'userId': uid});
+          .call({'scheduleId': messageId, 'userId': ?uid});
       final data = result.data;
       return data is Map && data['canceled'] == true;
     } on Exception catch (error) {
@@ -457,8 +516,13 @@ class FirebaseNotificationService {
   static Future<void> unregisterCurrentDevice() async {
     _isSigningOut = true;
     final user = FirebaseAuth.instance.currentUser;
-    final token = await getCurrentDeviceToken();
-    if (user == null || token == null || token.isEmpty) return;
+    final installationId = await getCurrentDeviceRegistrationId();
+    if (user == null || installationId == null || installationId.isEmpty) {
+      await _messaging.unregister();
+      _currentInstallationId = null;
+      _requiresExplicitRegistration = true;
+      return;
+    }
     final switched = await SessionService.getSwitchedUser();
     final userIds = <String>{
       user.uid,
@@ -466,12 +530,17 @@ class FirebaseNotificationService {
         switched!['id'].toString().trim(),
     };
     final orgEmail = user.email;
-    if (orgEmail == null || orgEmail.isEmpty) return;
+    if (orgEmail == null || orgEmail.isEmpty) {
+      await _messaging.unregister();
+      _currentInstallationId = null;
+      _requiresExplicitRegistration = true;
+      return;
+    }
     final targetUserId = switched?['id']?.toString().trim();
     await FirebaseFunctions.instance
         .httpsCallable('cancelSubscriptionExpirySchedulesForDevice')
         .call({
-          'fcmToken': token,
+          'fcmToken': installationId,
           'userId': targetUserId?.isNotEmpty == true ? targetUserId : user.uid,
         });
     final users = FirebaseFirestore.instance
@@ -485,14 +554,17 @@ class FirebaseNotificationService {
       final data = doc.data() ?? const <String, dynamic>{};
       final tokens = (data[_fcmTokensField] as List<dynamic>? ?? const [])
           .whereType<String>()
-          .where((value) => value != token)
+          .where((value) => value != installationId)
           .toList();
       await ref.update({
         _fcmTokensField: tokens,
-        if (data[_legacyFcmTokenField] == token) _legacyFcmTokenField: null,
+        if (data[_legacyFcmTokenField] == installationId)
+          _legacyFcmTokenField: null,
       });
     }
-    await _messaging.deleteToken();
+    await _messaging.unregister();
+    _currentInstallationId = null;
+    _requiresExplicitRegistration = true;
   }
 
   static Future<void> restoreCurrentUserAfterSignOutFailure() async {

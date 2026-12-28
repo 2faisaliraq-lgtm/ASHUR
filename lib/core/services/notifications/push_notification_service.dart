@@ -142,8 +142,9 @@ class PushNotificationService {
         !(globalSettings['enablePushNotifications'] as bool? ?? false)) {
       return false;
     }
-    final fcmToken = await FirebaseNotificationService.getCurrentDeviceToken();
-    if (fcmToken == null || fcmToken.isEmpty) {
+    final installationId =
+        await FirebaseNotificationService.getCurrentDeviceRegistrationId();
+    if (installationId == null || installationId.isEmpty) {
       return false;
     }
 
@@ -151,7 +152,7 @@ class PushNotificationService {
       title: title,
       body: message,
       type: type,
-      fcmToken: fcmToken,
+      fcmToken: installationId,
       scheduledDate: scheduledDate,
       notificationId: notificationId,
       data: data,

@@ -1630,6 +1630,25 @@
           "order": "DESCENDING"
         }
       ]
+    },
+    {
+      "comment": "invoices: isArchived + createdAt range + createdAt descending (live query requested missing __name__ descending index).",
+      "collectionGroup": "invoices",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "isArchived",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
     }
   ],
   "fieldOverrides": []

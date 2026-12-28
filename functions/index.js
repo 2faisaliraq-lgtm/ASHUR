@@ -1,6 +1,8 @@
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
+const { getFunctions } = require("firebase-admin/functions");
+const { onTaskDispatched } = require("firebase-functions/v2/tasks");
 const {
   normalizeOrganizationEmail,
   resolveUserPermissions,
@@ -20,7 +22,8 @@ const {
   shouldReplaceScheduledReminder,
 } = require("./subscription_expiry_utils");
 const {
-  runPeriodicNotificationSweep,
+  eligiblePlayerIds,
+  parseWarningDays: parseAlertWarningDays,
 } = require("./all_notifier");
 
 function isNotificationSettingEnabled(settings, key, defaultValue = false) {
@@ -61,6 +64,314 @@ async function sendFirebasePush(tokens, { title, body, data = {} }) {
     failed += result.failureCount;
   }
   return { sent, failed };
+}
+
+const scheduledTaskQueue = () =>
+  getFunctions().taskQueue("deliverScheduledFirebaseNotification");
+const MAX_TASK_SCHEDULE_AHEAD_MS = 29 * 24 * 60 * 60 * 1000;
+
+function scheduledTaskId(schedulePath, expectedAtMs, wakeAtMs) {
+  return crypto
+    .createHash("sha256")
+    .update(`${schedulePath}:${expectedAtMs}:${wakeAtMs}`)
+    .digest("hex");
+}
+
+async function enqueueScheduledNotificationTask(
+  schedulePath,
+  expectedAtMs,
+  nowMs = Date.now(),
+) {
+  const wakeAtMs = Math.min(
+    expectedAtMs,
+    nowMs + MAX_TASK_SCHEDULE_AHEAD_MS,
+  );
+  const queue = scheduledTaskQueue();
+  try {
+    await queue.enqueue(
+      { schedulePath, expectedAtMs, wakeAtMs },
+      {
+        scheduleTime: new Date(Math.max(nowMs, wakeAtMs)),
+        id: scheduledTaskId(schedulePath, expectedAtMs, wakeAtMs),
+      },
+    );
+  } catch (error) {
+    const errorCode = String(error?.code || "");
+    if (
+      errorCode.includes("task-already-exists") ||
+      String(error?.message || "").toLowerCase().includes("already exists")
+    ) {
+      return;
+    }
+    throw error;
+  }
+}
+
+async function ensureNotificationTaskBackfill(organizationEmail) {
+  const markerRef = db
+    .collection(organizationEmail)
+    .doc("system")
+    .collection("notificationMetadata")
+    .doc("eventDrivenBackfill");
+  const claimed = await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(markerRef);
+    const marker = snapshot.exists ? snapshot.data() || {} : {};
+    if (marker.status === "complete") return false;
+    if (marker.status === "running" && Number(marker.leaseUntil || 0) > Date.now()) {
+      return false;
+    }
+    transaction.set(markerRef, {
+      status: "running",
+      leaseUntil: Date.now() + 8 * 60 * 1000,
+      startedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+  if (!claimed) return false;
+
+  try {
+    const collectionJobs = [
+      ["maintenance", "maintenance", exports.scheduleMaintenanceAlertsOnWrite, "maintenanceId"],
+      ["rentals", "rentals", exports.scheduleRentalAlertsOnWrite, "rentalId"],
+      ["expenses", "expenses", exports.scheduleExpenseAlertsOnWrite, "expenseId"],
+      ["subscriptions", "subscriptions", exports.scheduleSubscriptionAlertsOnWrite, "subscriptionId"],
+    ];
+    for (const [section, collection, handler, idName] of collectionJobs) {
+      const snapshot = await db
+        .collection(organizationEmail)
+        .doc(section)
+        .collection(collection)
+        .get();
+      for (const doc of snapshot.docs) {
+        await handler.run(
+          { after: doc },
+          { params: { organizationEmail, [idName]: doc.id } },
+        );
+      }
+    }
+
+    const organizationSchedules = await db
+      .collection(organizationEmail)
+      .doc("system")
+      .collection("notificationSchedules")
+      .where("status", "==", "pending")
+      .get();
+    for (const scheduleDoc of organizationSchedules.docs) {
+      const sendAt = getStoredScheduleTime(scheduleDoc.data());
+      if (sendAt) {
+        await enqueueScheduledNotificationTask(scheduleDoc.ref.path, sendAt.getTime());
+      }
+    }
+
+    const users = await db
+      .collection(organizationEmail)
+      .doc("users")
+      .collection("users")
+      .get();
+    for (const userDoc of users.docs) {
+      const personalSchedules = await userDoc.ref
+        .collection("scheduledFirebaseNotifications")
+        .where("status", "==", "pending")
+        .get();
+      for (const scheduleDoc of personalSchedules.docs) {
+        const sendAt = getStoredScheduleTime(scheduleDoc.data());
+        if (sendAt) {
+          await enqueueScheduledNotificationTask(scheduleDoc.ref.path, sendAt.getTime());
+        }
+      }
+    }
+
+    await markerRef.set({
+      status: "complete",
+      completedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return true;
+  } catch (error) {
+    await markerRef.set({
+      status: "pending",
+      leaseUntil: 0,
+      lastError: String(error).slice(0, 500),
+    }, { merge: true });
+    throw error;
+  }
+}
+
+async function getCurrentAlertRecipients(organizationEmail, type, onlyUserIds) {
+  const usersRef = db
+    .collection(organizationEmail)
+    .doc("users")
+    .collection("users");
+  let usersSnapshot = await usersRef.get();
+  const allowed = Array.isArray(onlyUserIds) ? new Set(onlyUserIds) : null;
+  const users = usersSnapshot.docs
+    .filter((doc) => !allowed || allowed.has(doc.id))
+    .map((doc) => ({ id: doc.id, data: doc.data() || {} }));
+  const settingsById = new Map();
+  const settingsSnapshots = await Promise.all(
+    users.map((user) =>
+      usersRef
+        .doc(user.id)
+        .collection("notification_settings")
+        .doc("settings")
+        .get(),
+    ),
+  );
+  settingsSnapshots.forEach((snapshot, index) => {
+    if (snapshot.exists) settingsById.set(users[index].id, snapshot.data() || {});
+  });
+  return [...eligiblePlayerIds(users, settingsById, type)];
+}
+
+async function getActiveOrganizationUserIds(organizationEmail) {
+  const snapshot = await db
+    .collection(organizationEmail)
+    .doc("users")
+    .collection("users")
+    .get();
+  return snapshot.docs
+    .filter((doc) => doc.data()?.isActive !== false && doc.data()?.notificationEnabled !== false)
+    .map((doc) => doc.id);
+}
+
+async function isOrganizationAlertEnabled(organizationEmail, type) {
+  const settings = await getOrganizationNotificationSettings(organizationEmail, {
+    useCache: false,
+  });
+  const notifications = settings.notifications || {};
+  if (
+    !isNotificationSettingEnabled(notifications, "enableNotifications") ||
+    !isNotificationSettingEnabled(notifications, "enablePushNotifications")
+  ) {
+    return false;
+  }
+  const sectionByType = [
+    ["subscription_", "subscriptions", "subscriptionAlertsEnabled", "subscriptionAlertPushEnabled"],
+    ["customer_", "customers", "customerAlertsEnabled", "customerAlertPushEnabled"],
+    ["maintenance_", "maintenance", "maintenanceAlertsEnabled", "maintenanceAlertPushEnabled"],
+    ["rental_", "rentals", "rentalAlertsEnabled", "rentalAlertPushEnabled"],
+    ["expenses_", "expenses", "expensesAlertsEnabled", "expensesAlertPushEnabled"],
+  ].find(([prefix]) => type.startsWith(prefix));
+  if (!sectionByType) return true;
+  const [, category, masterKey, pushKey] = sectionByType;
+  const section = settings[category] || {};
+  const typeSettingKeys = {
+    subscription_alert_expired: "subscriptionAlertExpiredEnabled",
+    subscription_alert_expiring_soon: "subscriptionAlertRenewalEnabled",
+    customer_alert_credit_limit: "customerAlertCreditLimitEnabled",
+    customer_alert_high_debt: "customerAlertOverdueCreditEnabled",
+    maintenance_alert_urgent: "maintenanceAlertUpcomingEnabled",
+    maintenance_alert_overdue: "maintenanceAlertOverdueEnabled",
+    rental_alert_expiring_soon: "rentalAlertExpiringEnabled",
+    rental_alert_expired: "rentalAlertOverdueEnabled",
+  };
+  const typeSettingKey = typeSettingKeys[type];
+  return (
+    isNotificationSettingEnabled(section, masterKey, true) &&
+    isNotificationSettingEnabled(section, pushKey, true) &&
+    (!typeSettingKey || isNotificationSettingEnabled(section, typeSettingKey, true))
+  );
+}
+
+function getStoredScheduleTime(schedule) {
+  const value = schedule?.scheduledAt || schedule?.sendAt;
+  if (value && typeof value.toDate === "function") return value.toDate();
+  if (value instanceof Date) return value;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+async function resolveScheduledRecipients(schedule) {
+  const organizationEmail = normalizeOrganizationEmail(
+    schedule.organizationEmail || schedule.data?.organization_email || "",
+  );
+  if (Array.isArray(schedule.recipientUserIds) && organizationEmail) {
+    if (!(await isOrganizationAlertEnabled(organizationEmail, String(schedule.type || "")))) {
+      return [];
+    }
+    return getCurrentAlertRecipients(
+      organizationEmail,
+      String(schedule.type || ""),
+      schedule.recipientUserIds,
+    );
+  }
+  if (schedule.userId && organizationEmail) {
+    const userRef = db
+      .collection(organizationEmail)
+      .doc("users")
+      .collection("users")
+      .doc(schedule.userId);
+    const [userSnapshot, settingsSnapshot] = await Promise.all([
+      userRef.get(),
+      userRef.collection("notification_settings").doc("settings").get(),
+    ]);
+    if (!userSnapshot.exists || userSnapshot.data()?.isActive === false) return [];
+    const user = { id: userSnapshot.id, data: userSnapshot.data() || {} };
+    const settings = settingsSnapshot.exists ? settingsSnapshot.data() || {} : {};
+    const key = schedule.notificationKey || schedule.type;
+    if (
+      !isNotificationSettingEnabled(settings, "enableNotifications") ||
+      !isNotificationSettingEnabled(settings, "enablePushNotifications") ||
+      !isNotificationSettingEnabled(settings, key)
+    ) {
+      return [];
+    }
+    const currentTokens = new Set([
+      ...(typeof user.data.fcmToken === "string" ? [user.data.fcmToken.trim()] : []),
+      ...(Array.isArray(user.data.fcmTokens) ? user.data.fcmTokens : []),
+    ].filter(Boolean));
+    return (Array.isArray(schedule.recipients) ? schedule.recipients : [])
+      .filter((token) => typeof token === "string" && currentTokens.has(token));
+  }
+  return Array.isArray(schedule.recipients)
+    ? schedule.recipients.filter((token) => typeof token === "string" && token)
+    : [];
+}
+
+async function writeScheduledNotification({
+  organizationEmail,
+  key,
+  sendAt,
+  type,
+  title,
+  body,
+  data,
+  recipientUserIds,
+  sourcePath,
+  sourceDateField,
+  sourceExpectedDateMs,
+  sourceAllowedStatuses,
+  sourceInactiveStatuses,
+  sourceResolvedFields,
+  repeatDailyUntilResolved,
+}) {
+  if (!(sendAt instanceof Date) || !Number.isFinite(sendAt.getTime())) return;
+  const scheduleRef = db
+    .collection(organizationEmail)
+    .doc("system")
+    .collection("notificationSchedules")
+    .doc(key);
+  await scheduleRef.set({
+    status: "pending",
+    scheduled: true,
+    managedBy: "event-driven-notification",
+    organizationEmail,
+    type,
+    title,
+    body,
+    data: { ...data, type, organization_email: organizationEmail },
+    recipientUserIds: Array.isArray(recipientUserIds) ? recipientUserIds : [],
+    ...(sourcePath ? { sourcePath } : {}),
+    ...(sourceDateField ? { sourceDateField } : {}),
+    ...(Number.isFinite(sourceExpectedDateMs) ? { sourceExpectedDateMs } : {}),
+    ...(Array.isArray(sourceAllowedStatuses) ? { sourceAllowedStatuses } : {}),
+    ...(Array.isArray(sourceInactiveStatuses) ? { sourceInactiveStatuses } : {}),
+    ...(Array.isArray(sourceResolvedFields) ? { sourceResolvedFields } : {}),
+    ...(repeatDailyUntilResolved === true ? { repeatDailyUntilResolved: true } : {}),
+    scheduledAt: admin.firestore.Timestamp.fromDate(sendAt),
+    sendAt: admin.firestore.Timestamp.fromDate(sendAt),
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+  return scheduleRef;
 }
 
 // Callable methods use the Admin SDK, which bypasses Firestore Rules. Bind
@@ -5529,6 +5840,7 @@ exports.sendSelfFirebaseNotification = functions.https.onCall(async (data, conte
         body,
         data: messageData,
         type: notificationType,
+        notificationKey: expectedNotificationKey,
         notificationId,
         scheduledAt: admin.firestore.Timestamp.fromDate(new Date(sendAfter)),
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -6391,620 +6703,329 @@ exports.sendOrganizationNotification = functions.https.onCall(async (data, conte
     return { sent: delivery.sent, failed: delivery.failed };
   });
 
-exports.processScheduledFirebaseNotifications = functions
-  .runWith({ timeoutSeconds: 120, maxInstances: 1 })
-  .pubsub.schedule("every 1 minutes")
-  .timeZone("UTC")
-  .onRun(async () => {
-    const [organizationSchedules, personalSchedules] = await Promise.all([
-      db.collectionGroup("notificationSchedules").where("status", "==", "pending").limit(500).get(),
-      db.collectionGroup("scheduledFirebaseNotifications").where("status", "==", "pending").limit(500).get(),
-    ]);
-    const pendingDocs = new Map(
-      [...organizationSchedules.docs, ...personalSchedules.docs].map((doc) => [doc.ref.path, doc]),
-    );
-    const now = Date.now();
-    let sent = 0;
-    let failed = 0;
+exports.enqueueOrganizationScheduledFirebaseNotification = functions
+  .runWith({ timeoutSeconds: 540 })
+  .firestore.document("{organizationEmail}/system/notificationSchedules/{scheduleId}")
+  .onWrite(async (change, context) => {
+    const snapshot = change.after;
+    if (!snapshot.exists || snapshot.data()?.status !== "pending") return null;
+    const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
+    if (organizationEmail.includes("@")) {
+      await ensureNotificationTaskBackfill(organizationEmail);
+    }
+    const sendAt = getStoredScheduleTime(snapshot.data());
+    if (sendAt) await enqueueScheduledNotificationTask(snapshot.ref.path, sendAt.getTime());
+    return null;
+  });
 
-    for (const scheduleDoc of pendingDocs.values()) {
-      const schedule = scheduleDoc.data() || {};
-      const rawScheduleTime = schedule.scheduledAt || schedule.sendAt;
-      const scheduledAt = rawScheduleTime?.toDate
-        ? rawScheduleTime.toDate()
-        : new Date(rawScheduleTime);
-      if (!Number.isFinite(scheduledAt.getTime()) || scheduledAt.getTime() > now) {
-        continue;
-      }
-      const claimed = await db.runTransaction(async (transaction) => {
-        const fresh = await transaction.get(scheduleDoc.ref);
-        if (!fresh.exists || fresh.data()?.status !== "pending") return false;
-        transaction.update(scheduleDoc.ref, {
-          status: "processing",
-          processingAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        return true;
-      });
-      if (!claimed) continue;
+exports.enqueuePersonalScheduledFirebaseNotification = functions
+  .runWith({ timeoutSeconds: 540 })
+  .firestore.document("{organizationEmail}/users/users/{userId}/scheduledFirebaseNotifications/{scheduleId}")
+  .onWrite(async (change, context) => {
+    const snapshot = change.after;
+    if (!snapshot.exists || snapshot.data()?.status !== "pending") return null;
+    const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
+    if (organizationEmail.includes("@")) {
+      await ensureNotificationTaskBackfill(organizationEmail);
+    }
+    const sendAt = getStoredScheduleTime(snapshot.data());
+    if (sendAt) await enqueueScheduledNotificationTask(snapshot.ref.path, sendAt.getTime());
+    return null;
+  });
 
-      try {
-        const recipients = Array.isArray(schedule.recipients)
-          ? schedule.recipients.filter((token) => typeof token === "string" && token)
-          : [];
-        if (recipients.length > 0) {
-          const result = await sendFirebasePush(recipients, {
+exports.backfillNotificationTasksOnUserWrite = functions
+  .runWith({ timeoutSeconds: 540 })
+  .firestore.document("{organizationEmail}/users/users/{userId}")
+  .onWrite(async (_change, context) => {
+    const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
+    if (organizationEmail.includes("@")) {
+      await ensureNotificationTaskBackfill(organizationEmail);
+    }
+    return null;
+  });
+
+function notificationDate(value) {
+  if (value?.toDate) return value.toDate();
+  if (value instanceof Date) return value;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+async function sourceIsStillValid(schedule) {
+  if (!schedule.sourcePath) return true;
+  const snapshot = await db.doc(schedule.sourcePath).get();
+  if (!snapshot.exists) return false;
+  const source = snapshot.data() || {};
+  if (Number.isFinite(schedule.sourceExpectedDateMs)) {
+    const currentDate = notificationDate(source[schedule.sourceDateField]);
+    if (!currentDate || currentDate.getTime() !== schedule.sourceExpectedDateMs) return false;
+  }
+  if (Array.isArray(schedule.sourceAllowedStatuses) && !schedule.sourceAllowedStatuses.includes(source.status)) return false;
+  if (Array.isArray(schedule.sourceInactiveStatuses) && schedule.sourceInactiveStatuses.includes(source.status)) return false;
+  if (Array.isArray(schedule.sourceResolvedFields) && schedule.sourceResolvedFields.some((field) => source[field] === true)) return false;
+  return true;
+}
+
+exports.deliverScheduledFirebaseNotification = onTaskDispatched(
+  {
+    region: "us-central1",
+    retryConfig: { maxAttempts: 5, minBackoffSeconds: 30 },
+    rateLimits: { maxConcurrentDispatches: 40 },
+  },
+  async (request) => {
+    const { schedulePath, expectedAtMs } = request.data || {};
+    if (typeof schedulePath !== "string" || !Number.isFinite(Number(expectedAtMs))) return;
+    const scheduleRef = db.doc(schedulePath);
+    const snapshot = await scheduleRef.get();
+    if (!snapshot.exists || snapshot.data()?.status !== "pending") return;
+    const schedule = snapshot.data() || {};
+    const sendAt = getStoredScheduleTime(schedule);
+    if (!sendAt || sendAt.getTime() !== Number(expectedAtMs)) return;
+    if (sendAt.getTime() > Date.now()) {
+      await enqueueScheduledNotificationTask(schedulePath, sendAt.getTime());
+      return;
+    }
+    if (!(await sourceIsStillValid(schedule))) {
+      await scheduleRef.update({ status: "cancelled", scheduled: false });
+      return;
+    }
+    const claimed = await db.runTransaction(async (transaction) => {
+      const fresh = await transaction.get(scheduleRef);
+      if (!fresh.exists || fresh.data()?.status !== "pending") return false;
+      transaction.update(scheduleRef, { status: "processing", processingAt: admin.firestore.FieldValue.serverTimestamp() });
+      return true;
+    });
+    if (!claimed) return;
+    try {
+      const recipients = await resolveScheduledRecipients(schedule);
+      const delivery = recipients.length
+        ? await sendFirebasePush(recipients, {
             title: String(schedule.title || "إشعار"),
             body: String(schedule.body || ""),
-            data: {
-              ...(schedule.data && typeof schedule.data === "object"
-                ? schedule.data
-                : {}),
-              ...(schedule.type ? { type: schedule.type } : {}),
-            },
-          });
-          sent += result.sent;
-          failed += result.failed;
-        }
-        await scheduleDoc.ref.update({
-          status: "sent",
-          scheduled: false,
-          sentAt: admin.firestore.FieldValue.serverTimestamp(),
-          sentCount: recipients.length,
+            data: { ...(schedule.data || {}), ...(schedule.type ? { type: schedule.type } : {}) },
+          })
+        : { sent: 0, failed: 0 };
+      await scheduleRef.update({
+        status: "sent",
+        scheduled: false,
+        sentAt: admin.firestore.FieldValue.serverTimestamp(),
+        sentCount: delivery.sent,
+        failedCount: delivery.failed,
+      });
+      if (schedule.repeatDailyUntilResolved && schedule.sourcePath && await sourceIsStillValid(schedule)) {
+        const nextAt = new Date(Math.max(Date.now() + 1000, sendAt.getTime() + 86400000));
+        await writeScheduledNotification({
+          organizationEmail: schedule.organizationEmail,
+          key: scheduleRef.id + "_daily_" + String(nextAt.getTime()),
+          sendAt: nextAt,
+          type: schedule.type,
+          title: schedule.title,
+          body: schedule.body,
+          data: schedule.data || {},
+          recipientUserIds: schedule.recipientUserIds || [],
+          sourcePath: schedule.sourcePath,
+          sourceDateField: schedule.sourceDateField,
+          sourceExpectedDateMs: schedule.sourceExpectedDateMs,
+          sourceInactiveStatuses: schedule.sourceInactiveStatuses || [],
+          sourceResolvedFields: schedule.sourceResolvedFields || [],
+          repeatDailyUntilResolved: true,
         });
-      } catch (error) {
-        await scheduleDoc.ref.update({
-          status: "pending",
-          attempts: admin.firestore.FieldValue.increment(1),
-          lastError: String(error).slice(0, 500),
-        });
-        failed++;
       }
+    } catch (error) {
+      await scheduleRef.update({ status: "pending", lastError: String(error).slice(0, 500) });
+      throw error;
     }
-    console.log("Scheduled Firebase notifications processed", {
-      candidates: pendingDocs.size,
-      sent,
-      failed,
-    });
-    return null;
-  });
+  },
+);
 
-// Firebase replaces the former GitHub Actions sweep for date-based alerts.
-// This runs less often and limits every section query to one organization,
-// while FCM schedules due at an exact time are still dispatched above.
-exports.processPeriodicFirebaseNotifications = functions
-  .runWith({ timeoutSeconds: 540, maxInstances: 1 })
-  .pubsub.schedule("every 60 minutes")
-  .timeZone("UTC")
-  .onRun(async () => {
-    await runPeriodicNotificationSweep();
-    return null;
+async function scheduleDateAlerts(change, context, config) {
+  if (!change.after.exists) return null;
+  const item = change.after.data() || {};
+  const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
+  if (!organizationEmail.includes("@") || config.inactive.includes(item.status)) return null;
+  let dueAt = null;
+  let dateField = "";
+  for (const field of config.dateFields) {
+    const value = notificationDate(item[field]);
+    if (value) { dueAt = value; dateField = field; break; }
+  }
+  if (!dueAt) return null;
+  const recipientUserIds = await getActiveOrganizationUserIds(organizationEmail);
+  const base = {
+    organizationEmail,
+    recipientUserIds,
+    sourcePath: change.after.ref.path,
+    sourceDateField: dateField,
+    sourceExpectedDateMs: dueAt.getTime(),
+    sourceInactiveStatuses: config.inactive,
+    sourceResolvedFields: config.resolved || [],
+    data: { [config.idKey]: change.after.id },
+  };
+  const save = (at, type, title, body, repeat = false) => writeScheduledNotification({
+    ...base,
+    key: "event_" + type + "_" + change.after.id + "_" + String(at.getTime()),
+    sendAt: at,
+    type,
+    title,
+    body,
+    repeatDailyUntilResolved: repeat,
   });
+  const now = Date.now();
+  if (dueAt.getTime() <= now) {
+    await save(new Date(now + 1000), config.overdueType, config.overdueTitle, config.overdueBody(item), true);
+    return null;
+  }
+  for (let days = 7; days >= 0; days--) {
+    const at = new Date(dueAt.getTime() - days * 86400000);
+    if (at.getTime() <= now) continue;
+    await save(at, config.upcomingType, config.upcomingTitle, config.upcomingBody(item, days));
+  }
+  await save(new Date(dueAt.getTime() + 86400000), config.overdueType, config.overdueTitle, config.overdueBody(item), true);
+  return null;
+}
 
-// Hourly server-side subscription reminder reconciliation using Firebase tokens.
-exports.sendDailySubscriptionExpiryNotifications = functions
-  .runWith({ timeoutSeconds: 540 })
-  .pubsub.schedule("every 60 minutes")
-  .timeZone("UTC")
-  .onRun(async () => {
-    notificationSettingsCache.clear();
-    const organizationEmails = new Set();
-    const organizationsSnapshot = await db.collectionGroup("users").get();
-    for (const userDoc of organizationsSnapshot.docs) {
-      const usersCollection = userDoc.ref.parent;
-      if (usersCollection.id !== "users") continue;
-      const usersDocument = usersCollection.parent;
-      if (usersDocument?.id !== "users") continue;
-      const organizationCollection = usersDocument.parent;
-      const organizationEmail = normalizeOrganizationEmail(
-        organizationCollection?.id,
-      );
-      if (organizationEmail.includes("@"))
-        organizationEmails.add(organizationEmail);
-    }
-    const now = new Date();
-    const summary = { organizations: 0, notifications: 0 };
-    const cancelFutureSubscriptionSchedules = async (organizationEmail) => {
-      const schedulesRef = db
-        .collection(organizationEmail)
-        .doc("system")
-        .collection("notificationSchedules");
-      const snapshot = await schedulesRef
-        .where("managedBy", "==", "subscription-expiry")
-        .get();
-      for (const scheduleDoc of snapshot.docs) {
-        const existing = scheduleDoc.data() || {};
-        if (!shouldReplaceScheduledReminder(existing, null, now)) continue;
-        await scheduleDoc.ref.delete();
-      }
+exports.scheduleMaintenanceAlertsOnWrite = functions.firestore
+  .document("{organizationEmail}/maintenance/maintenance/{maintenanceId}")
+  .onWrite((change, context) => scheduleDateAlerts(change, context, {
+    dateFields: ["dueDate", "scheduledDate"], idKey: "maintenance_id",
+    upcomingType: "maintenance_alert_urgent", overdueType: "maintenance_alert_overdue",
+    upcomingTitle: "صيانة قادمة", overdueTitle: "صيانة متأخرة",
+    inactive: ["completed", "complete", "cancelled", "closed"], resolved: ["isCompleted"],
+    upcomingBody: (item, days) => "طلب الصيانة \"" + (item.title || "") + "\" للعميل " + (item.customerName || "") + " سيستحق خلال " + days + " يوم",
+    overdueBody: (item) => "طلب الصيانة \"" + (item.title || "") + "\" للعميل " + (item.customerName || "") + " متأخر عن موعده المحدد",
+  }));
+
+exports.scheduleRentalAlertsOnWrite = functions.firestore
+  .document("{organizationEmail}/rentals/rentals/{rentalId}")
+  .onWrite((change, context) => scheduleDateAlerts(change, context, {
+    dateFields: ["endDate", "dueDate"], idKey: "rental_id",
+    upcomingType: "rental_alert_expiring_soon", overdueType: "rental_alert_expired",
+    upcomingTitle: "قرب انتهاء عقد التأجير", overdueTitle: "تأجير متأخر",
+    inactive: ["returned", "completed", "cancelled", "closed"], resolved: ["isReturned", "isCompleted"],
+    upcomingBody: (item, days) => "عقد تأجير \"" + (item.itemName || "") + "\" للمستأجر \"" + (item.renterName || item.customerName || "") + "\" سينتهي خلال " + days + " يوم",
+    overdueBody: (item) => "عقد تأجير \"" + (item.itemName || "") + "\" للمستأجر \"" + (item.renterName || item.customerName || "") + "\" متأخر عن موعد الإرجاع",
+  }));
+
+exports.scheduleExpenseAlertsOnWrite = functions.firestore
+  .document("{organizationEmail}/expenses/expenses/{expenseId}")
+  .onWrite((change, context) => scheduleDateAlerts(change, context, {
+    dateFields: ["date", "dueDate"], idKey: "expense_id",
+    upcomingType: "expenses_alert_pending", overdueType: "expenses_alert_pending",
+    upcomingTitle: "مصروف مستحق", overdueTitle: "مصروف متأخر",
+    inactive: ["paid", "completed", "cancelled", "closed"], resolved: ["isPaid", "paid"],
+    upcomingBody: (item, days) => "مصروف \"" + (item.title || item.category || "") + "\" بقيمة " + Number(item.amount || 0).toFixed(0) + " د.ع مستحق خلال " + days + " يوم",
+    overdueBody: (item) => "مصروف \"" + (item.title || item.category || "") + "\" بقيمة " + Number(item.amount || 0).toFixed(0) + " د.ع متأخر عن موعده",
+  }));
+
+exports.scheduleSubscriptionAlertsOnWrite = functions.firestore
+  .document("{organizationEmail}/subscriptions/subscriptions/{subscriptionId}")
+  .onWrite(async (change, context) => {
+    if (!change.after.exists) return null;
+    const item = change.after.data() || {};
+    if (!["active", "expired"].includes(item.status)) return null;
+    const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
+    const endDate = notificationDate(item.endDate);
+    if (!organizationEmail.includes("@") || !endDate) return null;
+    const recipientUserIds = await getActiveOrganizationUserIds(organizationEmail);
+    const common = {
+      organizationEmail,
+      recipientUserIds,
+      sourcePath: change.after.ref.path,
+      sourceDateField: "endDate",
+      sourceExpectedDateMs: endDate.getTime(),
     };
-
-    for (const organizationEmail of organizationEmails) {
-      const settingsSnapshot = await db
-        .collection(organizationEmail)
-        .doc("settings")
-        .collection("settings")
-        .get();
-      const settingsByCategory = {};
-      for (const settingDoc of settingsSnapshot.docs) {
-        const setting = settingDoc.data();
-        if (setting.category && setting.key) {
-          settingsByCategory[setting.category] =
-            settingsByCategory[setting.category] || {};
-          settingsByCategory[setting.category][setting.key] = setting.value;
-        }
+    await writeScheduledNotification({
+      ...common,
+      key: "event_subscription_expired_" + change.after.id + "_" + String(endDate.getTime()),
+      sendAt: endDate,
+      type: "subscription_alert_expired",
+      title: "انتهى الاشتراك",
+      body: "انتهى اشتراك " + (item.customerName || "المشترك") + " (" + (item.name || "") + "). يرجى مراجعة التجديد.",
+      data: { subscription_id: change.after.id },
+      sourceAllowedStatuses: ["active", "expired"],
+    });
+    if (item.status !== "active") return null;
+    const settings = await getOrganizationNotificationSettings(organizationEmail, { useCache: false });
+    const days = parseAlertWarningDays(settings.subscriptions?.subscriptionWarningDays);
+    const usersRef = db.collection(organizationEmail).doc("users").collection("users");
+    const reminderGroups = new Map();
+    const userSettings = await Promise.all(recipientUserIds.map((id) => usersRef.doc(id).collection("notification_settings").doc("settings").get()));
+    userSettings.forEach((snapshot, index) => {
+      const personal = snapshot.exists ? snapshot.data() || {} : {};
+      for (const daysBefore of readPersonalWarningDays(personal, days)) {
+        const at = new Date(endDate.getTime() - daysBefore * 86400000);
+        if (at.getTime() <= Date.now()) continue;
+        const key = String(at.getTime());
+        const group = reminderGroups.get(key) || { at, daysBefore, userIds: [] };
+        group.userIds.push(recipientUserIds[index]);
+        reminderGroups.set(key, group);
       }
-      const notifications = settingsByCategory.notifications || {};
-      const subscriptionSettings = settingsByCategory.subscriptions || {};
-      const warningDaysRaw = subscriptionSettings.subscriptionWarningDays;
-      const warningDays =
-        warningDaysRaw === undefined || warningDaysRaw === null
-          ? [1, 2, 3]
-          : parseWarningDays(warningDaysRaw);
-      const expirationEnabled = isSettingEnabled(
-        subscriptionSettings,
-        "subscriptionAlertRenewalEnabled",
-        true,
-      );
-      const expiredEnabled = isSettingEnabled(
-        subscriptionSettings,
-        "subscriptionAlertExpiredEnabled",
-        true,
-      );
-      if (
-        !isNotificationSettingEnabled(notifications, "enableNotifications") ||
-        !isNotificationSettingEnabled(
-          notifications,
-          "enablePushNotifications",
-        ) ||
-        !isSettingEnabled(
-          subscriptionSettings,
-          "subscriptionAlertsEnabled",
-          true,
-        ) ||
-        !isSettingEnabled(
-          subscriptionSettings,
-          "subscriptionAlertPushEnabled",
-          true,
-        )
-      ) {
-        await cancelFutureSubscriptionSchedules(organizationEmail);
-        continue;
-      }
-
-      const expiredRecipients = new Set();
-      const eligibleUsersById = new Map();
-      const usersSnapshot = await db
-        .collection(organizationEmail)
-        .doc("users")
-        .collection("users")
-        .get();
-      for (const userDoc of usersSnapshot.docs) {
-        const userData = userDoc.data() || {};
-        if (
-          userData.isActive === false ||
-          userData.notificationEnabled === false
-        ) {
-          continue;
-        }
-        const userSettingsDoc = await userDoc.ref
-          .collection("notification_settings")
-          .doc("settings")
-          .get();
-        const userSettings = userSettingsDoc.exists
-          ? userSettingsDoc.data() || {}
-          : {};
-        if (
-          !isNotificationSettingEnabled(userSettings, "enableNotifications") ||
-          !isNotificationSettingEnabled(userSettings, "enablePushNotifications")
-        ) {
-          continue;
-        }
-
-        const playerIds = new Set();
-        if (typeof userData.fcmToken === "string") {
-          const token = userData.fcmToken.trim();
-          if (token) playerIds.add(token);
-        }
-        if (Array.isArray(userData.fcmTokens)) {
-          for (const rawToken of userData.fcmTokens) {
-            if (typeof rawToken !== "string") continue;
-            const token = rawToken.trim();
-            if (token) playerIds.add(token);
-          }
-        }
-        if (playerIds.size === 0) continue;
-        const userWarningDays = readPersonalWarningDays(
-          userSettings,
-          warningDays,
-        );
-        const expiringEnabled = isNotificationSettingEnabled(
-          userSettings,
-          "subscription_alert_expiring_soon",
-        );
-        eligibleUsersById.set(userDoc.id, {
-          playerIds,
-          warningDays: userWarningDays,
-          expiringEnabled,
-        });
-        if (
-          expiredEnabled &&
-          isNotificationSettingEnabled(
-            userSettings,
-            "subscription_alert_expired",
-          )
-        ) {
-          for (const playerId of playerIds) expiredRecipients.add(playerId);
-        }
-      }
-      const subscriptionSnapshot = await db
-        .collection(organizationEmail)
-        .doc("subscriptions")
-        .collection("subscriptions")
-        .get();
-      const schedules = [];
-      const expiredReminderRefByKey = new Map();
-      const expiringReminderRefByKey = new Map();
-      const currentUserSettingsById = new Map();
-      for (const userDoc of usersSnapshot.docs) {
-        const userSettingsDoc = await userDoc.ref
-          .collection("notification_settings")
-          .doc("settings")
-          .get();
-        currentUserSettingsById.set(
-          userDoc.id,
-          userSettingsDoc.exists ? userSettingsDoc.data() || {} : {},
-        );
-      }
-      const subscriptionSetting = (key, fallback) => {
-        const rawValue = subscriptionSettings[key];
-        if (rawValue === undefined || rawValue === null) return fallback;
-        return isSettingEnabled(subscriptionSettings, key, fallback);
-      };
-      for (const subscriptionDoc of subscriptionSnapshot.docs) {
-        const subscription = subscriptionDoc.data();
-        if (
-          subscription.status !== "active" &&
-          subscription.status !== "expired"
-        ) {
-          continue;
-        }
-        const rawEndDate = subscription.endDate?.toDate
-          ? subscription.endDate.toDate()
-          : new Date(subscription.endDate);
-        if (!Number.isFinite(rawEndDate.getTime())) continue;
-        // ✅ الحساب بالساعة والدقيقة: الاشتراك لا يُعتبر منتهياً إلا بعد
-        // بلوغ لحظة الاستحقاق نفسها (endDate الكامل بالساعة)، والتنبيهات
-        // تُجدول في لحظة دقيقة مقابل لحظة الانتهاء (وليس حسب اليوم فقط).
-        const msRemaining = rawEndDate.getTime() - now.getTime();
-        if (
-          subscriptionSetting(
-            "subscriptionAlertExpiredEnabled",
-            expiredEnabled,
-          ) &&
-          expiredRecipients.size > 0 &&
-          subscription.status !== "cancelled" &&
-          subscription.status !== "suspended"
-        ) {
-          // ✅ إشعار الانتهاء يُجدول لحظة الانتهاء بالضبط عبر send_after:
-          // إذا كان وقت الانتهاء في المستقبل يُجدول مسبقاً ليصل عند اللحظة
-          // نفسها بالضبط، وإذا حان الوقت يُرسل فوراً.
-          // مفتاح يتضمن ساعة/دقيقة الانتهاء: تجديد الاشتراك في نفس اليوم
-          // لا يمنع إشعار انتهاء الاشتراك الجديد.
-          const key = `subscription_expired_${subscriptionDoc.id}_${rawEndDate.toISOString()}`;
-          expiredReminderRefByKey.set(key, subscriptionDoc.ref);
-          const customerName = subscription.customerName || "المشترك";
-          const expiryDateTime = rawEndDate.toLocaleString("ar-IQ", { timeZone: "Asia/Baghdad" });
-          schedules.push({
-            key,
-            subscriptionId: subscriptionDoc.id,
-            recipients: [...expiredRecipients],
-            type: "subscription_expired",
-            sendAt: rawEndDate,
-            title: "انتهى الاشتراك",
-            body: `انتهى اشتراك ${customerName} بتاريخ ${expiryDateTime}. يرجى مراجعة التجديد.`,
-          });
-        }
-        if (
-          subscription.status === "active" &&
-          msRemaining > 0 &&
-          expirationEnabled &&
-          subscriptionSetting(
-            "subscriptionAlertRenewalEnabled",
-            expirationEnabled,
-          )
-        ) {
-          // ✅ تذكير "قرب الانتهاء" لكل مستخدم وفق أيام تحذيره الشخصية:
-          // التذكير يُرسل عند لحظة (وقت الانتهاء - أيام التحذير) بالساعة
-          // والدقيقة، ويُجدول في Firestore ثم يرسله Firebase عند استحقاقه.
-          // نجمع المستلمين حسب لحظة التذكير الدقيقة نفسها لتجنب التكرار.
-          const remindersByMoment = new Map();
-          for (const [userId, eligibleUser] of eligibleUsersById.entries()) {
-            if (!eligibleUser.expiringEnabled) continue;
-            const userSettings = currentUserSettingsById.get(userId) || {};
-            if (
-              !isNotificationSettingEnabled(
-                userSettings,
-                "enableNotifications",
-              ) ||
-              !isNotificationSettingEnabled(
-                userSettings,
-                "enablePushNotifications",
-              ) ||
-              !isNotificationSettingEnabled(
-                userSettings,
-                "subscription_alert_expiring_soon",
-              )
-            ) {
-              continue;
-            }
-            const currentUserDays = readPersonalWarningDays(
-              userSettings,
-              warningDays,
-            );
-            for (const daysBefore of currentUserDays) {
-              const remindAt = momentOfDayMinusDays(rawEndDate, daysBefore);
-              // Schedule future reminders. If the exact moment was missed,
-              // catch up once on the same Iraq calendar day.
-              if (
-                remindAt.getTime() <= now.getTime() &&
-                baghdadDateKey(remindAt) !== baghdadDateKey(now)
-              ) {
-                continue;
-              }
-              const momentKey = remindAt.getTime();
-              if (!remindersByMoment.has(momentKey)) {
-                remindersByMoment.set(momentKey, {
-                  remindAt,
-                  daysBefore,
-                  recipients: new Set(),
-                });
-              }
-              const entry = remindersByMoment.get(momentKey);
-              for (const playerId of eligibleUser.playerIds) {
-                entry.recipients.add(playerId);
-              }
-            }
-          }
-          if (remindersByMoment.size === 0) continue;
-          for (const entry of remindersByMoment.values()) {
-            const remindKey = `subscription_expiring_${subscriptionDoc.id}_${entry.remindAt.toISOString()}_${entry.daysBefore}`;
-            expiringReminderRefByKey.set(remindKey, subscriptionDoc.ref);
-            schedules.push({
-              key: remindKey,
-              subscriptionId: subscriptionDoc.id,
-              recipients: [...entry.recipients],
-              type: "subscription_expiring",
-              sendAt: entry.remindAt,
-              daysBefore: entry.daysBefore,
-              title: "اشتراك يقترب من الانتهاء",
-              body: `اشتراك ${subscription.customerName || "المشترك"} ينتهي خلال ${entry.daysBefore} يوم. يرجى مراجعة التجديد.`,
-            });
-          }
-        }
-      }
-
-      const desiredSchedulesByKey = new Map(
-        schedules.map((reminder) => [
-          reminder.key,
-          { ...reminder, organizationEmail },
-        ]),
-      );
-      const notificationSchedulesRef = db
-        .collection(organizationEmail)
-        .doc("system")
-        .collection("notificationSchedules");
-      const existingSchedulesSnapshot = await notificationSchedulesRef
-        .where("managedBy", "==", "subscription-expiry")
-        .get();
-      // Remove or replace future schedules whose recipients or preferences
-      // changed since the previous hourly run. Pending Firestore schedules are
-      // deleted or replaced before the Firebase delivery worker claims them.
-      for (const scheduleDoc of existingSchedulesSnapshot.docs) {
-        const existing = scheduleDoc.data() || {};
-        if (!shouldReplaceScheduledReminder(
-          existing,
-          desiredSchedulesByKey.get(scheduleDoc.id),
-          now,
-        )) {
-          continue;
-        }
-        await scheduleDoc.ref.delete();
-      }
-
-      for (const reminder of schedules) {
-        if (reminder.recipients.length === 0) continue;
-        const scheduleRef = notificationSchedulesRef.doc(reminder.key);
-        const sourceRef =
-          reminder.type === "subscription_expired"
-            ? expiredReminderRefByKey.get(reminder.key)
-            : expiringReminderRefByKey.get(reminder.key);
-        if (!sourceRef) continue;
-        const sourceSnapshot = await sourceRef.get();
-        if (!sourceSnapshot.exists) continue;
-        const currentSubscription = sourceSnapshot.data() || {};
-        // ✅ إعادة التحقق بالساعة والدقيقة (وليس حسب اليوم فقط):
-        // - تذكير "قرب الانتهاء" يُلغى إذا تغيّر وقت الانتهاء أو تم التجديد.
-        // - إشعار "انتهى الاشتراك" المجدول مسبقاً يُلغى إذا تغيّر وقت
-        //   الانتهاء (تجديد) أو أُلغي/أوقف الاشتراك.
-        const currentEndDate = toDateValue(currentSubscription.endDate);
-        if (
-          (reminder.type === "subscription_expiring" &&
-            (currentSubscription.status !== "active" ||
-              !currentEndDate ||
-              !isReminderForCurrentExpiry(
-                currentEndDate,
-                reminder.sendAt,
-                reminder.daysBefore,
-              ))) ||
-          (reminder.type === "subscription_expired" &&
-            (["cancelled", "suspended"].includes(
-              currentSubscription.status,
-            ) ||
-              !currentEndDate ||
-              Math.abs(
-                currentEndDate.getTime() - reminder.sendAt.getTime(),
-              ) > 60 * 1000))
-        ) {
-          continue;
-        }
-        const currentSettingsSnapshot = await db
-          .collection(organizationEmail)
-          .doc("settings")
-          .collection("settings")
-          .get();
-        const currentSubscriptionSettings = {};
-        for (const settingDoc of currentSettingsSnapshot.docs) {
-          const setting = settingDoc.data();
-          if (setting.category === "subscriptions" && setting.key) {
-            currentSubscriptionSettings[setting.key] = setting.value;
-          }
-        }
-        if (
-          !isNotificationSettingEnabled(
-            currentSubscriptionSettings,
-            "subscriptionAlertsEnabled",
-            true,
-          ) ||
-          !isNotificationSettingEnabled(
-            currentSubscriptionSettings,
-            "subscriptionAlertPushEnabled",
-            true,
-          ) ||
-          (reminder.type === "subscription_expiring" &&
-            !isNotificationSettingEnabled(
-              currentSubscriptionSettings,
-              "subscriptionAlertRenewalEnabled",
-              true,
-            )) ||
-          (reminder.type === "subscription_expired" &&
-            !isNotificationSettingEnabled(
-              currentSubscriptionSettings,
-              "subscriptionAlertExpiredEnabled",
-              true,
-            ))
-        ) {
-          continue;
-        }
-        const currentWarningDays = parseWarningDays(
-          currentSubscriptionSettings.subscriptionWarningDays,
-        );
-        if (reminder.type === "subscription_expiring") {
-          // إعادة حساب المستلمين وفق الإعدادات الحالية (نفس منطق البناء:
-          // لحظة تذكير دقيقة = وقت الانتهاء الحالي - أيام التحذير).
-          if (!currentEndDate) continue;
-          const currentPersonalRecipients = new Set();
-          for (const [userId, eligibleUser] of eligibleUsersById.entries()) {
-            const currentUserSettings =
-              currentUserSettingsById.get(userId) || {};
-            if (
-              !isNotificationSettingEnabled(
-                currentUserSettings,
-                "enableNotifications",
-              ) ||
-              !isNotificationSettingEnabled(
-                currentUserSettings,
-                "enablePushNotifications",
-              ) ||
-              !isNotificationSettingEnabled(
-                currentUserSettings,
-                "subscription_alert_expiring_soon",
-              )
-            ) {
-              continue;
-            }
-            const currentUserDays = readPersonalWarningDays(
-              currentUserSettings,
-              currentWarningDays,
-            );
-            for (const daysBefore of currentUserDays) {
-              const remindAtForUser = momentOfDayMinusDays(
-                currentEndDate,
-                daysBefore,
-              );
-              if (
-                Math.abs(
-                  remindAtForUser.getTime() - reminder.sendAt.getTime(),
-                ) > 60 * 1000
-              ) {
-                continue;
-              }
-              for (const playerId of eligibleUser.playerIds) {
-                currentPersonalRecipients.add(playerId);
-              }
-            }
-          }
-          if (!currentPersonalRecipients.size) {
-            continue;
-          }
-          reminder.recipients = [...currentPersonalRecipients];
-        }
-        const existing = await scheduleRef.get();
-        if (existing.exists) continue;
-        const ids = reminder.recipients;
-        // ✅ الجدولة بالساعة الدقيقة عبر send_after:
-        // - تذكير "قرب الانتهاء": يُرسل عند لحظة التذكير نفسها.
-        // - إشعار "انتهى الاشتراك": لم يحن وقت الانتهاء بعد → يُجدول
-        //   ويُرسل عند لحظة الانتهاء بالضبط، فلا يُعتبر الاشتراك منتهياً
-        //   قبل آخر ساعة منه. إذا حان الوقت أرسل فوراً.
-        const futureSendAt =
-          reminder.sendAt instanceof Date &&
-          reminder.sendAt.getTime() > Date.now()
-            ? reminder.sendAt
-            : null;
-        if (
-          reminder.type === "subscription_expired" &&
-          !futureSendAt &&
-          currentSubscription.status !== "expired" &&
-          currentEndDate &&
-          currentEndDate.getTime() > Date.now()
-        ) {
-          // لم يحين وقت الانتهاء بعد والاشتراك ما زال سارياً → لا إرسال الآن.
-          continue;
-        }
-        const notificationData = {
-          type: reminder.type,
-          subscription_id: reminder.subscriptionId,
-          organization_email: organizationEmail,
-        };
-        if (futureSendAt) {
-          await scheduleRef.set({
-            managedBy: "subscription-expiry",
-            status: "pending",
-            type: reminder.type,
-            subscriptionId: reminder.subscriptionId,
-            organizationEmail,
-            daysBefore: reminder.daysBefore ?? null,
-            recipients: ids,
-            title: reminder.title,
-            body: reminder.body,
-            data: notificationData,
-            scheduledAt: admin.firestore.Timestamp.fromDate(reminder.sendAt),
-            sendAt: admin.firestore.Timestamp.fromDate(reminder.sendAt),
-            scheduled: true,
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-        } else {
-          await sendFirebasePush(ids, {
-            title: reminder.title,
-            body: reminder.body,
-            data: notificationData,
-          });
-          await scheduleRef.set({
-            managedBy: "subscription-expiry",
-            type: reminder.type,
-            subscriptionId: reminder.subscriptionId,
-            organizationEmail,
-            recipients: ids,
-            scheduled: false,
-            status: "sent",
-            sentAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-        }
-        summary.notifications++;
-      }
-      summary.organizations++;
+    });
+    for (const [key, group] of reminderGroups) {
+      await writeScheduledNotification({
+        ...common,
+        key: "event_subscription_expiring_" + change.after.id + "_" + key,
+        sendAt: group.at,
+        type: "subscription_alert_expiring_soon",
+        title: "تذكير بانتهاء الاشتراك",
+        body: "باقي " + group.daysBefore + " يوم على انتهاء اشتراك " + (item.customerName || "المشترك") + ".",
+        data: { subscription_id: change.after.id },
+        recipientUserIds: group.userIds,
+        sourceAllowedStatuses: ["active"],
+      });
     }
-    console.log("Daily subscription expiry notification run:", summary);
+    return null;
+  });
+
+exports.notifyCustomerDebtOnWrite = functions.firestore
+  .document("{organizationEmail}/customers/customers/{customerId}")
+  .onWrite(async (change, context) => {
+    if (!change.after.exists) return null;
+    const current = change.after.data() || {};
+    const debt = Number(current.totalDebt || 0);
+    const creditLimit = Number(current.creditLimit || 0);
+    const type = debt > 0 && creditLimit > 0 && debt > creditLimit
+      ? "customer_alert_credit_limit"
+      : debt > 0
+        ? "customer_alert_high_debt"
+        : "";
+    if (!type) return null;
+    const before = change.before.exists ? change.before.data() || {} : {};
+    if (
+      Number(before.totalDebt || 0) === debt &&
+      Number(before.creditLimit || 0) === creditLimit
+    ) return null;
+    const organizationEmail = normalizeOrganizationEmail(context.params.organizationEmail);
+    if (
+      !organizationEmail.includes("@") ||
+      !(await isOrganizationAlertEnabled(organizationEmail, type))
+    ) return null;
+    const recipients = await getCurrentAlertRecipients(organizationEmail, type);
+    if (!recipients.length) return null;
+    const eventId = change.after.updateTime?.toMillis?.() || Date.now();
+    const dedupeRef = db.collection(organizationEmail).doc("system")
+      .collection("notificationSchedules")
+      .doc("event_" + type + "_" + change.after.id + "_" + String(eventId));
+    const claimed = await db.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(dedupeRef);
+      if (snapshot.exists) return false;
+      transaction.create(dedupeRef, { status: "sending", type });
+      return true;
+    });
+    if (!claimed) return null;
+    try {
+      await sendFirebasePush(recipients, {
+        title: type === "customer_alert_credit_limit" ? "تجاوز حد الائتمان" : "ديون عميل مرتفعة",
+        body: type === "customer_alert_credit_limit"
+          ? "العميل \"" + (current.name || current.customerName || "") + "\" تجاوز حد الائتمان (" + creditLimit + "). إجمالي الدين: " + debt.toFixed(0) + " د.ع"
+          : "العميل \"" + (current.name || current.customerName || "") + "\" عليه ديون بقيمة " + debt.toFixed(0) + " د.ع",
+        data: { type, customer_id: change.after.id, organization_email: organizationEmail },
+      });
+      await dedupeRef.set({ status: "sent", sentAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    } catch (error) {
+      await dedupeRef.delete();
+      throw error;
+    }
     return null;
   });
 

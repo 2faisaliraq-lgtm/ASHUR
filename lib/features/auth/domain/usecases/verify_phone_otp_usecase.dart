@@ -13,6 +13,7 @@ class VerifyPhoneOTPUseCase {
     String verificationId,
     String smsCode, {
     String? name,
+    bool isSignup = true,
   }) async {
     if (verificationId.isEmpty || smsCode.isEmpty) {
       return const Left(AuthFailure('يرجى إدخال رمز التحقق'));
@@ -26,6 +27,7 @@ class VerifyPhoneOTPUseCase {
       verificationId,
       smsCode,
       name: name,
+      isSignup: isSignup,
     );
   }
 }

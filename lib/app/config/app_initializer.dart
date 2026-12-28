@@ -43,6 +43,8 @@ class AppInitializer {
     try {
       await Hive.initFlutter();
       await Future.wait([SessionService.initialize(), _initFirebaseCore()]);
+      await _initFirebaseAppCheck();
+      await _restoreFirebaseAuthBeforeDataServices();
       _initFirebaseServicesSync();
       await _initCoreDependencies();
       PermissionsInitializer.initialize();
@@ -102,7 +104,6 @@ class AppInitializer {
       await Future.wait([
         _initFormattingService(),
         RoleRequestSettingsService.initialize(),
-        _initFirebaseAppCheck(),
         PushNotificationService.initialize(),
         NotificationForegroundService.initialize(),
       ]);
@@ -118,28 +119,78 @@ class AppInitializer {
     // لا حاجة لإجراء أي إجراء هنا — القفل أُزيل.
   }
 
-  /// تهيئة Firebase App Check في الخلفية
+  /// تهيئة App Check قبل بدء أي طلبات إلى خدمات Firebase.
   static Future<void> _initFirebaseAppCheck() async {
     try {
-      if (kDebugMode || kIsWeb) {
+      if (kIsWeb) {
+        if (kDebugMode) {
+          await FirebaseAppCheck.instance.activate(
+            providerWeb: WebDebugProvider(),
+          );
+        }
         return;
       }
 
       if (Platform.isAndroid) {
         await FirebaseAppCheck.instance.activate(
-          providerAndroid: const AndroidPlayIntegrityProvider(),
+          providerAndroid: kDebugMode
+              ? const AndroidDebugProvider()
+              : const AndroidPlayIntegrityProvider(),
         );
       } else if (Platform.isIOS) {
         await FirebaseAppCheck.instance.activate(
-          providerApple: const AppleDeviceCheckProvider(),
+          providerApple: kDebugMode
+              ? const AppleDebugProvider()
+              : const AppleDeviceCheckProvider(),
         );
       } else {
         await FirebaseAppCheck.instance.activate();
       }
-    } on FirebaseException catch (_) {
+    } on FirebaseException catch (error) {
+      debugPrint(
+        'Firebase App Check activation failed: ${error.code} '
+        '${error.message ?? ''}',
+      );
       // سيستمر التطبيق حتى إذا تعذر تفعيل App Check.
-    } on Exception catch (_) {
+    } on Exception catch (error) {
+      debugPrint('Firebase App Check activation failed: $error');
       // سيستمر التطبيق حتى إذا تعذر تفعيل App Check.
+    }
+  }
+
+  /// Wait for Firebase Auth to restore its persisted user before any app
+  /// service can subscribe to Firestore. A query sent before Auth restores its
+  /// ID token is evaluated as unauthenticated and its listener then fails.
+  static Future<void> _restoreFirebaseAuthBeforeDataServices() async {
+    final auth = FirebaseAuth.instance;
+    User? user;
+
+    try {
+      user = await auth.authStateChanges().first.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => auth.currentUser,
+      );
+    } on Exception catch (error) {
+      debugPrint('Firebase Auth session restore failed: $error');
+      user = auth.currentUser;
+    }
+
+    if (user == null) return;
+
+    try {
+      await user.reload().timeout(const Duration(seconds: 8));
+      final refreshedUser = auth.currentUser;
+      if (refreshedUser != null) {
+        await refreshedUser.getIdToken(true).timeout(
+          const Duration(seconds: 8),
+        );
+      }
+    } on FirebaseAuthException catch (error) {
+      debugPrint(
+        'Firebase Auth refresh before Firestore failed: ${error.code}',
+      );
+    } on Exception catch (error) {
+      debugPrint('Firebase Auth refresh before Firestore failed: $error');
     }
   }
 

@@ -4896,7 +4896,11 @@ function matchesOtpHash(actualHash, expectedHash) {
   );
 }
 
-async function consumeEmailOTP(email, otpCode) {
+async function consumeEmailOTP(
+  email,
+  otpCode,
+  { issueEmailVerificationProof = false } = {},
+) {
   if (typeof otpCode !== "string" || !/^\d{6}$/.test(otpCode)) {
     throw new functions.https.HttpsError(
       "invalid-argument",
@@ -4959,6 +4963,14 @@ async function consumeEmailOTP(email, otpCode) {
     transaction.update(otpRef, {
       used: true,
       usedAt: admin.firestore.FieldValue.serverTimestamp(),
+      ...(issueEmailVerificationProof
+        ? {
+            emailVerificationProofExpiresAt:
+              admin.firestore.Timestamp.fromMillis(
+                Date.now() + 10 * 60 * 1000,
+              ),
+          }
+        : {}),
     });
   });
 
@@ -5019,15 +5031,22 @@ exports.sendEmailOTP = functions.https.onCall(async (data) => {
     });
   });
 
-  const subject = "رمز التحقق - نظام آشور";
-  const text = "رمز التحقق الخاص بك هو: " + otpCode + "\nصالح لمدة 10 دقائق.";
-  const html =
-    "<p>رمز التحقق الخاص بك هو: <b>" +
+  const subject = "رمز التحقق - آشور";
+  const text =
+    "رمز التحقق الخاص بك في آشور هو: " +
     otpCode +
-    "</b></p><p>صالح لمدة 10 دقائق.</p>";
+    "\nصالح لمدة 10 دقائق.";
+  const html =
+    "<div lang=\"ar\" dir=\"rtl\"><p>رمز التحقق الخاص بك في آشور هو: <b>" +
+    otpCode +
+    "</b></p><p>صالح لمدة 10 دقائق.</p></div>";
 
+  const fromAddress = process.env.SMTP_FROM || process.env.SMTP_USER;
   const mailOptions = {
-    from: process.env.SMTP_FROM || process.env.SMTP_USER,
+    from: {
+      name: process.env.SMTP_FROM_NAME || "آشور",
+      address: fromAddress,
+    },
     to: normalizedEmail,
     subject: subject,
     text: text,
@@ -5065,9 +5084,99 @@ exports.verifyEmailOTP = functions.https.onCall(async (data) => {
       "البريد الإلكتروني غير صالح",
     );
   }
-  await consumeEmailOTP(normalizedEmail, otpCode);
+  await consumeEmailOTP(normalizedEmail, otpCode, {
+    issueEmailVerificationProof: true,
+  });
   return { verified: true };
 });
+
+// Finalizes the email OTP verification after the client creates the Firebase
+// Auth account. The proof is short-lived and can only be consumed by an
+// authenticated user whose Auth email matches the OTP document.
+exports.markEmailVerifiedFromOTP = functions.https.onCall(
+  async (_data, context) => {
+    const uid = context?.auth?.uid;
+    if (!uid) {
+      throw new functions.https.HttpsError(
+        "unauthenticated",
+        "يجب تسجيل الدخول أولاً",
+      );
+    }
+
+    let user;
+    try {
+      user = await admin.auth().getUser(uid);
+    } catch (error) {
+      functions.logger.error("markEmailVerifiedFromOTP user lookup failed", {
+        code: error?.code,
+      });
+      throw new functions.https.HttpsError(
+        "internal",
+        "تعذر الوصول إلى بيانات الحساب",
+      );
+    }
+
+    if (user.emailVerified) return { verified: true };
+    if (!user.email) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "لا يوجد بريد إلكتروني مرتبط بهذا الحساب",
+      );
+    }
+
+    const normalizedEmail = normalizeEmail(user.email);
+    const otpRef = db.collection(normalizedEmail).doc("otp_codes");
+    let failure = null;
+    await db.runTransaction(async (transaction) => {
+      failure = null;
+      const snapshot = await transaction.get(otpRef);
+      const otpData = snapshot.data() || {};
+      const proofOwner = otpData.emailVerificationProofConsumedBy;
+      const expiresAt = otpData.emailVerificationProofExpiresAt?.toDate?.();
+
+      if (
+        !snapshot.exists ||
+        otpData.email !== normalizedEmail ||
+        otpData.used !== true ||
+        (proofOwner && proofOwner !== uid) ||
+        (proofOwner !== uid && (!expiresAt || expiresAt.getTime() <= Date.now()))
+      ) {
+        failure = {
+          code: "failed-precondition",
+          message: "انتهت صلاحية إثبات البريد. أرسل رابط توثيق جديداً.",
+        };
+        return;
+      }
+
+      if (proofOwner !== uid) {
+        transaction.update(otpRef, {
+          emailVerificationProofConsumedBy: uid,
+          emailVerificationProofConsumedAt:
+            admin.firestore.FieldValue.serverTimestamp(),
+          emailVerificationProofExpiresAt:
+            admin.firestore.FieldValue.delete(),
+        });
+      }
+    });
+
+    if (failure) {
+      throw new functions.https.HttpsError(failure.code, failure.message);
+    }
+
+    try {
+      await admin.auth().updateUser(uid, { emailVerified: true });
+      return { verified: true };
+    } catch (error) {
+      functions.logger.error("markEmailVerifiedFromOTP update failed", {
+        code: error?.code,
+      });
+      throw new functions.https.HttpsError(
+        "internal",
+        "تعذر اعتماد رمز البريد في الحساب",
+      );
+    }
+  },
+);
 
 // إعادة تعيين كلمة المرور عبر رمز OTP — تتحقق من الرمز وتستهلكه
 // ذرياً على الخادم (runTransaction واحدة) قبل تغيير كلمة

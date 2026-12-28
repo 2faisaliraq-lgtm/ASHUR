@@ -1,6 +1,7 @@
 import 'package:dartz/dartz.dart';
 
 import '../../../../core/error/failures.dart';
+import '../../../../core/utils/validators.dart';
 import '../repositories/auth_repository.dart';
 
 /// Use Case لإرسال رمز التحقق إلى رقم الهاتف
@@ -13,18 +14,30 @@ class SendPhoneOTPUseCase {
   Future<Either<Failure, String>> call(
     String phoneNumber, {
     bool isSignup = true,
+    bool isPasswordReset = false,
   }) async {
     if (phoneNumber.isEmpty) {
       return const Left(AuthFailure('رقم الهاتف مطلوب'));
     }
 
-    if (!_isValidPhoneNumber(phoneNumber)) {
+    final normalizedPhone = normalizePhoneNumber(phoneNumber);
+    if (!_isValidPhoneNumber(normalizedPhone)) {
       return const Left(AuthFailure('رقم الهاتف غير صحيح'));
     }
 
-    // التحقق من وجود حساب مرتبط بهذا الرقم
+    // Firebase does not expose a safe phone lookup before OTP verification.
+    // Check duplicates only during signup; for login, Firebase confirms whether
+    // the verified number belongs to an existing account after the OTP.
+    if (!isSignup) {
+      return repository.sendPhoneOTP(
+        normalizedPhone,
+        isSignup: false,
+        isPasswordReset: isPasswordReset,
+      );
+    }
+
     final result = await repository.checkIfAccountExists(
-      phoneNumber: phoneNumber,
+      phoneNumber: normalizedPhone,
     );
     return result.fold(
       (failure) =>
@@ -44,18 +57,11 @@ class SendPhoneOTPUseCase {
                 as Either<Failure, String>;
           }
         }
-        return repository.sendPhoneOTP(phoneNumber);
+        return repository.sendPhoneOTP(normalizedPhone, isSignup: true);
       },
     );
   }
 
-  bool _isValidPhoneNumber(String phoneNumber) {
-    // التحقق من صحة رقم الهاتف (يقبل الأرقام العراقية المحلية والدولية)
-    final cleanedValue = phoneNumber.replaceAll(RegExp(r'[\s\-\(\)]'), '');
-    // يقبل: 07xxxxxxxxx (11 خانة) أو 9647xxxxxxxx (12 خانة) أو +9647xxxxxxxx
-    final regex = RegExp(
-      r'^(0[1-9][0-9]{9}|964[1-9][0-9]{9}|\+964[1-9][0-9]{9}|[1-9][0-9]{9,14})$',
-    );
-    return regex.hasMatch(cleanedValue);
-  }
+  bool _isValidPhoneNumber(String phoneNumber) =>
+      RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(phoneNumber);
 }

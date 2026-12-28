@@ -88,9 +88,14 @@ class _AuthStateChanged extends AuthEvent {
 
 // Events - Phone OTP
 class SendPhoneOTPRequested extends AuthEvent {
-  SendPhoneOTPRequested({required this.phoneNumber, this.isSignup = true});
+  SendPhoneOTPRequested({
+    required this.phoneNumber,
+    this.isSignup = true,
+    this.isPasswordReset = false,
+  });
   final String phoneNumber;
   final bool isSignup;
+  final bool isPasswordReset;
 }
 
 class VerifyPhoneOTPRequested extends AuthEvent {
@@ -98,10 +103,12 @@ class VerifyPhoneOTPRequested extends AuthEvent {
     required this.verificationId,
     required this.smsCode,
     this.name,
+    this.isSignup = true,
   });
   final String verificationId;
   final String smsCode;
   final String? name;
+  final bool isSignup;
 }
 
 class ResetPasswordByPhoneRequested extends AuthEvent {
@@ -939,11 +946,40 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       final result = await sendPhoneOTPUseCase(
         event.phoneNumber,
         isSignup: event.isSignup,
+        isPasswordReset: event.isPasswordReset,
       );
-      result.fold(
-        (failure) => emit(AuthError(message: failure.message)),
-        (verificationId) => emit(PhoneOTPSent(verificationId: verificationId)),
-      );
+      String? failureMessage;
+      final verificationId = result.fold((failure) {
+        failureMessage = failure.message;
+        return '';
+      }, (id) => id);
+      if (failureMessage != null) {
+        emit(AuthError(message: failureMessage!));
+        return;
+      }
+      if (verificationId == 'phone-account-not-found') {
+        emit(AuthError(message: 'لا يوجد حساب مرتبط بهذا الرقم'));
+        return;
+      }
+      if (verificationId == 'phone-account-already-exists') {
+        emit(AuthError(message: 'رقم الهاتف مستخدم بالفعل'));
+        return;
+      }
+      if (verificationId == 'auto-verified') {
+        final currentUserResult = await getCurrentUserUseCase();
+        currentUserResult.fold(
+          (failure) => emit(AuthError(message: failure.message)),
+          (user) {
+            if (user == null) {
+              emit(AuthError(message: 'فشل التحقق التلقائي من الهاتف'));
+            } else {
+              emit(AuthAuthenticated(user: user));
+            }
+          },
+        );
+        return;
+      }
+      emit(PhoneOTPSent(verificationId: verificationId));
     } on Exception catch (_) {
       emit(AuthError(message: 'حدث خطأ غير متوقع'));
     }
@@ -959,6 +995,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
         event.verificationId,
         event.smsCode,
         name: event.name,
+        isSignup: event.isSignup,
       );
       result.fold(
         (failure) => emit(AuthError(message: failure.message)),

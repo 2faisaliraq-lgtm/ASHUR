@@ -17,6 +17,7 @@ import '../../../../../core/services/enabled_modules_service.dart';
 import '../../../../../core/services/notifications/firebase_notification_service.dart';
 import '../../../../../core/services/session_service.dart';
 import '../../../../core/theme/assyrian_theme.dart';
+import '../../../../core/utils/validators.dart';
 import '../../../users/domain/entities/role_entity.dart';
 import '../../../users/domain/entities/user_management_entity.dart';
 import '../../../users/presentation/bloc/users_bloc.dart';
@@ -46,6 +47,7 @@ class _CreateAdminPageState extends State<CreateAdminPage>
   bool _hasNavigated = false;
   bool _isUsingCurrentUser = false;
   bool _isGoogleUser = false; // لتتبع ما إذا كان المستخدم سجل دخوله عبر Google
+  bool _isPhoneUser = false;
   bool _showAccountPassword = true; // إظهار حقل كلمة مرور الحساب للجميع
   bool _obscureAccountPassword = true; // إخفاء كلمة مرور الحساب
   late UsersBloc _usersBloc;
@@ -126,14 +128,15 @@ class _CreateAdminPageState extends State<CreateAdminPage>
 
           if (currentUser != null) {
             userName ??= currentUser.displayName;
-            userEmail ??= currentUser.email;
+            if (userEmail?.isEmpty ?? true) userEmail = currentUser.email;
 
             // التحقق من provider
             final providerData = currentUser.providerData;
             for (final provider in providerData) {
               if (provider.providerId == 'google.com') {
                 userProvider = 'google';
-                break;
+              } else if (provider.providerId == 'phone') {
+                userProvider = 'phone';
               }
             }
           }
@@ -141,6 +144,9 @@ class _CreateAdminPageState extends State<CreateAdminPage>
 
         // تحديد إذا كان مستخدم Google
         _isGoogleUser = (userProvider == 'google');
+        _isPhoneUser =
+            userProvider == 'phone' ||
+            FirebaseAuth.instance.currentUser?.phoneNumber != null;
 
         // إظهار حقل كلمة مرور الحساب للجميع
         _showAccountPassword = true;
@@ -162,7 +168,9 @@ class _CreateAdminPageState extends State<CreateAdminPage>
         }
 
         // مستخدم Google لا يحتاج لإدخال البريد أو كلمة المرور
-        if (!_isGoogleUser) {
+        if (_isPhoneUser) {
+          _emailController.text = userEmail ?? '';
+        } else if (!_isGoogleUser) {
           if (_emailController.text.isEmpty) {
             if (userEmail?.isNotEmpty ?? false) {
               _emailController.text = userEmail!;
@@ -410,6 +418,79 @@ class _CreateAdminPageState extends State<CreateAdminPage>
     );
   }
 
+  Widget _buildPhoneEmailField({required bool compact}) {
+    return TextField(
+      controller: _emailController,
+      keyboardType: TextInputType.emailAddress,
+      textDirection: TextDirection.ltr,
+      autocorrect: false,
+      decoration: InputDecoration(
+        labelText: 'البريد الإلكتروني للحساب',
+        hintText: 'name@example.com',
+        prefixIcon: const Icon(Icons.email_outlined),
+        isDense: compact,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12.r)),
+      ),
+      style: TextStyle(fontFamily: 'Cairo', fontSize: compact ? 8.sp : 14.sp),
+    );
+  }
+
+  Widget _buildPhoneEmailVerificationNotice({required bool compact}) {
+    return Padding(
+      padding: EdgeInsets.only(top: compact ? 4.h : 8.h),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'تحقق من رابط التفعيل المرسل إلى ${_emailController.text}، ثم اضغط إنشاء المدير لإكمال التسجيل.',
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: compact ? 7.sp : 12.sp,
+              color: Colors.orange.shade900,
+            ),
+          ),
+          TextButton.icon(
+            onPressed: _isLoading ? null : _resendPhoneAccountVerificationEmail,
+            icon: const Icon(Icons.mark_email_unread_outlined),
+            label: const Text('إعادة إرسال رابط التفعيل'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _resendPhoneAccountVerificationEmail() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user?.email == null) return;
+
+    try {
+      await FirebaseAuth.instance.setLanguageCode('ar');
+      await user!.sendEmailVerification(
+        ActionCodeSettings(
+          url: 'https://ashur-official.web.app/verified.html',
+          handleCodeInApp: false,
+        ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('أُعيد إرسال رابط التفعيل إلى ${user.email}'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'تعذر إرسال رابط التفعيل: ${error.message ?? error.code}',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
   /// بناء نموذج إنشاء المدير للشاشة الأفقية (أحجام أصغر)
   Widget _buildCreateAdminFormLandscape() {
     return Column(
@@ -447,7 +528,10 @@ class _CreateAdminPageState extends State<CreateAdminPage>
               SizedBox(height: 0.3.h),
 
               // حقل البريد الإلكتروني - يظهر للجميع (لكن بتنسيق مختلف)
-              if (_isGoogleUser) ...[
+              if (_isPhoneUser &&
+                  FirebaseAuth.instance.currentUser?.email == null) ...[
+                _buildPhoneEmailField(compact: true),
+              ] else if (_isGoogleUser) ...[
                 // مستخدم Google - عرض البريد في إطار أخضر
                 Container(
                   width: double.infinity,
@@ -532,6 +616,11 @@ class _CreateAdminPageState extends State<CreateAdminPage>
                   ),
                 ),
               ],
+
+              if (_isPhoneUser &&
+                  FirebaseAuth.instance.currentUser?.email != null &&
+                  !FirebaseAuth.instance.currentUser!.emailVerified)
+                _buildPhoneEmailVerificationNotice(compact: true),
 
               SizedBox(height: 0.5.h),
 
@@ -942,7 +1031,10 @@ class _CreateAdminPageState extends State<CreateAdminPage>
               SizedBox(height: 1.h),
 
               // حقل البريد الإلكتروني - يظهر للجميع (لكن بتنسيق مختلف)
-              if (_isGoogleUser) ...[
+              if (_isPhoneUser &&
+                  FirebaseAuth.instance.currentUser?.email == null) ...[
+                _buildPhoneEmailField(compact: false),
+              ] else if (_isGoogleUser) ...[
                 // مستخدم Google - عرض البريد في إطار أخضر
                 Container(
                   width: double.infinity,
@@ -1046,6 +1138,11 @@ class _CreateAdminPageState extends State<CreateAdminPage>
                   ),
                 ),
               ],
+
+              if (_isPhoneUser &&
+                  FirebaseAuth.instance.currentUser?.email != null &&
+                  !FirebaseAuth.instance.currentUser!.emailVerified)
+                _buildPhoneEmailVerificationNotice(compact: false),
 
               SizedBox(height: 1.h),
 
@@ -1627,7 +1724,7 @@ class _CreateAdminPageState extends State<CreateAdminPage>
 
   void _createAdmin() async {
     // تأكد من وجود القيم الافتراضية قبل التحقق
-    if (_emailController.text.isEmpty) {
+    if (_emailController.text.isEmpty && !_isPhoneUser) {
       _emailController.text = 'admin@ashur.local';
     }
     if (_nameController.text.isEmpty) {
@@ -1672,6 +1769,17 @@ class _CreateAdminPageState extends State<CreateAdminPage>
         return;
       }
 
+      if (_isPhoneUser) {
+        final emailError = validateEmail(_emailController.text.trim());
+        if (emailError != null) {
+          setState(() => _isLoading = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(emailError), backgroundColor: Colors.red),
+          );
+          return;
+        }
+      }
+
       if (_roleCodeController.text.trim().isEmpty) {
         setState(() {
           _isLoading = false;
@@ -1691,10 +1799,99 @@ class _CreateAdminPageState extends State<CreateAdminPage>
       }
 
       // التحقق من وجود مستخدم مسجل دخول بالفعل
-      final currentUser = FirebaseAuth.instance.currentUser;
+      var currentUser = FirebaseAuth.instance.currentUser;
 
       if (currentUser != null) {
         // المستخدم مسجل دخول بالفعل
+
+        if (_isPhoneUser && currentUser.email == null) {
+          final accountPassword = _accountPasswordController.text;
+          if (accountPassword.length < 6) {
+            setState(() => _isLoading = false);
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('كلمة مرور الحساب يجب أن تكون 6 أحرف على الأقل'),
+                backgroundColor: Colors.red,
+              ),
+            );
+            return;
+          }
+
+          final normalizedEmail = _emailService.normalize(
+            _emailController.text.trim(),
+          );
+          try {
+            final linkedCredential = await currentUser.linkWithCredential(
+              EmailAuthProvider.credential(
+                email: normalizedEmail,
+                password: accountPassword,
+              ),
+            );
+            currentUser = linkedCredential.user ?? currentUser;
+            await currentUser.updateDisplayName(_nameController.text.trim());
+            await FirebaseAuth.instance.setLanguageCode('ar');
+            await currentUser.sendEmailVerification(
+              ActionCodeSettings(
+                url: 'https://ashur-official.web.app/verified.html',
+                handleCodeInApp: false,
+              ),
+            );
+
+            if (!mounted) return;
+            setState(() {
+              _emailController.text = normalizedEmail;
+              _isLoading = false;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'تم ربط البريد بحساب الهاتف وإرسال رابط التفعيل إلى $normalizedEmail. افتح الرابط ثم اضغط إنشاء المدير لإكمال التسجيل.',
+                ),
+                backgroundColor: Colors.green,
+                duration: const Duration(seconds: 8),
+              ),
+            );
+            return;
+          } on FirebaseAuthException catch (error) {
+            if (mounted) setState(() => _isLoading = false);
+            final message = switch (error.code) {
+              'email-already-in-use' => 'البريد مستخدم في حساب آخر',
+              'weak-password' => 'كلمة المرور ضعيفة (6 أحرف على الأقل)',
+              'provider-already-linked' => 'البريد مرتبط بهذا الحساب بالفعل',
+              _ => 'تعذر ربط البريد بالحساب: ${error.message ?? error.code}',
+            };
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(message), backgroundColor: Colors.red),
+              );
+            }
+            return;
+          }
+        }
+
+        if (_isPhoneUser) {
+          await currentUser.reload();
+          currentUser = FirebaseAuth.instance.currentUser ?? currentUser;
+          if (!currentUser.emailVerified) {
+            if (mounted) {
+              setState(() {
+                _emailController.text = currentUser!.email ?? '';
+                _isLoading = false;
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'أكمل توثيق البريد من الرسالة المرسلة، ثم أعد المحاولة.',
+                  ),
+                  backgroundColor: Colors.orange,
+                  duration: Duration(seconds: 6),
+                ),
+              );
+            }
+            return;
+          }
+          await currentUser.getIdToken(true);
+        }
 
         // أولاً: ربط حساب Google بكلمة المرور إذا كان مستخدم Google
         if (_isGoogleUser &&
@@ -1811,10 +2008,17 @@ class _CreateAdminPageState extends State<CreateAdminPage>
 
           // إنشاء دور المدير
           _createAdminRoleForCurrentUser();
-        } on Exception {
-          // تجاهل الأخطاء هنا - المستخدم موجود ونكمل العملية
-          // نكمل إنشاء دور المدير حتى لو حدث خطأ
-          _createAdminRoleForCurrentUser();
+        } on Exception catch (error) {
+          setState(() => _isLoading = false);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('تعذر حفظ بيانات الحساب: $error'),
+                backgroundColor: Colors.red,
+                duration: const Duration(seconds: 8),
+              ),
+            );
+          }
         }
       } else {
         // لا يوجد مستخدم مسجل دخول

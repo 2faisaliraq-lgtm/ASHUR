@@ -273,7 +273,7 @@ class _LoginPageState extends State<LoginPage> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     if (_isLoading)
-LoadingWidget(size: 16)
+                      LoadingWidget(size: 16)
                     else
                       Icon(Icons.login_rounded, size: 20.sp),
                     SizedBox(width: 8.w),
@@ -605,6 +605,7 @@ LoadingWidget(size: 16)
         VerifyPhoneOTPRequested(
           verificationId: _verificationId,
           smsCode: _otpController.text.trim(),
+          isSignup: false,
         ),
       );
     }
@@ -651,5 +652,3 @@ LoadingWidget(size: 16)
     }
   }
 }
-
-

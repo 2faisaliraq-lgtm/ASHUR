@@ -276,7 +276,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                 ),
               ),
               child: _isLoading
-                    ? LoadingWidget(size: 16)
+                  ? LoadingWidget(size: 16)
                   : Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -450,6 +450,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         SendPhoneOTPRequested(
           phoneNumber: _phoneController.text.trim(),
           isSignup: false, // نسيان كلمة المرور - يجب أن يكون الحساب موجوداً
+          isPasswordReset: true,
         ),
       );
     }
@@ -464,7 +465,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     }
 
     // التحقق من كلمة المرور (6 أرقام)
-    final passwordError = validateNumericPassword(_newPasswordController.text.trim());
+    final passwordError = validateNumericPassword(
+      _newPasswordController.text.trim(),
+    );
     if (passwordError != null) {
       _showErrorSnackBar(passwordError);
       return;
@@ -757,5 +760,3 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     );
   }
 }
-
-

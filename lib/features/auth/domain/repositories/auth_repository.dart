@@ -20,11 +20,16 @@ abstract class AuthRepository {
   Stream<UserEntity?> get authStateChanges;
 
   // طرق الهاتف الجديدة (OTP)
-  Future<Either<Failure, String>> sendPhoneOTP(String phoneNumber);
+  Future<Either<Failure, String>> sendPhoneOTP(
+    String phoneNumber, {
+    bool isSignup = true,
+    bool isPasswordReset = false,
+  });
   Future<Either<Failure, UserEntity>> verifyPhoneOTP(
     String verificationId,
     String smsCode, {
     String? name,
+    bool isSignup = true,
   });
   Future<Either<Failure, void>> resetPasswordByPhone(
     String verificationId,

@@ -75,15 +75,44 @@ String? validatePhoneNumber(String? value) {
     return 'رقم الهاتف مطلوب';
   }
 
-  final cleanedValue = value.replaceAll(RegExp(r'[\s\-\(\)]'), '');
-  // يقبل: 07xxxxxxxxx (11 خانة) أو 9647xxxxxxxx (12 خانة) أو +9647xxxxxxxx
-  if (!RegExp(
-    r'^(0[1-9][0-9]{9}|964[1-9][0-9]{9}|\+964[1-9][0-9]{9}|[1-9][0-9]{9,14})$',
-  ).hasMatch(cleanedValue)) {
+  if (!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(normalizePhoneNumber(value))) {
     return 'رقم الهاتف غير صحيح';
   }
 
   return null;
+}
+
+/// Normalize Iraqi local and international phone input to Firebase E.164.
+/// Firebase Phone Auth requires a leading '+' and country calling code.
+String normalizePhoneNumber(String value) {
+  final westernDigits = value
+      .replaceAllMapped(RegExp('[٠-٩]'), (match) {
+        return '${match.group(0)!.codeUnitAt(0) - 0x0660}';
+      })
+      .replaceAllMapped(RegExp('[۰-۹]'), (match) {
+        return '${match.group(0)!.codeUnitAt(0) - 0x06F0}';
+      });
+  var cleaned = westernDigits.replaceAll(RegExp(r'[\s\-\(\)]'), '');
+
+  // Normalize international access prefixes before handling the Iraqi trunk
+  // prefix. Some users enter the local leading zero after +964/00964.
+  if (cleaned.startsWith('00')) {
+    cleaned = '+${cleaned.substring(2)}';
+  }
+
+  if (cleaned.startsWith('+9640')) {
+    cleaned = '+964${cleaned.substring(5)}';
+  } else if (cleaned.startsWith('9640')) {
+    cleaned = '+964${cleaned.substring(4)}';
+  } else if (cleaned.startsWith('964')) {
+    cleaned = '+$cleaned';
+  } else if (cleaned.startsWith('07') && cleaned.length == 11) {
+    cleaned = '+964${cleaned.substring(1)}';
+  } else if (cleaned.startsWith('7') && cleaned.length == 10) {
+    cleaned = '+964$cleaned';
+  }
+
+  return cleaned;
 }
 
 /// التحقق من صحة الاسم

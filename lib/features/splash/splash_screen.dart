@@ -46,6 +46,8 @@ class _SplashScreenState extends State<SplashScreen>
 
   // حالة التحقق
   bool _isChecking = true;
+  bool _isSendingVerificationEmail = false;
+  bool _verificationEmailSent = false;
   String _loadingText = 'جاري التحميل...';
   Widget? _nextScreen;
 
@@ -202,12 +204,15 @@ class _SplashScreenState extends State<SplashScreen>
         return const LoginPage();
       }
       await refreshedUser.getIdToken(true);
-      if (!refreshedUser.emailVerified) {
+      final usesEmailPassword = refreshedUser.providerData.any(
+        (provider) => provider.providerId == 'password',
+      );
+      if (usesEmailPassword && !refreshedUser.emailVerified) {
         return _buildCheckErrorScreen(
-          title: 'تحقق من البريد الإلكتروني',
+          title: 'تحديث مهم: توثيق الحساب',
           message:
-              'هذا الحساب غير موثق، لذلك يرفض Firestore قراءة بيانات المؤسسة. '
-              'وثّق البريد الإلكتروني ثم اضغط «إعادة المحاولة».',
+              'يتطلب هذا الحساب تأكيد ملكية البريد الإلكتروني قبل المتابعة.',
+          canSendEmailVerification: true,
         );
       }
 
@@ -374,7 +379,10 @@ class _SplashScreenState extends State<SplashScreen>
   Widget _buildCheckErrorScreen({
     required String title,
     required String message,
+    bool canSendEmailVerification = false,
   }) {
+    final email = FirebaseAuth.instance.currentUser?.email?.trim();
+
     return Scaffold(
       body: Container(
         width: double.infinity,
@@ -383,73 +391,391 @@ class _SplashScreenState extends State<SplashScreen>
           gradient: AssyrianTheme.backgroundGradient,
         ),
         child: SafeArea(
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: 24.w),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // أيقونة الخطأ
-                Icon(
-                  Icons.warning_amber_rounded,
-                  size: 100.sp,
-                  color: AssyrianTheme.primaryGold,
-                ),
-                SizedBox(height: 32.h),
-
-                // عنوان الخطأ
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 24.sp,
-                    fontWeight: FontWeight.bold,
-                    color: AssyrianTheme.ivoryWhite,
-                    fontFamily: 'Cairo',
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 24.h),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight > 48.h
+                        ? constraints.maxHeight - 48.h
+                        : 0,
                   ),
-                  textAlign: TextAlign.center,
-                ),
-                SizedBox(height: 16.h),
-
-                // وصف الخطأ
-                Text(
-                  message,
-                  style: TextStyle(
-                    fontSize: 16.sp,
-                    color: AssyrianTheme.ivoryWhite.withValues(alpha: 0.7),
-                    fontFamily: 'Cairo',
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                SizedBox(height: 48.h),
-
-                // زر إعادة المحاولة
-                ElevatedButton.icon(
-                  onPressed: () {
-                    setState(() {
-                      _isChecking = true;
-                      _nextScreen = null;
-                    });
-                    _performAllChecks();
-                  },
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('إعادة المحاولة'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AssyrianTheme.primaryGold,
-                    foregroundColor: Colors.black,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 32.w,
-                      vertical: 16.h,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: AssyrianTheme.assyrianCard(
+                        margin: EdgeInsets.zero,
+                        padding: EdgeInsets.all(24.w),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 68.w,
+                              height: 68.w,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: AssyrianTheme.primaryGradient,
+                                boxShadow: AssyrianTheme.assyrianShadow,
+                              ),
+                              child: Icon(
+                                canSendEmailVerification
+                                    ? Icons.mark_email_read_outlined
+                                    : Icons.warning_amber_rounded,
+                                size: 34.sp,
+                                color: AssyrianTheme.deepBlue,
+                              ),
+                            ),
+                            SizedBox(height: 20.h),
+                            Text(
+                              title,
+                              style: AssyrianTheme.titleStyle.copyWith(
+                                fontSize: 23.sp,
+                                color: AssyrianTheme.deepBlue,
+                                height: 1.35,
+                                shadows: const [],
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            SizedBox(height: 12.h),
+                            Text(
+                              message,
+                              style: AssyrianTheme.bodyStyle.copyWith(
+                                fontSize: 15.sp,
+                                height: 1.7,
+                                color: AssyrianTheme.textSecondary,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            if (canSendEmailVerification) ...[
+                              SizedBox(height: 20.h),
+                              if (email != null && email.isNotEmpty)
+                                Container(
+                                  width: double.infinity,
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 16.w,
+                                    vertical: 13.h,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AssyrianTheme.deepBlue.withValues(
+                                      alpha: 0.05,
+                                    ),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: AssyrianTheme.primaryGold
+                                          .withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Text(
+                                        'سيُرسل الرابط إلى',
+                                        style: AssyrianTheme.bodyStyle.copyWith(
+                                          fontSize: 13.sp,
+                                          color: AssyrianTheme.textSecondary,
+                                        ),
+                                      ),
+                                      SizedBox(height: 4.h),
+                                      Directionality(
+                                        textDirection: TextDirection.ltr,
+                                        child: Text(
+                                          email,
+                                          style: AssyrianTheme.bodyStyle
+                                              .copyWith(
+                                                fontSize: 15.sp,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              SizedBox(height: 18.h),
+                              _buildVerificationStep(
+                                number: '١',
+                                text: 'افتح رسالة التحقق في بريدك الإلكتروني.',
+                              ),
+                              SizedBox(height: 8.h),
+                              _buildVerificationStep(
+                                number: '٢',
+                                text: 'اضغط رابط توثيق البريد من آشور.',
+                              ),
+                              SizedBox(height: 8.h),
+                              _buildVerificationStep(
+                                number: '٣',
+                                text: 'ارجع إلى التطبيق واضغط «إعادة التحقق».',
+                              ),
+                              if (_verificationEmailSent) ...[
+                                SizedBox(height: 16.h),
+                                Container(
+                                  width: double.infinity,
+                                  padding: EdgeInsets.all(12.w),
+                                  decoration: BoxDecoration(
+                                    color: AssyrianTheme.success.withValues(
+                                      alpha: 0.1,
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    'أُرسل الرابط. إذا لم يظهر خلال دقائق، افحص مجلد الرسائل غير المرغوب فيها.',
+                                    style: AssyrianTheme.bodyStyle.copyWith(
+                                      fontSize: 13.sp,
+                                      height: 1.5,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ],
+                              SizedBox(height: 22.h),
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  onPressed: _isSendingVerificationEmail
+                                      ? null
+                                      : _sendEmailVerificationLink,
+                                  icon: _isSendingVerificationEmail
+                                      ? SizedBox(
+                                          width: 18.w,
+                                          height: 18.w,
+                                          child:
+                                              const CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                        )
+                                      : const Icon(
+                                          Icons.mark_email_read_outlined,
+                                        ),
+                                  label: Text(
+                                    _isSendingVerificationEmail
+                                        ? 'جارٍ إرسال الرابط...'
+                                        : _verificationEmailSent
+                                        ? 'إعادة إرسال رابط التوثيق'
+                                        : 'إرسال رابط التوثيق',
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AssyrianTheme.primaryGold,
+                                    foregroundColor: AssyrianTheme.deepBlue,
+                                    disabledBackgroundColor: AssyrianTheme
+                                        .primaryGold
+                                        .withValues(alpha: 0.55),
+                                    padding: EdgeInsets.symmetric(
+                                      vertical: 15.h,
+                                    ),
+                                    textStyle: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 15.sp,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            SizedBox(
+                              height: canSendEmailVerification ? 10.h : 24.h,
+                            ),
+                            SizedBox(
+                              width: double.infinity,
+                              child: canSendEmailVerification
+                                  ? OutlinedButton.icon(
+                                      onPressed: _isChecking
+                                          ? null
+                                          : () => _retryChecks(),
+                                      icon: const Icon(Icons.refresh_rounded),
+                                      label: const Text('إعادة التحقق'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: AssyrianTheme.deepBlue,
+                                        side: const BorderSide(
+                                          color: AssyrianTheme.primaryGold,
+                                          width: 1.5,
+                                        ),
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: 14.h,
+                                        ),
+                                      ),
+                                    )
+                                  : ElevatedButton.icon(
+                                      onPressed: _retryChecks,
+                                      icon: const Icon(Icons.refresh_rounded),
+                                      label: const Text('إعادة المحاولة'),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor:
+                                            AssyrianTheme.primaryGold,
+                                        foregroundColor: AssyrianTheme.deepBlue,
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: 14.h,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
                   ),
                 ),
-              ],
-            ),
+              );
+            },
           ),
         ),
       ),
     );
+  }
+
+  Widget _buildVerificationStep({
+    required String number,
+    required String text,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 25.w,
+          height: 25.w,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AssyrianTheme.primaryGold.withValues(alpha: 0.18),
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            number,
+            style: AssyrianTheme.bodyStyle.copyWith(
+              fontSize: 13.sp,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        SizedBox(width: 10.w),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.only(top: 2.h),
+            child: Text(
+              text,
+              style: AssyrianTheme.bodyStyle.copyWith(
+                fontSize: 13.sp,
+                height: 1.5,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _retryChecks() {
+    setState(() {
+      _isChecking = true;
+      _nextScreen = null;
+    });
+    _performAllChecks();
+  }
+
+  void _refreshEmailVerificationScreen() {
+    if (FirebaseAuth.instance.currentUser?.emailVerified != false) return;
+    _nextScreen = _buildCheckErrorScreen(
+      title: 'تحديث مهم: توثيق الحساب',
+      message: 'يتطلب هذا الحساب تأكيد ملكية البريد الإلكتروني قبل المتابعة.',
+      canSendEmailVerification: true,
+    );
+  }
+
+  Future<void> _sendEmailVerificationLink() async {
+    if (_isSendingVerificationEmail) return;
+    final initialUser = FirebaseAuth.instance.currentUser;
+    if (initialUser == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('انتهت جلسة الدخول. سجّل الدخول ثم حاول مرة أخرى.'),
+        ),
+      );
+      return;
+    }
+    if (initialUser.email?.trim().isNotEmpty != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'لا يوجد بريد إلكتروني مرتبط بهذا الحساب لإرسال الرابط.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSendingVerificationEmail = true;
+      _verificationEmailSent = false;
+      _refreshEmailVerificationScreen();
+    });
+    try {
+      await initialUser.reload();
+      final user = FirebaseAuth.instance.currentUser ?? initialUser;
+      if (user.emailVerified) {
+        await user.getIdToken(true);
+        if (!mounted) return;
+        setState(() {
+          _isChecking = true;
+          _nextScreen = null;
+        });
+        await _performAllChecks();
+        return;
+      }
+
+      await FirebaseAuth.instance.setLanguageCode('ar');
+      await user.sendEmailVerification(
+        ActionCodeSettings(
+          url: 'https://ashur-official.web.app/verified.html',
+          handleCodeInApp: false,
+        ),
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _verificationEmailSent = true;
+        _refreshEmailVerificationScreen();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'أُرسل رابط التوثيق إلى ${user.email ?? 'بريدك الإلكتروني'}. '
+            'افتحه ثم ارجع واضغط «إعادة المحاولة».',
+          ),
+        ),
+      );
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+      final message = switch (error.code) {
+        'too-many-requests' =>
+          'أُرسلت طلبات كثيرة. انتظر دقيقة ثم حاول مرة أخرى.',
+        'network-request-failed' =>
+          'تعذر الاتصال بخدمة التوثيق. تحقق من الإنترنت ثم حاول مرة أخرى.',
+        'invalid-continue-uri' || 'unauthorized-continue-uri' =>
+          'تعذر فتح صفحة العودة بعد التوثيق. حاول لاحقاً أو تواصل مع الدعم.',
+        'user-disabled' => 'هذا الحساب معطل. تواصل مع مسؤول النظام.',
+        _ => 'تعذر إرسال رابط التوثيق حالياً. حاول مرة أخرى بعد قليل.',
+      };
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    } on Exception catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تعذر إرسال رابط التوثيق. حاول مرة أخرى.'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSendingVerificationEmail = false;
+          _refreshEmailVerificationScreen();
+        });
+      } else {
+        _isSendingVerificationEmail = false;
+      }
+    }
   }
 
   @override

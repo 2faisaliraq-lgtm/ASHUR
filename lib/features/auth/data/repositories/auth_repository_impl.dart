@@ -9,6 +9,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../../../core/email/email_normalization_service.dart';
 import '../../../../core/error/failures.dart';
+import '../../../../core/utils/validators.dart';
 import '../../domain/entities/user_entity.dart';
 import '../../domain/repositories/auth_repository.dart';
 import '../models/user_model.dart';
@@ -382,7 +383,9 @@ class AuthRepositoryImpl implements AuthRepository {
       }
 
       return Left(
-        GoogleSignInFailure('فشل في تسجيل الدخول بـ Google: ${_readableError(e)}'),
+        GoogleSignInFailure(
+          'فشل في تسجيل الدخول بـ Google: ${_readableError(e)}',
+        ),
       );
     }
   }
@@ -451,8 +454,13 @@ class AuthRepositoryImpl implements AuthRepository {
   // ==================== طرق الهاتف (OTP) ====================
 
   @override
-  Future<Either<Failure, String>> sendPhoneOTP(String phoneNumber) async {
+  Future<Either<Failure, String>> sendPhoneOTP(
+    String phoneNumber, {
+    bool isSignup = true,
+    bool isPasswordReset = false,
+  }) async {
     try {
+      final normalizedPhone = normalizePhoneNumber(phoneNumber);
       // ⚠️ مكمّل محلي لكل مكالمة (لا مشترك بين المكالمات):
       // المستودع singleton — كان المجال المشترك يُفسد
       // المكالمة الأولى عند مكالمتين متزامنتين (إعادة
@@ -460,14 +468,47 @@ class AuthRepositoryImpl implements AuthRepository {
       // لأحدث مكمّل. المحلي يضمن حصول كل مكالمة على
       // معرّف التحقق الخاص بها.
       final completer = Completer<String>();
+      var autoVerificationInProgress = false;
 
       await _firebaseAuth.verifyPhoneNumber(
-        phoneNumber: phoneNumber,
+        phoneNumber: normalizedPhone,
         verificationCompleted: (PhoneAuthCredential credential) async {
-          // التحقق التلقائي (بعض الأجهزة)
-          await _firebaseAuth.signInWithCredential(credential);
-          if (!completer.isCompleted) {
-            completer.complete('auto-verified');
+          if (isPasswordReset) return;
+          // A manual SMS may already have been sent. In that case, ignore the
+          // late auto-complete callback and let OTP verification own the login.
+          if (completer.isCompleted || autoVerificationInProgress) return;
+          autoVerificationInProgress = true;
+          try {
+            final userCredential = await _firebaseAuth.signInWithCredential(
+              credential,
+            );
+            final user = userCredential.user;
+            final isNewUser = userCredential.additionalUserInfo?.isNewUser;
+
+            if (!isSignup && isNewUser == true) {
+              try {
+                await user?.delete();
+              } finally {
+                await _firebaseAuth.signOut();
+              }
+              if (!completer.isCompleted) {
+                completer.complete('phone-account-not-found');
+              }
+              return;
+            }
+            if (isSignup && isNewUser == false) {
+              await _firebaseAuth.signOut();
+              if (!completer.isCompleted) {
+                completer.complete('phone-account-already-exists');
+              }
+              return;
+            }
+
+            if (!completer.isCompleted) {
+              completer.complete('auto-verified');
+            }
+          } on FirebaseAuthException catch (error) {
+            if (!completer.isCompleted) completer.completeError(error);
           }
         },
         verificationFailed: (FirebaseAuthException e) {
@@ -476,12 +517,12 @@ class AuthRepositoryImpl implements AuthRepository {
           }
         },
         codeSent: (String verificationId, int? resendToken) {
-          if (!completer.isCompleted) {
+          if (!completer.isCompleted && !autoVerificationInProgress) {
             completer.complete(verificationId);
           }
         },
         codeAutoRetrievalTimeout: (String verificationId) {
-          if (!completer.isCompleted) {
+          if (!completer.isCompleted && !autoVerificationInProgress) {
             completer.complete(verificationId);
           }
         },
@@ -499,8 +540,10 @@ class AuthRepositoryImpl implements AuthRepository {
         );
       }
 
-      if (verificationId == 'auto-verified') {
-        return const Right('auto-verified');
+      if (verificationId == 'auto-verified' ||
+          verificationId == 'phone-account-not-found' ||
+          verificationId == 'phone-account-already-exists') {
+        return Right(verificationId);
       }
 
       if (verificationId.isNotEmpty) {
@@ -520,6 +563,7 @@ class AuthRepositoryImpl implements AuthRepository {
     String verificationId,
     String smsCode, {
     String? name,
+    bool isSignup = true,
   }) async {
     try {
       final credential = PhoneAuthProvider.credential(
@@ -531,9 +575,22 @@ class AuthRepositoryImpl implements AuthRepository {
         credential,
       );
 
-      if (userCredential.user != null) {
-        final user = userCredential.user!;
+      final user = userCredential.user;
+      final isNewUser = userCredential.additionalUserInfo?.isNewUser;
+      if (!isSignup && isNewUser == true) {
+        try {
+          await user?.delete();
+        } finally {
+          await _firebaseAuth.signOut();
+        }
+        return const Left(AuthFailure('لا يوجد حساب مرتبط بهذا الرقم'));
+      }
+      if (isSignup && isNewUser == false) {
+        await _firebaseAuth.signOut();
+        return const Left(AuthFailure('رقم الهاتف مستخدم بالفعل'));
+      }
 
+      if (user != null) {
         final userModel = UserModel(
           id: user.uid,
           email: user.email ?? '',
@@ -568,7 +625,18 @@ class AuthRepositoryImpl implements AuthRepository {
         smsCode: smsCode,
       );
 
-      await _firebaseAuth.signInWithCredential(credential);
+      final userCredential = await _firebaseAuth.signInWithCredential(
+        credential,
+      );
+
+      if (userCredential.additionalUserInfo?.isNewUser == true) {
+        try {
+          await userCredential.user?.delete();
+        } finally {
+          await _firebaseAuth.signOut();
+        }
+        return const Left(AuthFailure('لا يوجد حساب مرتبط بهذا الرقم'));
+      }
 
       final user = _firebaseAuth.currentUser;
       if (user != null) {
@@ -682,6 +750,46 @@ class AuthRepositoryImpl implements AuthRepository {
         return const Left(
           AuthFailure('فشل في حفظ بيانات المستخدم، حاول مرة أخرى'),
         );
+      }
+
+      // The signup OTP already proved control of this mailbox. Finalize that
+      // proof on Firebase Auth so the user is not asked to verify twice.
+      // If finalization is unavailable, send Firebase's standard link instead.
+      final authUser = credential.user!;
+      var emailVerifiedByOtp = false;
+      try {
+        await FirebaseFunctions.instance
+            .httpsCallable('markEmailVerifiedFromOTP')
+            .call();
+        emailVerifiedByOtp = true;
+      } on Exception catch (_) {
+        try {
+          await authUser.reload();
+          emailVerifiedByOtp = authUser.emailVerified;
+        } on FirebaseAuthException catch (_) {
+          // The app's verification screen can still offer a fresh link.
+        }
+      }
+
+      if (emailVerifiedByOtp) {
+        try {
+          await authUser.reload();
+          await authUser.getIdToken(true);
+        } on FirebaseAuthException catch (_) {
+          // Firebase Auth will refresh the user state on the next launch.
+        }
+      } else {
+        try {
+          await _firebaseAuth.setLanguageCode('ar');
+          await authUser.sendEmailVerification(
+            ActionCodeSettings(
+              url: 'https://ashur-official.web.app/verified.html',
+              handleCodeInApp: false,
+            ),
+          );
+        } on FirebaseAuthException catch (_) {
+          // The splash verification screen can retry delivery after sign-in.
+        }
       }
 
       final userModel = UserModel(
@@ -830,7 +938,9 @@ class AuthRepositoryImpl implements AuthRepository {
       );
       return Right(exists);
     } on Exception catch (e) {
-      return Left(AuthFailure('فشل في التحقق من وجود الحساب: ${_readableError(e)}'));
+      return Left(
+        AuthFailure('فشل في التحقق من وجود الحساب: ${_readableError(e)}'),
+      );
     }
   }
 
@@ -869,7 +979,9 @@ class AuthRepositoryImpl implements AuthRepository {
 
 /// استخراج رسالة خطأ مفهومة للمستخدم من أي استثناء.
 String _readableError(dynamic e) {
-  if (e is FirebaseAuthException && e.message != null && e.message!.isNotEmpty) {
+  if (e is FirebaseAuthException &&
+      e.message != null &&
+      e.message!.isNotEmpty) {
     return e.message!;
   }
   if (e is FirebaseException && e.message != null && e.message!.isNotEmpty) {
